@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from kit_rows import one_row
 from mas.library.standard.plugins.context.conversation import StackConversation
-from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
+from mas.runtime.contracts.content_types import estimate_prompt_tokens
 from mas.testkit.contracts.context_manager import (
     INVARIANTS,
     ContextManagerConformance,

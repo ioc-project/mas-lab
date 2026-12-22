@@ -4,9 +4,10 @@
 
 from __future__ import annotations
 
-from mas.library.skills.lib.registry import SkillRecord, SkillRegistry
+from agentskills.registry import SkillRecord, SkillRegistry
 from mas.library.skills.lib.session import ActivatedSkill, SkillSessionState
 from mas.library.skills.plugins.sk_tools import SkillToolsPlugin
+from mas.runtime.contracts.session_handles import SessionHandles
 
 # ---------------------------------------------------------------------------
 # SkillSessionState unit tests
@@ -111,11 +112,12 @@ def _make_registry_and_ctx(tmp_path, skill_name="code-review"):
     reg.register(SkillRecord(name=skill_name, description="Reviews code.", path=skill_md))
 
     class _Ctx:
-        pass
+        def __init__(self):
+            self.handles = SessionHandles()
 
     ctx = _Ctx()
-    ctx.skill_registry = reg
-    ctx.skill_session_state = SkillSessionState()
+    ctx.handles.skill_registry = reg
+    ctx.handles.skill_session_state = SkillSessionState()
     ctx.turn_index = 2
     return reg, ctx
 
@@ -133,8 +135,8 @@ def test_first_activation_marks_session(tmp_path):
     _, ctx = _make_registry_and_ctx(tmp_path)
     plugin = SkillToolsPlugin()
     plugin.on_execute_tool("activate_skill", {"name": "code-review"}, ctx=ctx)
-    assert ctx.skill_session_state.is_activated("code-review")
-    rec = ctx.skill_session_state.get("code-review")
+    assert ctx.handles.skill_session_state.is_activated("code-review")
+    rec = ctx.handles.skill_session_state.get("code-review")
     assert rec.turn == 2  # from ctx.turn_index
 
 
@@ -157,13 +159,13 @@ def test_second_activation_increments_notices(tmp_path):
     plugin.on_execute_tool("activate_skill", {"name": "code-review"}, ctx=ctx)
     plugin.on_execute_tool("activate_skill", {"name": "code-review"}, ctx=ctx)
     plugin.on_execute_tool("activate_skill", {"name": "code-review"}, ctx=ctx)
-    assert ctx.skill_session_state.get("code-review").notices == 2
+    assert ctx.handles.skill_session_state.get("code-review").notices == 2
 
 
 def test_no_dedup_without_session_state(tmp_path):
     """If ctx has no skill_session_state, activate_skill loads body every time."""
     reg, ctx = _make_registry_and_ctx(tmp_path)
-    del ctx.skill_session_state  # remove session state
+    del ctx.handles.skill_session_state  # remove session state
     plugin = SkillToolsPlugin()
     r1 = plugin.on_execute_tool("activate_skill", {"name": "code-review"}, ctx=ctx)
     assert "content" in r1
@@ -181,7 +183,7 @@ def test_different_skills_both_activate(tmp_path):
         "---\nname: triage\ndescription: Triages issues.\n---\n# Triage body\n",
         encoding="utf-8",
     )
-    ctx.skill_registry.register(SkillRecord(name="triage", description="Triages issues.", path=skill2_md))
+    ctx.handles.skill_registry.register(SkillRecord(name="triage", description="Triages issues.", path=skill2_md))
 
     plugin = SkillToolsPlugin()
     r1 = plugin.on_execute_tool("activate_skill", {"name": "code-review"}, ctx=ctx)
@@ -189,13 +191,13 @@ def test_different_skills_both_activate(tmp_path):
     assert "content" in r1
     assert "content" in r2
     # Both marked in session
-    assert ctx.skill_session_state.is_activated("code-review")
-    assert ctx.skill_session_state.is_activated("triage")
+    assert ctx.handles.skill_session_state.is_activated("code-review")
+    assert ctx.handles.skill_session_state.is_activated("triage")
 
 
 def test_deactivate_unpins_and_allows_reload(tmp_path):
     _, ctx = _make_registry_and_ctx(tmp_path)
-    ctx.skill_allow_unload = True
+    ctx.handles.skill_allow_unload = True
     plugin = SkillToolsPlugin()
     plugin.on_execute_tool("activate_skill", {"name": "code-review"}, ctx=ctx)
 
@@ -210,20 +212,20 @@ def test_deactivate_unpins_and_allows_reload(tmp_path):
             self.removed.append(name)
 
     pin = _Pin()
-    ctx.activated_skills_plugin = pin
+    ctx.handles.activated_skills_plugin = pin
     result = plugin.on_execute_tool("activate_skill", {"name": "code-review", "unload": True}, ctx=ctx)
     assert result["deactivated"] is True
     assert "no longer in force" in result["notice"]
-    assert not ctx.skill_session_state.is_activated("code-review")
+    assert not ctx.handles.skill_session_state.is_activated("code-review")
     assert pin.removed == ["code-review"]
     reload = plugin.on_execute_tool("activate_skill", {"name": "code-review"}, ctx=ctx)
     assert "content" in reload
-    assert ctx.skill_session_state.is_activated("code-review")
+    assert ctx.handles.skill_session_state.is_activated("code-review")
 
 
 def test_unload_string_true(tmp_path):
     _, ctx = _make_registry_and_ctx(tmp_path)
-    ctx.skill_allow_unload = True
+    ctx.handles.skill_allow_unload = True
     plugin = SkillToolsPlugin()
     plugin.on_execute_tool("activate_skill", {"name": "code-review"}, ctx=ctx)
     result = plugin.on_execute_tool("activate_skill", {"name": "code-review", "unload": "true"}, ctx=ctx)
@@ -241,7 +243,7 @@ def test_unload_param_not_advertised_by_default(tmp_path):
 
 def test_unload_unknown_skill_names_the_miss(tmp_path):
     _, ctx = _make_registry_and_ctx(tmp_path)
-    ctx.skill_allow_unload = True
+    ctx.handles.skill_allow_unload = True
     plugin = SkillToolsPlugin()
     result = plugin.on_execute_tool("activate_skill", {"name": "does-not-exist", "unload": True}, ctx=ctx)
     assert "not found" in result["error"]
@@ -250,11 +252,11 @@ def test_unload_unknown_skill_names_the_miss(tmp_path):
 
 def test_unload_rejected_when_disabled(tmp_path):
     _, ctx = _make_registry_and_ctx(tmp_path)
-    ctx.skill_allow_unload = False
+    ctx.handles.skill_allow_unload = False
     plugin = SkillToolsPlugin()
     plugin.on_execute_tool("activate_skill", {"name": "code-review"}, ctx=ctx)
     result = plugin.on_execute_tool("activate_skill", {"name": "code-review", "unload": True}, ctx=ctx)
     assert result["deactivated"] is False
     assert "disabled" in result["error"]
     assert "Agent Skills spec" in result["error"]
-    assert ctx.skill_session_state.is_activated("code-review")
+    assert ctx.handles.skill_session_state.is_activated("code-review")

@@ -28,7 +28,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, NamedTuple
 
 from mas.library.standard.lib.comm.payload import MAX_MESSAGE_SIZE
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 from library_ioa.plugins.slim.actor import SlimBindingError, binding_failure, raise_clean
 from library_ioa.plugins.slim.names import slim_app_triple

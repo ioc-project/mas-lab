@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 import pytest
-from mas.runtime.trace_io import read_trace_text
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 from scaling_support import (
     isolate_lab_env,
     lab_ports,

@@ -121,32 +121,6 @@ properties:
         items:
           type: string
 
-      control:
-        type: array
-        description: >
-          Deprecated. Control files this overlay attaches for the session.
-          Each row is {ref, agents}, resolved against the overlay file.
-          Attach Controls with --control or a Flavour spec.control list.
-        items:
-          type: object
-          additionalProperties: false
-          required: [ref]
-          properties:
-            ref:
-              type: string
-              minLength: 1
-            agents:
-              oneOf:
-                - type: string
-                  minLength: 1
-                  description: "$all, $entry, one agent or group id, or the same agent path as --override"
-                - type: array
-                  items:
-                    type: string
-                    minLength: 1
-                  minItems: 1
-                  uniqueItems: true
-
     allOf:
       - if:
           required: [target]

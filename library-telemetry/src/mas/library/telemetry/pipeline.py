@@ -17,7 +17,7 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, Iterator, List
 
-from mas.runtime.trace_io import load_events
+from mas.library.standard.lib.observability.trace_io import load_events
 
 logger = logging.getLogger(__name__)
 

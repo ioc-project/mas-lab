@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 from mas.library.standard.lib.comm.context import mint_context
+from mas.library.standard.lib.comm.delegation_api import LINK_USES
 from mas.library.standard.lib.comm.payload import (
     MAX_MESSAGE_SIZE,
     bound_inbound,
@@ -16,11 +17,13 @@ from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentComm, LocalGroupFabric
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
 from mas.library.standard.plugins.system_tools.send import SendTool
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, bound_session
-from mas.runtime.boundary.receive_api import Envelope
+from mas.runtime.contracts.agent_comm import AgentCommError, SendContext, bound_session
+from mas.runtime.contracts.receive_api import Envelope
 
 
 class _RunTurn:
+    USES = LINK_USES
+
     def __init__(self) -> None:
         self.calls: list[tuple] = []
         self.notify_calls: list[tuple] = []
@@ -53,13 +56,15 @@ class _RunTurn:
 
 
 class _TaskOnly:
+    USES = LINK_USES
+
     async def asend(self, target_agent_id: str, task: str, **_kwargs: object) -> str:
         return f"task:{target_agent_id}:{task}"
 
 
 class _Control:
     def __init__(self) -> None:
-        from mas.runtime.boundary.control.contract import ControlCapability
+        from mas.runtime.contracts.control import ControlCapability
 
         self.calls: list[tuple[str, str, str, str]] = []
         self.capability = ControlCapability(
@@ -304,6 +309,8 @@ async def test_local_group_async_inform() -> None:
     seen: list[str] = []
 
     class Handler:
+        USES = LINK_USES
+
         def __call__(self, agent_id: str, task: str, *_args: object) -> str:
             seen.append(task)
             return f"sync:{task}"

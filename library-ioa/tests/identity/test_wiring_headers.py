@@ -11,7 +11,7 @@ import pytest
 from mas.library.standard.lib.identity.principal import bind
 from mas.library.standard.lib.stack import Envelope, Layer, Stack
 from mas.library.standard.plugins.identity.layer import IdentityLayer
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from wiring_builders import a2a_stack, chat, close, envelope, identity_step, key_ref, llm_provider, mcp_provider
 from wiring_schemes import Raising, TokenPerTask
 from wiring_servers import FakeLlm, FakeMcp, Reply, serve_a2a
@@ -148,7 +148,7 @@ async def test_a_401_is_answered_once_with_a_challenge_evidence() -> None:
 
 
 async def test_the_401_retry_publishes_an_identity_challenge_event() -> None:
-    from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
+    from mas.runtime.contracts.events import EventStream, reset_event_stream, set_event_stream
 
     stream, seen = EventStream(), []
     stream.subscribe(seen.append)

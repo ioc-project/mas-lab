@@ -8,7 +8,7 @@ A contract is a Python protocol for one runtime boundary. This page is for contr
 the right contract for a new runtime feature. It classifies contracts into three families and gives a selection guide.
 
 ```python
-from mas.runtime.contracts import ToolContract, MemoryContract, RecorderContract
+from mas.runtime.contracts import ToolContract, MemoryContract
 ```
 
 ## The three families
@@ -17,7 +17,7 @@ from mas.runtime.contracts import ToolContract, MemoryContract, RecorderContract
 
 | Family | Meaning | Typical question | Examples |
 | --- | --- | --- | --- |
-| Capability | What the runtime can access or expose | What operation is available? | `ToolContract`, `MemoryContract`, `RecorderContract` |
+| Capability | What the runtime can access or expose | What operation is available? | `ToolContract`, `MemoryContract` |
 | Orchestration | How control flows across agents | How are agents invoked and stitched together? | `DelegationContract` |
 | Governance | What is allowed | Is this operation permitted right now? | `budget@v1`, governance plugins |
 
@@ -29,7 +29,7 @@ A chokepoint is a runtime execution site. A contract is a developer-facing proto
 Several contracts can share one chokepoint, so the runtime has more contracts than chokepoints:
 
 - The tool chokepoint can host `ToolContract` and human-in-the-loop (HITL) plugins.
-- The model chokepoint can host the LLM provider and `RecorderContract`.
+- The model chokepoint can host the LLM provider and observability sinks.
 - The state chokepoint can host `MemoryContract` and session state.
 
 See [mealy-hooks-and-closure.md](mealy-hooks-and-closure.md) for the closure model.

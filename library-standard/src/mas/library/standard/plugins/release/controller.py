@@ -16,7 +16,7 @@ import re
 
 from mas.library.standard.lib.stack.errors import ReleaseRefused
 from mas.library.standard.plugins.release.policy import Candidate, Decision, Outcome, ReleasePolicy
-from mas.runtime.boundary.obs.records import publish_record
+from mas.runtime.driver.obs_sinks import publish_record
 
 logger = logging.getLogger(__name__)
 

@@ -55,7 +55,6 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT_S = 30.0
 MAX_TIMEOUT_S = 300.0
-ON_ERROR = ("log", "fail")
 DRAIN_S = 30.0  # how long the process waits at exit for the calls still queued on non-blocking hooks
 
 _EXIT_SIGNALS = tuple(s for s in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGHUP", None)) if s is not None)

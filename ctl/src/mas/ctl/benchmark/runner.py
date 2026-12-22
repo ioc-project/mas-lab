@@ -51,9 +51,8 @@ from mas.lab.manifest.load import (
     should_merge_stacked_entry_agent_config,
 )
 from mas.lab.runners.constants import DEFAULT_LAB_RUNNER_ID
-from mas.lab.runners.protocol import RunResult
-from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
-from mas.runtime.run_artifact import RunArtifact
+from mas.lab.runners.protocol import RunArtifact, RunResult
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -151,10 +150,8 @@ def bench_obs_config(
     if mas_config:
         groups = group_members(mas_config)
     obs_cfg = resolve_observability_config(
-        events=True,
+        record=True,
         events_file=str(events_path),
-        events_stdout=False,
-        events_format=None,
         agent_id=agent_id,
         mas_id=mas_id,
         manifest=manifest,
@@ -312,7 +309,7 @@ class MasBenchRunner:
             from mas.runtime.spec.model_ref import SLOT_MAIN, slot_model
 
             experiment_default_model = slot_model(experiment_model_slots, SLOT_MAIN)
-        from mas.runtime.engine.run_seed import bind_run_seed, reset_run_seed
+        from mas.runtime.driver.run_seed import bind_run_seed, reset_run_seed
         from mas.runtime.spec.batch_cache import bind_batch_cache, reset_batch_cache
 
         _cache_token = bind_batch_cache(batch_cache) if batch_cache is not None else None
@@ -784,7 +781,7 @@ class MasBenchRunner:
         """
         from mas.ctl.session.inbox import LoopInbox
         from mas.ctl.session.observability import setup_observability
-        from mas.runtime.boundary.loop import LoopError
+        from mas.runtime.contracts.agent_loop import LoopError
 
         flavour = session_flavour_with_controls(
             flavour,

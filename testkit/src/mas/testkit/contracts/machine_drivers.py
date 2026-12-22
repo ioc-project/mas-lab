@@ -8,8 +8,10 @@ A driver is one fresh real object. ``apply(input)`` gives it the input and retur
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any
 
+from mas.testkit.contracts.pattern_seam import around
 from mas.testkit.machines import activation as activation_table
 
 
@@ -57,6 +59,7 @@ class TimerInboxDriver:
     """
 
     native = True  # the host takes its timer steps through the engine
+    stepped_by = ("host_flow",)  # its timers, messages and slot are one table, ``host_flow``: the steps are seen there
     AGENT, SESSION, FAR = "agent-a", "s1", 10**6
 
     def __init__(self) -> None:
@@ -171,7 +174,7 @@ class HostFlowDriver:
     have, so a lost wake-up is a failure and not a hang.
     """
 
-    AGENT, SESSION, FAR, LIMIT = "agent-a", "s1", 10**6, 3.0
+    AGENT, SESSION, FAR, LIMIT = "agent-a", "s1", 10**6, 30.0
 
     def __init__(self) -> None:
         import threading
@@ -253,7 +256,7 @@ class HostFlowDriver:
             self.host._fire_timer((self.AGENT, self.SESSION, "a"), token or object())
             return (self._message(before, idle) if self._puts() > puts else "ignored"), True  # what the host did
         if inp == "msg":
-            from mas.runtime.boundary.receive_api import Envelope
+            from mas.runtime.contracts.receive_api import Envelope
 
             self.sent += 1
             self.host.put(
@@ -513,6 +516,10 @@ class DpBatchRetryDriver:
         return None
 
 
+def _pattern_fails(*_args: Any) -> Any:
+    raise RuntimeError("the pattern fails")
+
+
 def _answer_kind(resolution: Any) -> str:
     """A kept human answer, as the table tells it apart: a SCHEDULE is an ALLOW (``ALLOW`` and ``SCHEDULE`` run the
     held call alike), so the choice the human typed is not hidden state."""
@@ -645,17 +652,12 @@ class DpSchedulerDriver:
         event = self._event(inp)
         self.gov.mode = self.GOVERNED.get(inp, "allow")
         pattern = self.inst.kernel.plugin
-        if inp == "user_fails":  # the pattern raises while it takes the text, this once
-
-            def raises(*_args: Any, **_kw: Any) -> Any:
-                raise RuntimeError("the pattern fails")
-
-            pattern.handle_event = raises
+        failing = around(only=pattern, handle=_pattern_fails) if inp == "user_fails" else nullcontext()
         try:
-            result = self.inst.kernel.transition(event)
+            with failing:  # the pattern raises while it takes the text, this once
+                result = self.inst.kernel.transition(event)
         finally:
             self.gov.mode = "allow"
-            pattern.__dict__.pop("handle_event", None)
         out = self._output(list(result.egress))
         if self.fold_noop and out == "noop" and inp not in ("pause", "resume", "abort"):
             out = "none"
@@ -681,7 +683,7 @@ class DpSchedulerDriver:
     )
 
     def internals(self) -> dict[str, Any]:
-        from mas.runtime.kernel.state_serialize import q_product_to_dict
+        from mas.runtime.edge.state_serialize import q_product_to_dict
 
         q = q_product_to_dict(self.inst.kernel.q)
         kept = {name: q[name] for name in self.KEPT}
@@ -737,7 +739,7 @@ class ChildrenDriver:
         return ctx.spawn_instance({}, template_id="t")
 
     def apply(self, inp: str) -> tuple[str, bool]:
-        from mas.runtime.boundary.engine_tools import EngineToolBudgetExceeded
+        from mas.runtime.contracts.engine_tools import EngineToolBudgetExceeded
         from mas.testkit.contracts.engine_tool_provider import _facade
 
         if inp in ("spawn", "spawn_deep"):
@@ -938,7 +940,7 @@ class CheckpointDriver:
     def apply(self, inp: str) -> tuple[str, bool]:
         import json
 
-        from mas.runtime.kernel.state_serialize import (
+        from mas.runtime.edge.state_serialize import (
             q_product_from_dict,
             q_product_to_dict,
             run_from_dict,

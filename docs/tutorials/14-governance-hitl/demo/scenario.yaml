@@ -28,9 +28,7 @@ sections:
       - type: command
         title: "Validate with tools + auto-approve governance"
         command: >-
-          mas-ctl validate docs/tutorials/14-governance-hitl/agent.yaml
-          -o docs/tutorials/14-governance-hitl/overlays/tools.yaml
-          -o docs/tutorials/14-governance-hitl/controls/governance-auto-approve.yaml
+          mas-ctl validate docs/tutorials/14-governance-hitl/controls/governance-auto-approve.yaml
         allowed_modes: [offline]
         expected_exit_code: 0
         expected_output: "OK"
@@ -38,9 +36,7 @@ sections:
       - type: command
         title: "Validate with tools + auto-deny governance"
         command: >-
-          mas-ctl validate docs/tutorials/14-governance-hitl/agent.yaml
-          -o docs/tutorials/14-governance-hitl/overlays/tools.yaml
-          -o docs/tutorials/14-governance-hitl/controls/governance-auto-deny.yaml
+          mas-ctl validate docs/tutorials/14-governance-hitl/controls/governance-auto-deny.yaml
         allowed_modes: [offline]
         expected_exit_code: 0
         expected_output: "OK"

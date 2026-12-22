@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 
-from mas.runtime.boundary.delegation.policy import parse_delegate_tool_name
+from mas.runtime.contracts.delegation import parse_delegate_tool_name
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.schema.egress import EmitClientResponse, InvokeEngineIo

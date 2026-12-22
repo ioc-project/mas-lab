@@ -18,8 +18,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from mas.library.standard.lib.comm.turn_end import check_call
-from mas.runtime.boundary.send_api import AddressView
-from mas.runtime.boundary.turn_end import ERROR, EndCall, Stop, TurnContext, TurnEndError
+from mas.runtime.contracts.send_api import AddressView
+from mas.runtime.contracts.turn_end import ERROR, EndCall, Stop, TurnContext, TurnEndError
 
 ROUND_LIMIT = "round_limit"
 DEADLINE = "deadline"

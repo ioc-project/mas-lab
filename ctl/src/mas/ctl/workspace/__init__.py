@@ -6,14 +6,14 @@ from mas.ctl.workspace.config import (
     UserConfig,
     WorkspaceConfig,
     infra_refs_from_env,
-    merge_infra_interceptors,
     merge_infra_refs,
+    merge_middleware_refs,
 )
 
 __all__ = [
     "UserConfig",
     "WorkspaceConfig",
     "infra_refs_from_env",
-    "merge_infra_interceptors",
+    "merge_middleware_refs",
     "merge_infra_refs",
 ]

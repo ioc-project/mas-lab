@@ -5,9 +5,9 @@
 from __future__ import annotations
 
 import pytest
+from mas.library.standard.lib.llm.reasoning import coerce_reasoning_settings
 from mas.library.standard.plugins.llm.http_protocol import HttpLlmProtocol, protocol_http_steps
 from mas.library.standard.plugins.llm.openai import OpenAILLMProvider
-from mas.runtime.engine.llm_reasoning import coerce_reasoning_settings
 
 
 def test_protocol_http_steps_read_proxy_and_url() -> None:

@@ -13,44 +13,11 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import yaml
+from mas.lab.benchmark.pipeline.schema_keys_generated import PIPELINE_CONFIG_KEYS, PIPELINE_STEP_KEYS
 
-#: Keys accepted at the step level in a pipeline YAML.
-_STEP_KNOWN_KEYS: frozenset = frozenset(
-    {
-        "name",
-        "type",
-        "config",
-        "depends_on",
-        "description",
-        "persist",
-        "phase",
-        "per_scenario",
-        "per_run",
-        "concurrency",
-        "in",
-        "out",
-        "scope",
-        "role",
-        "resource",
-        "refresh",
-        "batch",
-        "realtime",
-        "mode",
-    }
-)
-
-#: Keys accepted at the pipeline-config level.
-_CONFIG_KNOWN_KEYS: frozenset = frozenset(
-    {
-        "name",
-        "version",
-        "description",
-        "output",
-        "steps",
-        "max_active",
-        "max_scheduled_batches",
-    }
-)
+#: Keys accepted at the step level and at the pipeline-config level in a pipeline YAML (read off pipeline.schema.yaml).
+_STEP_KNOWN_KEYS: frozenset = PIPELINE_STEP_KEYS
+_CONFIG_KNOWN_KEYS: frozenset = PIPELINE_CONFIG_KEYS
 
 _MISSING = object()  # sentinel for "no default"
 

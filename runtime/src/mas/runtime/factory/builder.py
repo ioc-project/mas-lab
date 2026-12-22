@@ -7,10 +7,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from mas.runtime.boundary.hitl.responders import HitlResponder
-from mas.runtime.engine.simulated import SimulatedEngine
-from mas.runtime.kernel.config import KernelConfig
+from mas.runtime.contracts.hitl_responder import HitlResponder
 from mas.runtime.driver.instance import RuntimeInstance
+from mas.runtime.driver.simulated import SimulatedEngine
+from mas.runtime.kernel.config import KernelConfig
 
 
 @dataclass

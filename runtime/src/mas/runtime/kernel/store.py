@@ -15,6 +15,8 @@ operation to it (a test runs every operation of every store through it).
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import cache
+from pathlib import Path
 from typing import Any, NamedTuple
 
 __all__ = ["EMPTY", "FrozenDict", "Op", "Store", "check_writes", "frozen"]
@@ -78,6 +80,30 @@ class Store:
 
     def step(self, value: Any, op: str, /, **args: Any) -> tuple[Any, Any]:
         return self.ops[op].run(value, **args)
+
+
+@cache
+def _table() -> dict[str, Any]:
+    from mas.runtime.spec.yaml_errors import safe_yaml_load
+
+    return safe_yaml_load(Path(__file__).with_name("stores.yaml").read_text(encoding="utf-8"))
+
+
+def from_table(name: str, space: dict[str, Any]) -> Store:
+    """The store ``name`` of ``stores.yaml``, its operations being the functions of the module ``space`` it names."""
+    body = _table()[name]
+    value_type = space[body["value"]]
+    ops = {}
+    for op, row in body["ops"].items():
+        writes = row["writes"]
+        if writes == "all":
+            fields = frozenset(value_type._fields)
+        elif isinstance(writes, dict):  # the facts of one scope
+            fields = frozenset(n for n, scope in space["SCOPES"].items() if scope == writes["scope"])
+        else:
+            fields = frozenset(writes)
+        ops[op] = Op(space[row["fn"]], fields, row.get("doc", ""))
+    return Store(name, value_type, ops)
 
 
 def check_writes(store: Store, value: Any, op: str, /, **args: Any) -> tuple[Any, Any]:

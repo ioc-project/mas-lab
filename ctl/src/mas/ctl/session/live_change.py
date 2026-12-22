@@ -17,7 +17,7 @@ import json
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from mas.runtime.boundary.control.effects import allowed, covers, parse_path
+from mas.runtime.spec.effects import allowed, covers, parse_path
 from mas.runtime.spec.path_model import identity_pair
 
 SESSION_ROOT = "session"
@@ -106,7 +106,7 @@ def undeclared_finding(row: Mapping[str, Any]) -> str | None:
 
 def _core_reads() -> tuple[str, ...]:
     """What the LLM engine re-reads when the spec moves: the settings of a model row."""
-    from mas.runtime.engine.llm_request import SAMPLING_KEYS
+    from mas.library.standard.lib.llm.request import SAMPLING_KEYS
 
     keys = {*SAMPLING_KEYS, "tool_call_recovery", "extra"}
     reasoning = ("effort", "budget_tokens", "exclude", "mode", "think", "include")

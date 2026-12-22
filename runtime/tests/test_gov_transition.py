@@ -1,10 +1,10 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""boundary/gov/transition.py — GovTransition construction for governance plugins."""
+"""contracts/governance.py — GovTransition construction for governance plugins."""
 
 from __future__ import annotations
 
-from mas.runtime.boundary.gov.transition import GovTransition, build_gov_transition
+from mas.runtime.contracts.governance import GovTransition, build_gov_transition
 from mas.runtime.kernel.state import QProduct
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.hitl import HitlResolveChoice
@@ -32,8 +32,8 @@ def test_ingress_user_input_received_shape() -> None:
 
 def test_egress_tool_call_resolves_machine_and_tool_name_from_shared_pending_fields() -> None:
     q = QProduct()
-    q.pending_tool_name = "lookup_schedule"
-    q.pending_tool_args = {"origin": "A", "destination": "B"}
+    q.assign("pending_tool_name", "lookup_schedule")
+    q.assign("pending_tool_args", {"origin": "A", "destination": "B"})
     symbol = InvokeEngineIo(correlation_id=1, op="TOOL_CALL")
 
     t = build_gov_transition("egress", symbol, q=q, agent_id="agent-1")
@@ -53,8 +53,8 @@ def test_egress_tool_call_prefers_pending_tools_by_cid_over_shared_fields() -> N
     not whichever one happened to be scheduled last — same resolution the
     driver itself uses at dispatch time (see driver.py's _dispatch_engine_batch)."""
     q = QProduct()
-    q.pending_tool_name = "get_attractions"  # the (wrong, last-scheduled) shared field
-    q.pending_tool_args = {"city": "Verdantia"}
+    q.assign("pending_tool_name", "get_attractions")  # the (wrong, last-scheduled) shared field
+    q.assign("pending_tool_args", {"city": "Verdantia"})
     q.apply("calls", "bind", cid=1, name="lookup_schedule", args={"origin": "A", "destination": "B"})
 
     symbol = InvokeEngineIo(correlation_id=1, op="TOOL_CALL")

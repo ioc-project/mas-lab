@@ -12,6 +12,9 @@ itself via ``force-include`` and resolved through ``importlib.resources``).
 from __future__ import annotations
 
 import hashlib
+import re
+from dataclasses import dataclass
+from functools import lru_cache
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -33,68 +36,66 @@ def _packaged_schema_root() -> Path:
 
 SCHEMA_ROOT = _repo_checkout_schema_root() or _packaged_schema_root()
 
-_KIND_MAP: dict[str, str] = {
-    "agent": "runtime/agent.schema.yaml",
-    "mas": "runtime/mas.schema.yaml",
-    "overlay": "runtime/overlay.schema.yaml",
-    "infra": "runtime/infra.schema.yaml",
-    "application": "runtime/infra.schema.yaml",
-    "flavour": "runtime/flavour.schema.yaml",
-    "control": "runtime/control.schema.yaml",
-    "workflow": "runtime/workflow.schema.yaml",
-    "tool": "runtime/tool.schema.yaml",
-    "tool_bundle": "runtime/tool_bundle.schema.yaml",
-    "prompt_bundle": "runtime/prompt_bundle.schema.yaml",
-    "deployment": "deployment.schema.yaml",
-    "runtime_profile": "runtime-profile.schema.yaml",
-    "runtime-profile": "runtime-profile.schema.yaml",
-    "memory_seed": "memory-seed.schema.yaml",
-    "memory-seed": "memory-seed.schema.yaml",
-    "checkpoint": "checkpoint.schema.yaml",
-    "effective_bind": "effective-bind.schema.yaml",
-    "effective-bind": "effective-bind.schema.yaml",
-    "placement_plan": "placement-plan.schema.yaml",
-    "experiment": "lab/experiment.schema.yaml",
-    "lab_config": "lab/lab-config.schema.yaml",
-    "dataset": "lab/dataset.schema.yaml",
-    "pipeline": "lab/pipeline.schema.yaml",
-    "library": "library.schema.yaml",
-    "config": "config.schema.yaml",
-}
+# Where the manifest schemas live, relative to SCHEMA_ROOT. Fragments, artefacts and plugin schemas are not manifests.
+_MANIFEST_SCHEMA_GLOBS = ("*.schema.yaml", "runtime/*.schema.yaml", "lab/*.schema.yaml")
 
-_YAML_KIND: dict[str, str] = {
-    "Agent": "agent",
-    "MAS": "mas",
-    "Overlay": "overlay",
-    "Workflow": "workflow",
-    "Flavour": "flavour",
-    "Control": "control",
-    "Tool": "tool",
-    "PromptBundle": "prompt_bundle",
-    "ToolBundle": "tool_bundle",
-    "Deployment": "deployment",
-    "RuntimeProfile": "runtime_profile",
-    "PlacementPlan": "placement_plan",
-    "MemorySeed": "memory_seed",
-    "InfraBundle": "infra",
-    "InfraMiddleware": "infra",
-    "InfraInterceptor": "infra",
-    "LLMProxy": "infra",
-    "LLMLocal": "infra",
-    "ToolServerRegistry": "infra",
-    "PersonalSecrets": "infra",
-    "Application": "infra",
-    "ToolRegistry": "infra",
-    "ToolProvider": "infra",
-    "Datastore": "infra",
-    "SecretsProvider": "infra",
-    "Infrastructure": "infra",
-    "ServiceBundle": "infra",
-    "RuntimeEngine": "infra",
-    "Library": "library",
-}
-# The kind is named by keyword: a quoted key of that name reads as a hand-built credential header to the host guard.
-_YAML_KIND.update(dict(Authorization="infra"))
+
+@dataclass(frozen=True)
+class SchemaEntry:
+    """One manifest schema: the name its kind goes by, the ``kind:`` values it accepts, and its file."""
+
+    name: str
+    kinds: tuple[str, ...]
+    path: Path
+
+
+def _norm(kind: str) -> str:
+    """``tool_bundle``, ``tool-bundle`` and ``ToolBundle`` are one kind."""
+    return re.sub(r"[-_]", "", kind.lower())
+
+
+def _snake(kind: str) -> str:
+    snake = re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", kind)
+    return re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", snake).lower()
+
+
+def _stated_kinds(doc: dict) -> tuple[str, ...]:
+    """The ``kind`` values a schema states: ``properties.kind`` is a ``const`` or an ``enum``."""
+    prop = (doc.get("properties") or {}).get("kind") or {}
+    values = [prop["const"]] if "const" in prop else list(prop.get("enum") or [])
+    return tuple(v for v in values if isinstance(v, str))
+
+
+@lru_cache(maxsize=1)
+def schema_index() -> dict[str, SchemaEntry]:
+    """Every manifest schema under ``docs/schemas``, by normalised kind name, read from the schemas themselves.
+
+    A schema states its kinds in ``properties.kind`` (a ``const``, or an ``enum`` for a schema several kinds share)
+    and, when that does not give the name it goes by, in a top-level ``x-kind``. A schema with neither is not a
+    manifest schema. The documents that are told apart by shape, not by ``kind`` (experiment, pipeline,
+    lab-config), are found by :func:`declared_kind`.
+    """
+    out: dict[str, SchemaEntry] = {}
+    for pattern in _MANIFEST_SCHEMA_GLOBS:
+        for path in sorted(SCHEMA_ROOT.glob(pattern)):
+            doc = cached_yaml_document(path)
+            kinds = _stated_kinds(doc) if isinstance(doc, dict) else ()
+            name = doc.get("x-kind") if isinstance(doc, dict) else None
+            if not name and kinds:
+                name = _snake(kinds[0])
+            if not name:
+                continue
+            entry = SchemaEntry(str(name), kinds, path)
+            for key in {_norm(entry.name), *map(_norm, kinds)}:
+                if key in out and out[key].path != path:
+                    raise ValueError(f"kind {key!r} is claimed by {out[key].path.name} and {path.name}")
+                out[key] = entry
+    return out
+
+
+def schema_entries() -> list[SchemaEntry]:
+    """Each manifest schema once, by name."""
+    return sorted({e.path: e for e in schema_index().values()}.values(), key=lambda e: e.name)
 
 
 def schema_root() -> Path:
@@ -113,25 +114,14 @@ def declared_kind(data: dict) -> str | None:
         return "lab-config"
     explicit = data.get("kind")
     if isinstance(explicit, str):
-        mapped = _YAML_KIND.get(explicit, explicit.lower())
-        if mapped in _KIND_MAP or schema_path_for_kind(mapped) is not None:
-            return mapped
-        if explicit == "Dataset":
-            return "dataset"
+        entry = schema_index().get(_norm(explicit))
+        return entry.name if entry else None
     return None
 
 
-def infer_kind(data: dict) -> str | None:
-    """Alias for :func:`declared_kind` (explicit manifest shape only)."""
-    return declared_kind(data)
-
-
 def schema_path_for_kind(kind: str) -> Path | None:
-    rel = _KIND_MAP.get(kind.lower().replace("-", "_"))
-    if rel is None:
-        return None
-    path = SCHEMA_ROOT / rel
-    return path if path.exists() else None
+    entry = schema_index().get(_norm(kind))
+    return entry.path if entry else None
 
 
 def load_schema(kind: str) -> dict:
@@ -177,6 +167,7 @@ def _stamps_match(stamps: tuple[tuple[str, str], ...]) -> bool:
 def clear_schema_caches() -> None:
     """Drop inlined schema fragments and parsed YAML. Next load re-reads disk."""
     _RESOLVED_SCHEMA.clear()
+    schema_index.cache_clear()
     clear_yaml_file_cache()
 
 
@@ -256,4 +247,4 @@ def _resolve_local_refs(
 
 
 def list_schema_kinds() -> list[str]:
-    return sorted(_KIND_MAP.keys())
+    return [e.name for e in schema_entries()]

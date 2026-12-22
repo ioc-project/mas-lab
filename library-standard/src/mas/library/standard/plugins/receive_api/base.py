@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from typing import ClassVar
 
 from mas.library.standard.lib.comm.turn_queue import QueueAt
-from mas.runtime.boundary.receive_api import Admit, AgentView, Decision, Envelope, InboxView
+from mas.runtime.contracts.receive_api import Admit, AgentView, Decision, Envelope, InboxView
 
 WHEN_BUSY = frozenset({"queue", "busy", "inject", "drop"})
 WHEN_WAITING = frozenset({"decline", "queue"})

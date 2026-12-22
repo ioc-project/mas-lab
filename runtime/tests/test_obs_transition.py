@@ -6,12 +6,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.boundary.obs.plugins import build_observability_plugins
-from mas.runtime.boundary.obs.transition import TransitionEvent, boundary_event_to_transition
+from mas.library.standard.lib.observability.trace_io import read_trace_text
+from mas.runtime.contracts.observability import ObservabilityPlugin, TransitionEvent, boundary_event_to_transition
+from mas.runtime.driver.obs_sinks import build_observability_plugins
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 from mas.runtime.schema.observability import ObservabilityEvent, ObsEventKind, ObsPhase
-from mas.runtime.trace_io import read_trace_text
 
 
 @dataclass
@@ -172,7 +171,7 @@ def test_native_plugin_contract_call_alone_does_not_emit_llm_call(tmp_path) -> N
     llm_call_start/end that ENGINE_IO/ENGINE_IO_RETURN already produce for the
     same call, with no shared dedup key between the two, corrupting the
     trajectory (a phantom zero-content "call" record)."""
-    from mas.runtime.boundary.obs.binding import ObservabilityBinding
+    from mas.runtime.spec.obs import ObservabilityBinding
 
     binding = ObservabilityBinding(
         plugins=["native"],
@@ -193,7 +192,7 @@ def test_native_plugin_contract_call_alone_does_not_emit_llm_call(tmp_path) -> N
         machine_id="M_obs",
         payload={"op": "LLM_CALL"},
     )
-    op.drain_plugin_queue()
+    op.sinks.drain()
     events_path = tmp_path / "events.jsonl"
     plugin.flush()
     assert events_path.stat().st_size > 0
@@ -205,7 +204,7 @@ def test_native_plugin_engine_io_is_sole_source_of_llm_call(tmp_path) -> None:
     engine_io_return -> contract_call end) must produce exactly one
     llm_call_start and one llm_call_end — ENGINE_IO/ENGINE_IO_RETURN are the
     only source; contract_call brackets the call for parent tracking only."""
-    from mas.runtime.boundary.obs.binding import ObservabilityBinding
+    from mas.runtime.spec.obs import ObservabilityBinding
 
     binding = ObservabilityBinding(
         plugins=["native"],
@@ -234,7 +233,7 @@ def test_native_plugin_engine_io_is_sole_source_of_llm_call(tmp_path) -> None:
         correlation_id=5,
         payload={"op": "LLM_CALL"},
     )
-    op.drain_plugin_queue()
+    op.sinks.drain()
     for plugin in plugins:
         plugin.flush()
     lines = read_trace_text(tmp_path / "events.jsonl").splitlines()
@@ -401,9 +400,9 @@ def test_operator_async_plugins_isolate_failures() -> None:
     cap = _CapturePlugin()
     op.subscribe(_BrokenPlugin())
     op.subscribe(cap)
-    op.enable_async_plugins()
+    op.sinks.start()
     op.record_engine_io(correlation_id=1, op="LLM_CALL")
-    op.drain_plugin_queue()
+    op.sinks.drain()
     assert len(cap.seen) == 1
 
 

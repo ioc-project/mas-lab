@@ -100,6 +100,10 @@ experiment:
       tags: ["extension-model", "passive-injection", "context-contract"]
 
     - id: with-vector-memory-guardrail
+      overlays:
+        logic: [with-vector-memory-guardrail]
+        control: [with-vector-memory-guardrail.control]
+        infra: []
       description: >
         Memory + governance — two orthogonal contract layers active simultaneously.
         The vector memory configuration is identical to with-vector-memory; a

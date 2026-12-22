@@ -11,8 +11,8 @@ import pytest
 from library_ioa.plugins.a2a.exposure import A2AExposure
 from library_ioa.plugins.a2a.harness import A2AHarnessLoop
 from library_ioa.plugins.webserver import UvicornWebServer
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
-from mas.runtime.boundary.loop import LoopError, LoopTask
+from mas.runtime.contracts.agent_comm import AgentCommError
+from mas.runtime.contracts.agent_loop import LoopError, LoopTask
 
 
 class RecordingComm:
@@ -99,7 +99,7 @@ def test_it_drives_a_real_a2a_server_over_http_and_keeps_the_conversation_id() -
         return {"text": f"remote:{prompt}"}
 
     handle = A2AExposure(
-        endpoint={"protocol": "a2a", "usage": "deploy", "url": f"http://127.0.0.1:{port}"},
+        endpoint={"protocol": "a2a", "usage": "listen", "url": f"http://127.0.0.1:{port}"},
         webserver=UvicornWebServer(),
     ).serve_background({"metadata": {"name": "remote"}, "spec": {"description": "a harness"}}, remote)
     loop = A2AHarnessLoop(f"http://127.0.0.1:{port}", timeout=10)
@@ -123,7 +123,7 @@ def test_a_remote_task_that_failed_is_an_error_not_reply_text() -> None:
         raise RuntimeError("no")
 
     handle = A2AExposure(
-        endpoint={"protocol": "a2a", "usage": "deploy", "url": f"http://127.0.0.1:{port}"},
+        endpoint={"protocol": "a2a", "usage": "listen", "url": f"http://127.0.0.1:{port}"},
         webserver=UvicornWebServer(),
     ).serve_background({"metadata": {"name": "remote"}, "spec": {"description": "refuses"}}, refuses)
     loop = A2AHarnessLoop(f"http://127.0.0.1:{port}", timeout=10)

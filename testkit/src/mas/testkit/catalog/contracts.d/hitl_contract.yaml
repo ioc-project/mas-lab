@@ -7,7 +7,7 @@ spec:
       machine: state
       slots: []
       checks: hitl_contract
-      kit: {module: hitl_contract, subject: HitlContractSubject, kernel: [boundary/hitl, contracts/user_communication_contract.py]}
+      kit: {module: hitl_contract, subject: HitlContractSubject, kernel: [contracts/hitl_responder.py, contracts/user_communication_contract.py]}
       properties:
         - {id: answer_shape, class: safety, tier: sanity, severity: low, composes: true, invariants: [HC-01], statement: "It answers a mapping with a text choice, and text steering when it has any, for any question; a non-interactive contract always answers."}
         - {id: faithful, class: safety, tier: contract, severity: medium, composes: true, invariants: [HC-02], statement: What the person chose and said comes back unchanged.}

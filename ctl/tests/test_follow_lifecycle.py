@@ -8,7 +8,7 @@ from mas.ctl.executor.mas_session import follow_lifecycle
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.receive_host import ABORTED, PAUSED, RUNNING, ReceiveHost
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 from mas.runtime.kernel.config import KernelConfig
 
 

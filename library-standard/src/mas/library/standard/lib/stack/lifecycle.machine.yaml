@@ -1,0 +1,39 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The lifecycle of a comm stack: it starts once and stops once.
+#
+# `start` runs the layers bottom first when the stack has not started; asking again does nothing. If a layer fails to
+# start the stack is stopped (the unwind) and the start error is raised; the stack is then stopped but not started.
+# `stop` runs the layers top first the first time and never again, so a stop after a failed start, or a second stop, does
+# nothing. The layers, their order and their errors are not in the table: it says whether the stack runs them.
+schema: machine/v1
+name: stack_lifecycle
+doc: "A comm stack starts once and stops once."
+external:
+  "the stack's owner": [start, stop]
+  "the layers": [started_ok, start_failed]
+effects:
+  start_layers: {effect: stack.start_layers, answers: [], on_return: started_ok, on_raise: start_failed}
+  stop_layers: {effect: stack.stop_layers, answers: []}
+vars:
+  started: {domain: ["no", "yes"], init: "no"}
+  stopped: {domain: ["no", "yes"], init: "no"}
+observe: ["started", "stopped"]
+inputs:
+  start: {doc: "the owner starts the stack"}
+  started_ok: {doc: "every layer started"}
+  start_failed: {doc: "a layer failed to start"}
+  stop: {doc: "the owner stops the stack"}
+rules:
+  - {input: "start", guard: "started == 'no'", out: "'run'", do: [start_layers]}
+  - {input: "start", guard: "started == 'yes'", out: "'noop'"}
+  - {input: "started_ok", guard: "started == 'no'", set: {started: "'yes'"}, out: "'started'"}
+  - {input: "started_ok", guard: "started == 'yes'", out: "'stray'", accepted: false}
+  - {input: "start_failed", set: {stopped: "'yes'"}, out: "'unwind'", do: [stop_layers]}
+  - {input: "stop", guard: "stopped == 'no'", set: {stopped: "'yes'"}, out: "'run'", do: [stop_layers]}
+  - {input: "stop", guard: "stopped == 'yes'", out: "'noop'"}
+properties:
+  layers_stop_at_most_once: {kind: transition, expr: "out == 'noop'", when: "input == 'stop' and stopped == 'yes'", doc: "a stack that has stopped runs no layer's stop again"}
+  layers_start_at_most_once: {kind: transition, expr: "out == 'noop'", when: "input == 'start' and started == 'yes'", doc: "a stack that has started runs no layer's start again"}
+  a_start_is_never_undone: {kind: transition, expr: "next_started == 'yes'", when: "started == 'yes'", doc: "once started the stack stays started; only stopped is added"}
+  can_be_stopped: {kind: reaches, expr: "stopped == 'yes'"}

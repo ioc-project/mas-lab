@@ -15,9 +15,9 @@ from typing import Any, Dict, List
 
 from mas.library.standard.lib.comm.headers import bound_headers, hop_headers
 from mas.library.standard.lib.stack import Handler
-from mas.runtime.boundary.agentcomm.protocol import bound_span, bound_trace, span_of, trace_of
+from mas.library.standard.lib.tool_document import ToolDocument
+from mas.runtime.contracts.agent_comm import bound_span, bound_trace, span_of, trace_of
 from mas.runtime.entrypoint import install_host_environment
-from mas.runtime.manifest.schema.tool import ToolDocument
 from mas.runtime.secrets.errors import SecretRefError
 from mas.runtime.secrets.manifest import load_checked_document
 from mas.runtime.spec.endpoint_usage import usage_listens

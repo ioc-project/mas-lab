@@ -22,8 +22,8 @@ import sys
 from pathlib import Path
 from typing import Hashable
 
+from mas.library.standard.plugins.secrets.private_mode import check_private_mode
 from mas.runtime.secrets.errors import SecretDenied, SecretMissing
-from mas.runtime.secrets.mode import check_private_mode
 from mas.runtime.secrets.ref import NAME_PATTERN, SecretRef
 from mas.runtime.secrets.store import SecretInfo
 from mas.runtime.secrets.value import SecretValue, clean_secret_bytes

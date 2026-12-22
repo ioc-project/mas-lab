@@ -112,7 +112,7 @@ def test_compile_creates_schema_declared_missing_fields(tmp_path: Path) -> None:
     manifest = tmp_path / "cache.yaml"
     manifest.write_text(
         "apiVersion: infra/v1\nkind: InfraMiddleware\nmetadata:\n  name: cache\n"
-        "spec:\n  middleware: llm_cache\n  params:\n    allow_read: true\n",
+        "spec:\n  layer: llm_cache\n  params:\n    allow_read: true\n",
         encoding="utf-8",
     )
     result = CliRunner().invoke(
@@ -191,7 +191,7 @@ def test_compile_middleware_rejects_invalid_override(assignment, tmp_path: Path)
     manifest = tmp_path / "cache.yaml"
     manifest.write_text(
         "apiVersion: infra/v1\nkind: InfraMiddleware\nmetadata:\n  name: cache\n"
-        "spec:\n  middleware: llm_cache\n  params:\n    allow_write: false\n",
+        "spec:\n  layer: llm_cache\n  params:\n    allow_write: false\n",
         encoding="utf-8",
     )
     result = CliRunner().invoke(compile_cmd, [str(manifest), "--override", assignment])

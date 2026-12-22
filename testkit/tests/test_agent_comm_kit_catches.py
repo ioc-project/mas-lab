@@ -13,7 +13,7 @@ from kit_rows import OUTSIDE, one_row
 from mas.library.standard.lib.comm.capabilities import capability_set
 from mas.library.standard.lib.comm.context import mint_context, outgoing_context
 from mas.library.standard.lib.comm.headers import bound_headers, get_headers, merge_headers
-from mas.runtime.boundary.agentcomm.protocol import (
+from mas.runtime.contracts.agent_comm import (
     AgentCommError,
     SendContext,
     bound_context,
@@ -21,6 +21,7 @@ from mas.runtime.boundary.agentcomm.protocol import (
     current_context,
 )
 from mas.runtime.registry import get_registry
+from mas.runtime.reliability.provider_caps import Probe
 from mas.testkit.contracts.agent_comm import (
     INVARIANTS,
     MESHES,
@@ -41,6 +42,9 @@ class GoodLink:
     """A reference link: routes by name, says who sent, carries hop headers, answers a resent id once."""
 
     IN_PROCESS = True  # it hands messages to the kit's peers in this process: no remote peer
+    USES = frozenset(
+        {"delegation.send", "delegation.send_wait", "delegation.answer", "delegation.sender", "delegation.headers"}
+    )
 
     def __init__(self, agent_id: str, peers: Peers, directory: dict) -> None:
         self.agent_id = agent_id
@@ -57,6 +61,12 @@ class GoodLink:
 
     def stop(self) -> None:
         pass
+
+    async def alist_agents(self) -> list[str]:
+        return [n for n in NAMES if n != self.agent_id]
+
+    async def probe(self) -> Probe:
+        return Probe(ok=True)
 
     def _route(self, target: str, sender: str) -> str:
         if target not in NAMES:
@@ -114,6 +124,48 @@ class GoodLink:
     def _check_intent(self, intent: str) -> None:
         if intent not in INTENTS:
             raise AgentCommError(f"unknown intent {intent[:20]!r}")
+
+
+class ListsByAsking(GoodLink):
+    async def alist_agents(self):
+        names = await super().alist_agents()
+        await self.peers.serve(names[0], "who are you")  # a message to find out
+        return names
+
+
+class ListsTwice(GoodLink):
+    async def alist_agents(self):
+        names = await super().alist_agents()
+        return [*names, names[0]]
+
+
+class ListsDifferently(GoodLink):
+    n = 0
+
+    async def alist_agents(self):
+        type(self).n += 1
+        return [f"agent-{self.n}"]
+
+
+class ProbeSends(GoodLink):
+    async def probe(self):
+        await self.peers.serve("b", "ping")
+        return Probe(ok=True)
+
+
+class ProbeRaisesWhenStopped(GoodLink):
+    def stop(self) -> None:
+        self._stopped = True
+
+    async def probe(self):
+        if self._stopped:
+            raise AgentCommError("stopped")
+        return Probe(ok=True)
+
+
+class ProbeNeverOk(GoodLink):
+    async def probe(self):
+        return Probe(ok=False, error="no")
 
 
 def good_mesh(cls: type = GoodLink) -> Any:
@@ -190,11 +242,11 @@ class DropsHeaders(GoodLink):
 
 
 class DeclaresNoSender(DropsSender):
-    CARRIES_SENDER = False
+    USES = GoodLink.USES - {"delegation.sender"}
 
 
 class DeclaresNoHeaders(DropsHeaders):
-    CARRIES_HEADERS = False
+    USES = GoodLink.USES - {"delegation.headers"}
 
 
 class OverAWire(GoodLink):
@@ -551,6 +603,12 @@ MUTANTS = [
     (RemoteTakesLateAnswer, "AC-17"),
     (OneAtATime, "AC-13"),
     (TakesTheLateAnswer, "AC-13"),
+    (ListsByAsking, "AC-24"),
+    (ListsTwice, "AC-24"),
+    (ListsDifferently, "AC-24"),
+    (ProbeSends, "AC-25"),
+    (ProbeRaisesWhenStopped, "AC-25"),
+    (ProbeNeverOk, "AC-25"),
 ]
 
 
@@ -656,7 +714,7 @@ def test_a_link_that_declares_it_carries_no_sender_or_no_headers_is_not_asked_ab
 def test_a_link_inside_the_process_declares_it() -> None:
     from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
 
-    for name in ("local", "local_group", "stack", "trace_context"):
+    for name in ("local", "local_group", "stack"):
         links = AgentCommSubject(lambda: None, name).build()[1]
         assert all(link.IN_PROCESS is True for link in links), name
         assert run_invariants(AgentCommSubject(lambda: None, name), ["AC-16", "AC-17"]) == []

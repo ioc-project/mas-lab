@@ -8,7 +8,6 @@ from pathlib import Path
 from mas.lab.benchmark.pipeline.channel import InprocChannel, set_channel, set_stream_id
 from mas.library.lab.steps.data.deserialize import decode_streaming
 from mas.library.lab.steps.data.serialize import encode_streaming
-from mas.library.standard.lib.jsonl_iter import iter_jsonl_records, peek_jsonl
 
 
 class _BatchCodec:
@@ -37,17 +36,6 @@ class _BatchCodec:
 
     def decode(self, **opts):  # noqa: ANN001
         return [{"fallback": True}]
-
-
-def test_iter_jsonl_never_needs_read_text(tmp_path: Path) -> None:
-    dest = tmp_path / "events.jsonl"
-    dest.write_text(
-        "\n".join(json.dumps({"i": i, "kind": "x"}) for i in range(5)) + "\n",
-        encoding="utf-8",
-    )
-    batches = list(iter_jsonl_records(dest, batch_size=2))
-    assert [len(b) for b in batches] == [2, 2, 1]
-    assert peek_jsonl(dest) == {"i": 0, "kind": "x"}
 
 
 def test_encode_streaming_jsonl_is_batched(tmp_path: Path) -> None:

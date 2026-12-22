@@ -14,7 +14,7 @@ from mas.library.standard.plugins.governance.no_undeclared_peer import (
     send_dest,
     undeclared_peer_observation,
 )
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 

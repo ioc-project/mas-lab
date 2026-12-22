@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import pytest
 from kit_rows import one_row
+from mas.runtime.contracts.transport_classifier import Alias, AliasTable, Drop, Emit, Passthrough
 from mas.runtime.registry import get_registry
 from mas.runtime.schema.transport import INTERNAL, MESSAGE_RECEIVED, MESSAGE_SENT
-from mas.runtime.transport.classifier import Alias, AliasTable, Drop, Emit, Passthrough
 from mas.testkit.contracts.transport_classifier import (
     INVARIANTS,
     TransportClassifierConformance,

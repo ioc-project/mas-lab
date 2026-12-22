@@ -6,14 +6,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from mas.runtime.boundary.gov.error_recovery import (
+from mas.library.standard.lib.governance.error_recovery import (
     ErrorRecoveryAction,
     ErrorRecoveryDecision,
     IngressErrorContext,
-    map_recovery_to_governance,
+    ingress_decision,
 )
-from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision, IngressIntentView
+from mas.runtime.contracts.governance import IngressGovDecision, IngressIntentView
 from mas.runtime.kernel.config import KernelConfig
+from mas.runtime.reliability.tables import step
 from mas.runtime.state.fields import PluginState, Stateful, state_field
 
 
@@ -50,32 +51,18 @@ class BacktrackOnErrorPlugin(Stateful):
         else:
             self.state.repeat_count += 1
 
-        if self.state.repeat_count >= self.repeat_threshold:
-            return ErrorRecoveryDecision(
-                action=ErrorRecoveryAction.BACKTRACK,
-                recoverable=True,
-                message=ctx.error_text,
-            )
-        if ctx.retry_count < ctx.max_retries:
-            return ErrorRecoveryDecision(action=ErrorRecoveryAction.RETRY, recoverable=True)
-        return ErrorRecoveryDecision(action=ErrorRecoveryAction.ALLOW, recoverable=True)
+        _, out = step(
+            "recovery",
+            "idle",
+            "repeated",
+            ctx.max_retries - ctx.retry_count,
+            self.state.repeat_count,
+            self.repeat_threshold,
+        )
+        if out == "backtrack":
+            return ErrorRecoveryDecision(action=ErrorRecoveryAction.BACKTRACK, recoverable=True, message=ctx.error_text)
+        action = ErrorRecoveryAction.RETRY if out == "retry" else ErrorRecoveryAction.ALLOW
+        return ErrorRecoveryDecision(action=action, recoverable=True)
 
     def evaluate_ingress(self, intent: IngressIntentView, *, config: KernelConfig) -> IngressGovDecision:
-        decision = self.decide(
-            IngressErrorContext(
-                response_kind=intent.response_kind,
-                error_text=intent.error_text,
-                retry_count=intent.retry_count,
-                max_retries=intent.max_retries,
-                profile=intent.profile,
-                failure_class=intent.failure_class,
-                failure_code=intent.failure_code,
-            )
-        )
-        return IngressGovDecision(
-            action=map_recovery_to_governance(decision),
-            boundary_code=decision.boundary_code,
-            message=decision.message,
-            recoverable=decision.recoverable,
-            chain=decision.chain,
-        )
+        return ingress_decision(self, intent)

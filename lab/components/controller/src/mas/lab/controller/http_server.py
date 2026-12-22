@@ -1,13 +1,14 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 """HTTP API for mas-lab-ui (stdlib ThreadingHTTPServer)."""
+
 from __future__ import annotations
 
 import json
 import logging
 import re
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable, Optional
+from http.server import BaseHTTPRequestHandler
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from mas.lab.controller.api import ControllerAPI
@@ -232,12 +233,3 @@ class ControllerHTTPHandler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True})
 
         self._error(404, "not found")
-
-
-def start_http_server(*, api: ControllerAPI, host: str = "127.0.0.1", port: int = 9000) -> None:
-    class _Bound(ControllerHTTPHandler):
-        api = api
-
-    server = ThreadingHTTPServer((host, port), _Bound)
-    logger.info("Controller HTTP listening on http://%s:%s", host, port)
-    server.serve_forever()

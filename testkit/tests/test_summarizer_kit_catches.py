@@ -9,7 +9,7 @@ import random
 
 import pytest
 from kit_rows import OUTSIDE, one_row
-from mas.runtime.boundary.model_doors import summarizer_api
+from mas.runtime.doors import summarizer_api
 from mas.testkit.contracts.summarizer import INVARIANTS, SummarizerConformance, SummarizerSubject, run_invariants
 
 

@@ -158,9 +158,9 @@ def test_subagents_restore_keeps_spec_ceilings_and_saved_spend() -> None:
 
 
 async def test_send_plugin_owns_the_delegation_and_claims_only_offered_peers() -> None:
+    from mas.library.standard.lib.system_plugin_host import load_system_plugins
     from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
     from mas.runtime.system_plugins import CallContext
-    from mas.runtime.system_plugins.load import load_system_plugins
 
     bound = load_system_plugins({"system_plugins": ["send"]})
     tool = bound.state_for_capability("delegation")

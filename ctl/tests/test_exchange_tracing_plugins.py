@@ -58,7 +58,7 @@ def test_subscribes_both_trace_and_bridge_plugins_exactly_once():
 
 
 def test_subscribes_hub_plugin_only_when_hub_is_injected():
-    from mas.runtime.boundary.obs.exchange_hub import ExchangeHub, HubExchangePlugin
+    from mas.library.standard.lib.control.exchange_hub import ExchangeHub, HubExchangePlugin
 
     controller = _controller()
     controller.exchange_hub = ExchangeHub()

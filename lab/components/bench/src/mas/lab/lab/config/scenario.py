@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-from mas.runtime.spec.source import resolve_path as resolve_path_ref
+from mas.runtime.package_refs import resolve_path_ref
 
 
 @dataclass

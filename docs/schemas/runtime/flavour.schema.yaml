@@ -363,7 +363,7 @@ properties:
           identity: plugin_id
         description: >
           Deprecated and ignored: leftover observability plugin list.
-          Nothing reads it. Observability is a Control entry or --events*
+          Nothing reads it. Observability is a Control entry
           on the agent or MAS. bind.events names sink rows.
         default: null
 

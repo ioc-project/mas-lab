@@ -25,9 +25,10 @@ from mas.ctl.infra.resolve import resolve_infra_refs
 from mas.ctl.session.bootstrap import InstantiationOptions, instantiate_runtime
 from mas.ctl.session.manager import SessionManager
 from mas.library.standard.lib.identity import holders, permits
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.library.standard.plugins.memory.memory_semantic import SemanticMemoryPlugin
+from mas.runtime.contracts.session_handles import SessionHandles
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.session import Session
 from mas.runtime.state import StateCodecError
 from mas.runtime.state.permits import store_of
@@ -158,7 +159,7 @@ def _activate(instance: RuntimeInstance) -> dict[str, Any]:
 
 
 def _pinned(instance: RuntimeInstance) -> list[str]:
-    return [part.content for part in instance.driver.ctx.activated_skills_plugin.collect_context()]
+    return [part.content for part in instance.driver.ctx.handles.activated_skills_plugin.collect_context()]
 
 
 def test_an_activated_skill_is_not_injected_again_after_a_load(tmp_path: Path) -> None:
@@ -172,7 +173,7 @@ def test_an_activated_skill_is_not_injected_again_after_a_load(tmp_path: Path) -
 
     loaded = _load(tmp_path, manifest, path)
     reborn = loaded.instance
-    assert reborn.driver.ctx.skill_session_state.is_activated("code-review")
+    assert reborn.driver.ctx.handles.skill_session_state.is_activated("code-review")
     assert _activate(reborn)["already_activated"]  # a load does not give the model the body twice
     assert len(_pinned(reborn)) == 1 and "Check the diff." in _pinned(reborn)[0]
 
@@ -311,7 +312,7 @@ def _embedded() -> tuple[RuntimeInstance, SemanticMemoryPlugin]:
     """An agent that embeds a ``:memory:`` semantic memory in its context assembler."""
     plugin = SemanticMemoryPlugin()
     plugin.agent_id = AGENT
-    ctx = AutoCtxAssembler(agent_id=AGENT)
+    ctx = AutoCtxAssembler(handles=SessionHandles(agent_id=AGENT))
     ctx.plugin_collection.register(plugin)
     return RuntimeInstance.from_parts(ctx=ctx, enable_observability=False), plugin
 
@@ -452,4 +453,4 @@ def test_a_corrupt_map_refuses_the_load_before_the_kernel_changes(tmp_path: Path
     with pytest.raises(StateCodecError, match=r"activated"):
         manager2.restore_checkpoint(target, path, manifest_content=manifest)
     assert fresh.snapshot() == before
-    assert not fresh.driver.ctx.skill_session_state.is_activated("code-review")
+    assert not fresh.driver.ctx.handles.skill_session_state.is_activated("code-review")

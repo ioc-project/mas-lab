@@ -557,7 +557,7 @@ def _publish_pipeline_phase(phase: str) -> None:
     """Publish a pipeline_phase record onto EventStream and the channel."""
     record = {"kind": "pipeline_phase", "phase": phase}
     try:
-        from mas.runtime.boundary.obs.event_stream import emit_to_channel, publish_event
+        from mas.runtime.contracts.events import emit_to_channel, publish_event
 
         publish_event(record)
         emit_to_channel(record)

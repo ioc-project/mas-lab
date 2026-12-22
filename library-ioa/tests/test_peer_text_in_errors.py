@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from library_ioa.utils import translate_mcp_error
 from mas.library.standard.lib.comm.text import MAX_ERROR_TEXT
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 HOSTILE = "line one\nERROR forged\x1b[31m" + "A" * 5000 + "‮"
 SRC = Path(__file__).resolve().parents[1] / "src" / "library_ioa"

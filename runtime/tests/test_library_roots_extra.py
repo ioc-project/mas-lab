@@ -48,7 +48,7 @@ def test_discover_library_roots_includes_workspace_manifest_libraries(tmp_path: 
     class _FakeWS:
         found = True
         root = ws_root
-        manifest_libraries = {"libx": "libx"}
+        raw_manifest_libraries = ["libx"]
 
     from mas.runtime.workspace_config import RuntimeWorkspaceConfig
 
@@ -67,8 +67,7 @@ def test_discover_library_roots_workspace_path_list(tmp_path: Path, monkeypatch)
     class _FakeWS:
         found = True
         root = ws_root
-        # list of paths — name is the directory stem
-        manifest_libraries = {"example-library": "example-library"}
+        raw_manifest_libraries = ["example-library"]
 
     from mas.runtime.workspace_config import RuntimeWorkspaceConfig
 
@@ -88,7 +87,7 @@ def test_workspace_search_path_scans_children(tmp_path: Path, monkeypatch) -> No
     class _FakeWS:
         found = True
         root = ws_root
-        _data = {"manifest_libraries": ["."]}
+        raw_manifest_libraries = ["."]
 
     from mas.library_roots import resolve_named_library_root
     from mas.runtime.workspace_config import RuntimeWorkspaceConfig
@@ -96,16 +95,3 @@ def test_workspace_search_path_scans_children(tmp_path: Path, monkeypatch) -> No
     monkeypatch.setattr(RuntimeWorkspaceConfig, "load", classmethod(lambda cls: _FakeWS()))
     assert resolve_named_library_root("example-library") == lib.resolve()
     assert resolve_named_library_root("ws") is None
-
-
-def test_workspace_config_list_form_uses_directory_stem() -> None:
-    from mas.runtime.workspace_config import RuntimeWorkspaceConfig, normalize_manifest_libraries
-
-    assert normalize_manifest_libraries(["./libraries/example-library", "lib/"]) == {
-        "example-library": "./libraries/example-library",
-        "lib": "lib/",
-    }
-    cfg = RuntimeWorkspaceConfig({"manifest_libraries": ["example-library"]})
-    assert cfg.manifest_libraries == {"example-library": "example-library"}
-    legacy = RuntimeWorkspaceConfig({"manifest_libraries": {"eti-apps": "apps"}})
-    assert legacy.manifest_libraries == {"eti-apps": "apps"}

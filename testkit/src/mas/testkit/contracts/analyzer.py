@@ -25,10 +25,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import pytest
 from mas.lab.benchmark.execution.roles import AnalysisContext, PlannedRun
 from mas.lab.benchmark.execution.wire import run_run_dir
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -334,12 +333,14 @@ def declared(subject: AnalyzerSubject) -> set[str]:
     return {"report_facts"} if subject.report_facts() is not None else set()
 
 
-def run_invariants(subject: AnalyzerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("analyzer", declared(subject)))
+KIT = Kit(INVARIANTS, "analyzer", declared)
+run_invariants = KIT.run
 
 
-class AnalyzerConformance:
+class AnalyzerConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class`` (and ``params`` if it needs some), and every invariant runs."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -351,15 +352,3 @@ class AnalyzerConformance:
         return AnalyzerSubject(
             self.plugin_class, self.plugin_name or self.plugin_class.__name__, dict(self.params), self.facts
         )
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        why = Applies("analyzer", declared(subject)).outside(inv_id)
-        if why:
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

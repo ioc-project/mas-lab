@@ -10,13 +10,13 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
+from mas.library.standard.lib.tool_document import ToolDocument
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
 from mas.library.standard.plugins.tools.local import LocalToolProvider
+from mas.runtime.driver.executors.tool import aexecute_engine_tool
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.llm_live import LiveLlmEngine
-from mas.runtime.engine.manifest_tool_provider import ManifestToolProvider
-from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.manifest.schema.tool import ToolDocument
+from mas.runtime.registry.tool_servers import ManifestToolProvider
 from mas.runtime.reliability.classes import ClassifiedFailure
 from mas.runtime.spec.gov import build_kernel_config, parse_gov_spec
 from mas.runtime.spec.runtime_engine import apply_runtime_engine_to_kernel, normalize_runtime_engine_spec

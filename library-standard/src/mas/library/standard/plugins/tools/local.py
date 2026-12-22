@@ -20,50 +20,27 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from mas.library.standard.lib.system_plugin_host import BoundSystemPlugins, load_system_plugins
+from mas.library.standard.lib.tool_document import ToolDocument
 from mas.library.standard.plugins.tools.containment import (
     containment_roots,
     resolve_under_roots,
 )
 from mas.runtime.contracts.tool_contract import ToolContract, overlay_tool_advertise
+from mas.runtime.contracts.tool_provider import ManifestToolLoadError
 from mas.runtime.contracts.user_communication_contract import HITLContract, UserIOContract
+from mas.runtime.deprecation import warn_deprecated_once
+from mas.runtime.driver.placement import arun_sync_tool, ctx_for_tool
 from mas.runtime.driver.sync_bridge import SyncBridge
-from mas.runtime.engine.tool_workers import arun_sync_tool, ctx_for_tool
-from mas.runtime.manifest.schema import ToolDocument
-from mas.runtime.registry.provider_protocol import ManifestToolLoadError
 from mas.runtime.secrets.errors import SecretRefError
 from mas.runtime.secrets.manifest import check_manifest
 from mas.runtime.spec.yaml_errors import safe_yaml_load
 from mas.runtime.state.registry import bind_stateful
-from mas.runtime.system_plugins import (
-    BoundSystemPlugins,
-    CallContext,
-    SessionContext,
-    load_system_plugins,
-    warn_deprecated_once,
-)
+from mas.runtime.system_plugins import CallContext, SessionContext
 
 logger = logging.getLogger(__name__)
 
 _TOOL_MODULE_LOAD_LOCK = threading.RLock()
-
-
-def _wrap_legacy_communication(
-    tool: Any,
-    communication: str | None,
-    *,
-    hitl_contract: HITLContract | None,
-    user_io_contract: UserIOContract | None,
-) -> Any:
-    """Apply a leftover ``system_tool`` row's ``communication`` attribute."""
-    if communication == "hitl":
-        from mas.library.standard.plugins.system_tools.wrappers import SystemToolHitlWrapper
-
-        return SystemToolHitlWrapper(tool, hitl_contract=hitl_contract)
-    if communication == "user_io":
-        from mas.library.standard.plugins.system_tools.wrappers import SystemToolUserUpdateWrapper
-
-        return SystemToolUserUpdateWrapper(tool, user_io_contract=user_io_contract)
-    return tool
 
 
 def _containment_roots(
@@ -107,6 +84,25 @@ def _tool_class_candidates(module: Any) -> list[type]:
 def _is_async(fn: Any) -> bool:
     """True for ``async def``, also behind ``functools.wraps`` decorators that return the coroutine."""
     return inspect.iscoroutinefunction(inspect.unwrap(fn))
+
+
+def _legacy_execute(owner: Any, tool_name: str, arguments: dict[str, Any], ctx: Any) -> Any:
+    """What ``call_tool`` does when ``on_execute_tool`` returns ``None``.
+
+    A tool that lists the name answered: the result is ``""``. A tool matched only by ``get_name()``
+    hands over to its legacy ``execute``, whose (possibly awaitable) result is returned.
+    """
+    try:
+        listed = any(spec.get("name") == tool_name for spec in (owner.on_collect_tools(ctx=ctx) or []))
+    except NotImplementedError:
+        listed = False
+    execute = getattr(owner, "execute", None)
+    if listed or not callable(execute):
+        return ""
+    try:
+        return execute(**arguments)
+    except NotImplementedError:
+        return ""
 
 
 class LocalToolProvider:
@@ -259,17 +255,7 @@ class LocalToolProvider:
             result = None
         if result is not None:
             return result
-        try:
-            listed = any(spec.get("name") == tool_name for spec in (owner.on_collect_tools(ctx=ctx) or []))
-        except NotImplementedError:
-            listed = False
-        execute = getattr(owner, "execute", None)
-        if listed or not callable(execute):
-            return ""
-        try:
-            legacy = execute(**arguments)
-        except NotImplementedError:
-            return ""
+        legacy = _legacy_execute(owner, tool_name, arguments, ctx)
         return "" if legacy is None else legacy
 
     async def acall_tool(
@@ -316,20 +302,9 @@ class LocalToolProvider:
         return await result if inspect.isawaitable(result) else result
 
     async def _none_result(self, owner: Any, tool_name: str, arguments: dict[str, Any], ctx: Any) -> Any:
-        """What ``call_tool`` does when ``on_execute_tool`` returns ``None``, for the async path.
-
-        A tool that lists the name answered: the result is ``""``. A tool matched only by
-        ``get_name()`` hands over to its legacy ``execute``.
-        """
+        """:meth:`_legacy_execute` on the async path: its result is awaited when it is awaitable."""
         try:
-            listed = any(spec.get("name") == tool_name for spec in (owner.on_collect_tools(ctx=ctx) or []))
-        except NotImplementedError:
-            listed = False
-        execute = getattr(owner, "execute", None)
-        if listed or not callable(execute):
-            return ""
-        try:
-            result = execute(**arguments)
+            result = _legacy_execute(owner, tool_name, arguments, ctx)
             if inspect.isawaitable(result):
                 result = await result
         except NotImplementedError:
@@ -444,12 +419,6 @@ def load_local_tool_provider(
             user_io_contract=user_io_contract,
             skills_dir=skills_dir,
             skills_state_dir=skills_state_dir,
-            wrap_system_tool=lambda tool, communication: _wrap_legacy_communication(
-                tool,
-                communication,
-                hitl_contract=hitl_contract,
-                user_io_contract=user_io_contract,
-            ),
         ),
     )
 
@@ -501,11 +470,11 @@ def load_local_tool_provider(
 
 def _is_local_tool_name(name: str, tools_dir: Path | None) -> bool:
     """Whether a bare name is a tool of a local catalog (a pattern never is)."""
-    from mas.library_catalog import find_tool_manifest
+    from mas.runtime.contracts.library_catalog import new_library_catalog
 
     if any(c in name for c in "*?["):
         return False
-    return (_find_tool_manifest_in_dir(name, tools_dir) or find_tool_manifest(name)) is not None
+    return (_find_tool_manifest_in_dir(name, tools_dir) or new_library_catalog().tool_manifest(name)) is not None
 
 
 def _normalize_tool_entry(
@@ -519,10 +488,10 @@ def _normalize_tool_entry(
     catalog_ref_path: Path | None = None
     raw_entry_params: dict[str, Any] = {}
     if isinstance(raw, str):
-        from mas.library_catalog import find_tool_manifest
+        from mas.runtime.contracts.library_catalog import new_library_catalog
 
         local_manifest = _find_tool_manifest_in_dir(raw, tools_dir)
-        catalog_ref_path = local_manifest or find_tool_manifest(raw)
+        catalog_ref_path = local_manifest or new_library_catalog().tool_manifest(raw)
         if catalog_ref_path is None:
             local_hint = f"; checked local tools directory {tools_dir}" if tools_dir else ""
             raise ManifestToolLoadError(

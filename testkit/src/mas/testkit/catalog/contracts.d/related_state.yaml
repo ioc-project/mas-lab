@@ -3,11 +3,11 @@ spec:
     related_state:
       category: related_state
       resource: the workspace files a session works in, kept beside the checkpoint by a pointer and put back on restore
-      contract: mas.runtime.boundary.related_state:RelatedStatePlugin
+      contract: mas.runtime.contracts.related_state:RelatedStatePlugin
       machine: state
       slots: []
       checks: related_state
-      kit: {module: related_state, subject: RelatedStateSubject, kernel: [boundary/related_state, session/state.py]}
+      kit: {module: related_state, subject: RelatedStateSubject, kernel: [contracts/related_state.py, session/state.py]}
       properties:
         - {id: ref_well_formed, class: structure, tier: sanity, severity: low, composes: true, invariants: [RL-01], statement: "A capture is a ref that names its plugin, points at something and survives a round trip through JSON."}
         - {id: restores_exactly, class: mealy, tier: invariant, severity: high, composes: true, invariants: [RL-02, RL-05], statement: "Restore puts the workspace back exactly as the ref saw it, again and again, and refs restore in any order."}

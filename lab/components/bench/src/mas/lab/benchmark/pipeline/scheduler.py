@@ -167,7 +167,8 @@ class Scheduler:
             child_is_complete,
             stage_mode_of,
         )
-        from mas.lab.benchmark.pipeline.fanout import folds_batches, wait_for_start
+        from mas.lab.benchmark.pipeline.fanout import wait_for_start
+        from mas.lab.benchmark.pipeline.incremental import folds_batches
 
         if child_status is not None and node.scope == "run":
             node.run_complete = child_is_complete(child_status)
@@ -249,7 +250,8 @@ class Scheduler:
 
     async def _execute_node(self, node: Node) -> Any:
         from mas.lab.benchmark.pipeline.channel import get_channel
-        from mas.lab.benchmark.pipeline.fanout import folds_batches, pump_stream
+        from mas.lab.benchmark.pipeline.fanout import pump_stream
+        from mas.lab.benchmark.pipeline.incremental import folds_batches
 
         channel = self._channel if self._channel is not None else get_channel()
         if self._run is not None:
@@ -277,7 +279,7 @@ class Scheduler:
                 asyncio.create_task(self._maybe_start(other))
 
     async def drain(self) -> dict[str, str]:
-        from mas.lab.benchmark.pipeline.fanout import folds_batches
+        from mas.lab.benchmark.pipeline.incremental import folds_batches
 
         live = bool(self._gates)
         for node in self.nodes.values():

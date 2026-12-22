@@ -2,16 +2,18 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Manifest tool provider tests."""
 
+import asyncio
 from pathlib import Path
 
 import pytest
 import yaml
-from mas.runtime.engine.manifest_tool_provider import (
+from mas.library.standard.lib.llm.tool_definitions import openai_tools
+from mas.runtime.contracts.session_handles import SessionHandles
+from mas.runtime.driver.executors.tool import aexecute_engine_tool
+from mas.runtime.registry.tool_servers import (
     ManifestToolLoadError,
     build_manifest_tool_provider,
 )
-from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
-from mas.runtime.engine.tools import openai_tools
 from mas.runtime.system_plugins import SystemPluginBase, ToolDefinition
 
 
@@ -149,11 +151,17 @@ def test_spawn_subagent_tool_advertises_only_granted_templates():
 
     tool = SpawnSubagentTool()
     assert tool.on_collect_tools(ctx=SimpleNamespace()) == []
-    assert tool.on_collect_tools(ctx=SimpleNamespace(allow_subagent_spawning=True, subagent_templates=[])) == []
+    assert (
+        tool.on_collect_tools(
+            ctx=SimpleNamespace(handles=SessionHandles(allow_subagent_spawning=True, subagent_templates=[]))
+        )
+        == []
+    )
     advertised = tool.on_collect_tools(
         ctx=SimpleNamespace(
-            allow_subagent_spawning=True,
-            subagent_templates=[{"id": "worker", "description": "Review code"}],
+            handles=SessionHandles(
+                allow_subagent_spawning=True, subagent_templates=[{"id": "worker", "description": "Review code"}]
+            )
         )
     )
     assert [spec["name"] for spec in advertised] == ["create_subagent"]
@@ -163,7 +171,7 @@ def test_spawn_subagent_tool_advertises_only_granted_templates():
 def test_manifest_tool_attachment_gates_spawn_subagent_on_manifest_capability(tmp_path: Path):
     from types import SimpleNamespace
 
-    from mas.runtime.engine.manifest_tool_provider import attach_manifest_tools
+    from mas.runtime.registry.tool_servers import attach_manifest_tools
 
     manifest = {
         "spec": {
@@ -172,7 +180,7 @@ def test_manifest_tool_attachment_gates_spawn_subagent_on_manifest_capability(tm
             ],
         }
     }
-    ctx = SimpleNamespace()
+    ctx = SimpleNamespace(handles=SessionHandles())
     engine = SimpleNamespace()
 
     attach_manifest_tools(engine, manifest, tmp_path, ctx=ctx)
@@ -185,7 +193,7 @@ def test_manifest_tool_attachment_gates_spawn_subagent_on_manifest_capability(tm
 def test_manifest_tool_attachment_accepts_create_subagent_shortcut(tmp_path: Path):
     from types import SimpleNamespace
 
-    from mas.runtime.engine.manifest_tool_provider import attach_manifest_tools
+    from mas.runtime.registry.tool_servers import attach_manifest_tools
 
     manifest = {
         "spec": {
@@ -194,7 +202,7 @@ def test_manifest_tool_attachment_accepts_create_subagent_shortcut(tmp_path: Pat
             ],
         }
     }
-    ctx = SimpleNamespace()
+    ctx = SimpleNamespace(handles=SessionHandles())
     engine = SimpleNamespace()
 
     attach_manifest_tools(engine, manifest, tmp_path, ctx=ctx)
@@ -206,10 +214,10 @@ def test_manifest_tool_attachment_accepts_create_subagent_shortcut(tmp_path: Pat
 def test_manifest_tool_attachment_hides_spawn_without_templates(tmp_path: Path):
     from types import SimpleNamespace
 
-    from mas.runtime.engine.manifest_tool_provider import attach_manifest_tools
+    from mas.runtime.registry.tool_servers import attach_manifest_tools
 
     manifest = {"spec": {"system_plugins": ["subagents"]}}
-    ctx = SimpleNamespace()
+    ctx = SimpleNamespace(handles=SessionHandles())
     engine = SimpleNamespace()
 
     attach_manifest_tools(engine, manifest, tmp_path, ctx=ctx)
@@ -275,7 +283,7 @@ def test_openai_tools_uses_provider(calculator_tool_tree: Path):
 
 
 def test_tools_with_resolved_names_deep_copies_when_unchanged():
-    from mas.runtime.engine.tools import tools_with_resolved_names
+    from mas.runtime.spec.tool_refs import tools_with_resolved_names
 
     original = [{"name": "calc"}]
     result = tools_with_resolved_names(original, Path.cwd())
@@ -285,7 +293,7 @@ def test_tools_with_resolved_names_deep_copies_when_unchanged():
 
 
 def test_tool_name_from_ref_resolves_library_scheme(require_samples_library):
-    from mas.runtime.engine.tools import tool_name_from_ref
+    from mas.runtime.spec.tool_refs import tool_name_from_ref
 
     assert tool_name_from_ref("samples:tools/calc.tool.yaml", base_dir=Path.cwd()) == "calc"
 
@@ -465,7 +473,7 @@ class RunActionTool:
         assert (await provider.acall_tool("run_action", {})) == {"ok": True}
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        list(pool.map(_load_once, range(32)))
+        list(pool.map(lambda n: asyncio.run(_load_once(n)), range(32)))
 
 
 async def test_package_tool_load_does_not_mutate_sys_path(tmp_path: Path):
@@ -804,7 +812,7 @@ async def test_a_tool_with_model_visible_false_is_not_offered_but_still_callable
 
 def test_an_agent_takes_only_the_remote_tools_it_declares_by_name(tmp_path):
     """One server, three agents: one lists `records_get`, one lists nothing (no tool), one lists `*` (all)."""
-    from mas.runtime.engine.manifest_tool_provider import build_manifest_tool_provider
+    from mas.runtime.registry.tool_servers import build_manifest_tool_provider
 
     class Remote:
         kind = "remote"

@@ -53,15 +53,3 @@ def gov_clear_hitl(q: QProduct, request_id: int | None = None) -> None:
 
 def gov_on_hitl_schedule(q: QProduct) -> None:
     q.peer("hold_scheduled", holds_left=bool(q.holds.by_id))
-
-
-def gov_on_egress_allowed(q: QProduct) -> None:
-    q.peer("gov_allowed")
-
-
-def gov_on_idle(q: QProduct) -> None:
-    q.peer("gov_idle")
-
-
-def gov_on_error(q: QProduct) -> None:
-    q.peer("gov_error")

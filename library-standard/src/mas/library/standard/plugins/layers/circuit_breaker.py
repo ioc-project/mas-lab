@@ -16,6 +16,12 @@ taken out of the running spec when its circuit opens, so the model stops offerin
 tool that is gone, so the layer probes it: once ``reset_timeout_s`` has passed, at the next LLM call, it runs
 the declared probe. A probe that succeeds closes the circuit and puts the tool back in the spec; one that
 fails opens the circuit again for another ``reset_timeout_s``. It restores only what it took away.
+
+With ``probe: true`` (off by default) the call that is let through after ``reset_timeout_s`` is not the first test of
+the endpoint: the provider underneath is asked for its own cheap health check (``provider.probe()``) first. An endpoint
+that does not answer opens the circuit again for another ``reset_timeout_s`` without a real call being sent; one that
+answers lets the call through as the half-open trial, as before. A stack whose provider has no ``probe`` behaves as
+without the parameter.
 """
 
 from __future__ import annotations
@@ -27,15 +33,17 @@ from typing import Any
 
 from mas.library.standard.lib.retry import as_classified
 from mas.library.standard.lib.stack.call import LayerLifecycle
-from mas.runtime.engine.ainvoke import ainvoke_call, apreview_call
-from mas.runtime.engine.call_kinds import call_kind_matches
-from mas.runtime.engine.infra_pipeline import call_ctx
-from mas.runtime.layers.probe import tool_prober_for
+from mas.runtime.contracts.engine import ainvoke_call, apreview_call
+from mas.runtime.layers.call_kinds import call_kind_matches
+from mas.runtime.layers.pipeline import call_ctx
+from mas.runtime.layers.probe import provider_prober_for, tool_prober_for
 from mas.runtime.layers.state import MemorySpecPort, RunningSpecPort, spec_port_for, transition
 from mas.runtime.layers.target import call_target, classifier_for
 from mas.runtime.reliability.classes import CircuitOpenError, FailureClass
 from mas.runtime.reliability.classify import classify_tool_exception
 from mas.runtime.reliability.log import LOGGER, extra
+from mas.runtime.reliability.provider_caps import probe_of
+from mas.runtime.reliability.tables import step
 
 LAYER = "circuit_breaker"
 _BY = LAYER
@@ -55,6 +63,7 @@ class BreakerPolicy:
     reset_timeout_s: float = 30.0
     on: tuple[FailureClass, ...] = (FailureClass.UNAVAILABLE,)
     enabled: bool = True
+    probe: bool = False  # ask the provider's own health check before the half-open call is sent
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, Any] | None) -> BreakerPolicy:
@@ -67,6 +76,7 @@ class BreakerPolicy:
             reset_timeout_s=float(data.get("reset_timeout_s", cls.reset_timeout_s)),
             on=_parse_on(data.get("on")),
             enabled=data.get("enabled") is not False,
+            probe=data.get("probe") is True,
         )
 
     def probe_in_flight(self, state: Mapping[str, Any], now: float) -> bool:
@@ -83,25 +93,34 @@ class BreakerPolicy:
         opened_at = float(state.get("opened_at") or 0)
         return opened_at > 0 and (now - opened_at) >= self.reset_timeout_s and not self.probe_in_flight(state, now)
 
+    def _phase(self, state: Mapping[str, Any]) -> str:
+        if state.get("half_open"):
+            return "half"
+        return "open" if float(state.get("opened_at") or 0) > 0 else "closed"
+
     def admit(self, state: Mapping[str, Any], target: str, now: float) -> dict[str, Any]:
         """The state after a call is let through. Raises :class:`CircuitOpenError` while the circuit is open.
 
         After ``reset_timeout_s`` exactly one call is let through as the probe: the state is marked
         half-open with the time of the probe, and the session's compare-and-set gives that mark to one caller.
         Every other call is refused until the probe reports. A probe that never reports (its caller died) is
-        replaced after another ``reset_timeout_s``.
+        replaced after another ``reset_timeout_s``. The decision is the table ``breaker.machine.yaml``; this
+        reads the clock (as data) and writes the state.
         """
-        if not self.enabled or float(state.get("opened_at") or 0) <= 0:
+        opened_at = float(state.get("opened_at") or 0)
+        if not self.enabled or opened_at <= 0:
             return dict(state)
-        if self.probe_due(state, now):
+        since = float(state.get("probe_at") or 0) if state.get("half_open") else opened_at
+        elapsed = now - since
+        _, out = step("breaker", self._phase(state), "admit", 0, 0, elapsed, self.reset_timeout_s)
+        if out == "probe":
             LOGGER.info(
                 "circuit half-open for %s; allowing one probe",
                 target,
                 extra=extra(target=target, outcome="circuit_half_open"),
             )
             return {**state, "half_open": True, "probe_at": now}
-        since = float(state["probe_at"]) if self.probe_in_flight(state, now) else float(state["opened_at"])
-        remaining = self.reset_timeout_s - (now - since)
+        remaining = self.reset_timeout_s - elapsed
         LOGGER.warning(
             "circuit open for %s; retry after %.1fs",
             target,
@@ -112,7 +131,8 @@ class BreakerPolicy:
 
     def after_success(self, state: Mapping[str, Any], target: str) -> dict[str, Any]:
         """The state after a call succeeded: closed (empty)."""
-        if float(state.get("opened_at") or 0) > 0 or state.get("half_open"):
+        phase = "closed" if not state else self._phase(state)
+        if step("breaker", phase, "success")[1] == "closed":
             LOGGER.info(
                 "circuit closed for %s after success",
                 target,
@@ -127,9 +147,12 @@ class BreakerPolicy:
         a failed probe always opens the circuit again."""
         if not self.enabled:
             return dict(state)
-        if failure_class not in self.on and not state.get("half_open"):
+        failures = int(state.get("failures") or 0)
+        tracked = "fail_tracked" if failure_class in self.on else "fail_other"
+        _, out = step("breaker", self._phase(state), tracked, failures, self.failure_threshold, 0, 0)
+        if out == "ignore":
             return dict(state)
-        if state.get("half_open"):
+        if out == "reopen":
             LOGGER.warning(
                 "circuit re-opened for %s after failed probe (%s)",
                 target,
@@ -142,8 +165,8 @@ class BreakerPolicy:
                 ),
             )
             return {"failures": self.failure_threshold, "opened_at": now, "half_open": False}
-        failures = int(state.get("failures") or 0) + 1
-        if failures < self.failure_threshold:
+        failures += 1
+        if out == "count":
             return {"failures": failures}
         LOGGER.warning(
             "circuit open for %s after %s consecutive %s failures",
@@ -171,6 +194,10 @@ class CircuitBreakerLayer(LayerLifecycle):
     per = "destination"
     call_kinds = ("llm", "tool")
     priority = 60
+    # A breaker shared by every route of a name (``per: all``) counts the call, so it wraps the fallback (90) that moves
+    # the call between routes: under it, it would count each route and, open, end the call before another route runs.
+    shared_priority = 95
+    shared_above = ("fallback",)
     observes_failures = True
     # Open after one fatal failure (a threshold of one): the next model call is refused without being sent on.
     refusal = {"params": {"failure_threshold": 1, "on": ["fatal"]}, "failures": 1, "ops": ("LLM_CALL",)}
@@ -181,19 +208,6 @@ class CircuitBreakerLayer(LayerLifecycle):
         self._clock = clock
         self._memory = MemorySpecPort()
         self.middleware_id = LAYER
-
-    @classmethod
-    def wrap(
-        cls,
-        inner: Any,
-        params: dict[str, Any] | None = None,
-        *,
-        call_kinds: tuple[str, ...] | None = None,
-    ) -> "CircuitBreakerLayer":
-        wrapped = cls(inner=inner, **dict(params or {}))
-        if call_kinds is not None:
-            wrapped.call_kinds = call_kinds
-        return wrapped
 
     @property
     def enabled(self) -> bool:
@@ -306,21 +320,41 @@ class CircuitBreakerLayer(LayerLifecycle):
         label = "[circuit_breaker]"
         return f"{label}\n{head}".strip() if head else label
 
-    def _enter(self, io: Any) -> tuple[str, RunningSpecPort] | None:
+    def _enter(self, io: Any) -> tuple[str, RunningSpecPort, bool] | None:
         if not call_kind_matches(io.op, self.call_kinds):
             return None
         target = call_target(self.inner, io)
         if target is None:
             return None
         port = self._port()
+        trial = self.policy.probe_due(port.read(LAYER, target), self._clock())
         self.before_call(target, port)
-        return target, port
+        return target, port, trial
+
+    async def _endpoint_answers(self, target: str, port: RunningSpecPort) -> None:
+        """The half-open call is held back while the provider's own health check says the endpoint is down: the circuit
+        opens again for another ``reset_timeout_s`` and nothing is sent."""
+        provider = provider_prober_for(self.inner)
+        if provider is None:
+            return
+        answer = await probe_of(provider, timeout_s=self.policy.reset_timeout_s or None)
+        if not answer.ok:
+            LOGGER.warning(
+                "probe of %s failed (%s); circuit stays open",
+                target,
+                answer.error,
+                extra=extra(target=target, outcome="circuit_open"),
+            )
+            self.record_failure(target, FailureClass.UNAVAILABLE, port)  # half-open: a failure of any class reopens
+            raise CircuitOpenError(target, reset_timeout_s=self.policy.reset_timeout_s)
 
     async def ainvoke(self, io: Any) -> Any:
         entered = self._enter(io)
         if entered is None:
             return await ainvoke_call(self.inner, io)
-        target, port = entered
+        target, port, trial = entered
+        if trial and self.policy.probe:
+            await self._endpoint_answers(target, port)
         try:
             result = await ainvoke_call(self.inner, io)
         except CircuitOpenError:

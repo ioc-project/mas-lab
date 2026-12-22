@@ -15,14 +15,13 @@ from mas.library.standard.lib.comm.headers import MAX_HEADER_COUNT, MAX_HEADER_V
 from mas.library.standard.lib.comm.local_link import LocalLinkBase
 from mas.library.standard.lib.comm.names import namespace_of
 from mas.library.standard.lib.comm.payload import label_untrusted_peer
-from mas.library.standard.lib.comm.send_context import align_send
-from mas.library.standard.plugins.agentcomm.layer import BoundLayer
+from mas.library.standard.lib.stack import Envelope as StackEnvelope
+from mas.library.standard.lib.stack import Layer
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentComm, LocalGroupFabric
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
-from mas.library.standard.plugins.agentcomm.trace_context import TraceContextLayer
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, inbound_send
-from mas.runtime.boundary.receive_api import Envelope
+from mas.runtime.contracts.agent_comm import AgentCommError, SendContext, inbound_send
+from mas.runtime.contracts.receive_api import Envelope
 from mas.testkit.contracts.agent_comm import check_agent_comm
 
 
@@ -89,9 +88,9 @@ async def test_a_send_that_does_not_reply_in_time_fails() -> None:
         await a.asend("b", "hi")
 
 
-async def test_check_agent_comm_against_stack_and_trace_context() -> None:
+async def test_check_agent_comm_against_a_stack_over_the_link() -> None:
     _, links = _links(3)
-    stacked = [StackAgentComm(layers=[link, TraceContextLayer()]) for link in links]
+    stacked = [StackAgentComm(layers=[link, Layer()]) for link in links]
     await check_agent_comm(stacked, on_request=_on_request(links))
 
 
@@ -203,7 +202,7 @@ def test_stack_starts_the_link_once() -> None:
 
     fabric = LocalGroupFabric(deterministic=True)
     link = CountStart(name="acme/lab/mas/a", fabric=fabric, on_request=_ack)
-    stack = StackAgentComm(layers=[link, TraceContextLayer()])
+    stack = StackAgentComm(layers=[link, Layer()])
     stack.start()
     stack.start()
     assert link._starts == 1
@@ -235,13 +234,9 @@ async def test_sender_comes_from_the_link() -> None:
 
 
 async def test_redaction_layer_can_drop_baggage() -> None:
-    class Redact(BoundLayer):
-        async def asend(self, target_agent_id: str, task: str, **kwargs: Any) -> str:
-            headers, context = align_send(kwargs.get("headers"), kwargs.get("context"))
-            headers.pop("baggage", None)
-            kwargs["headers"] = headers
-            kwargs["context"] = context
-            return await super().asend(target_agent_id, task, **kwargs)
+    class Redact(Layer):
+        async def asend(self, envelope: StackEnvelope) -> str:
+            return await super().asend(envelope.with_(drop_headers=["baggage"]))
 
     _, (a, b, _c) = _links(3)
     stacked = StackAgentComm(layers=[a, Redact()])

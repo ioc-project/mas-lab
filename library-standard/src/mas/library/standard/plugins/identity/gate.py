@@ -67,7 +67,7 @@ from mas.library.standard.lib.identity.requirements import (
     unmet,
 )
 from mas.runtime.aio import new_thread
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 

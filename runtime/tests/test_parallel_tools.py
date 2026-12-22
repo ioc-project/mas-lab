@@ -7,9 +7,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import pytest
-from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.contracts.observability import ObservabilityPlugin, TransitionEvent
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.kernel.ingress_step import apply_engine_io_return

@@ -18,7 +18,7 @@ from mas.library.standard.lib.comm import receive_host
 from mas.library.standard.plugins.receive_api.on_delegation import OnDelegation
 from mas.library.standard.plugins.send_api.builtin import Send
 from mas.library.standard.plugins.system_tools import send as send_tool
-from mas.runtime.boundary import apis
+from mas.runtime.contracts import apis
 from mas.runtime.state import checkpoint_api, registry
 from mas.testkit.contracts import agent_comm as ac
 from mas.testkit.contracts import checkpoint_store as cs
@@ -128,11 +128,11 @@ def test_a_host_that_serves_nothing_when_the_plugin_could_not_refuse_is_caught(m
     """RC-15: a refused refusal that loses the message (the host neither serves nor queues it) turns the kit red."""
 
     def lose(self, env, slot):  # noqa: ANN001, ANN202, ARG001
-        from mas.runtime.boundary.receive_api import Decision
+        from mas.runtime.contracts.receive_api import Decision
 
         return Decision("drop")
 
-    monkeypatch.setattr(receive_host.ReceiveHost, "_serve", lose)
+    monkeypatch.setattr(receive_host.ReceiveHost, "_serve_fallback", lose)
     assert _rows("receive_api") in ("fail", "error")
 
 

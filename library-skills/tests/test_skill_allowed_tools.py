@@ -8,12 +8,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from mas.library.skills.lib.registry import SkillRecord, SkillRegistry
+from agentskills.registry import SkillRecord, SkillRegistry
 from mas.library.skills.lib.session import SkillSessionState
 from mas.library.skills.plugins.gov_skill_allowed_tools import SkillAllowedToolsPlugin
 from mas.library.skills.plugins.sk_tools import SkillToolsPlugin
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain, evaluate_egress_at_chokepoint
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
+from mas.runtime.contracts.session_handles import SessionHandles
+from mas.runtime.edge.gov_chain import GovernancePluginChain, evaluate_egress_at_chokepoint
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.state.registry import bind_stateful
@@ -36,7 +37,9 @@ class _Session:
     def __init__(self, tmp_path: Path, skills: dict[str, tuple[str, ...]], **plugin_args: object) -> None:
         self.state = SkillSessionState()
         self.ctx = SimpleNamespace(
-            skill_registry=_registry(tmp_path, skills), skill_session_state=self.state, skill_allow_unload=True
+            handles=SessionHandles(
+                skill_registry=_registry(tmp_path, skills), skill_session_state=self.state, skill_allow_unload=True
+            )
         )
         self.tools = SkillToolsPlugin()
         self.config = KernelConfig(agent_id="a1")
@@ -77,7 +80,9 @@ def test_the_always_allowed_names_are_the_tools_the_skills_plugins_define(tmp_pa
     from mas.library.skills.plugins.sk_shell import RUN_SKILL_SCRIPT_TOOL, RunSkillScriptPlugin
     from mas.library.skills.plugins.sk_tools import SKILL_TOOL_NAMES
 
-    ctx = SimpleNamespace(skill_registry=_registry(tmp_path, {"a": ()}), skill_session_state=SkillSessionState())
+    ctx = SimpleNamespace(
+        handles=SessionHandles(skill_registry=_registry(tmp_path, {"a": ()}), skill_session_state=SkillSessionState())
+    )
     assert {t["name"] for t in SkillToolsPlugin().on_collect_tools(ctx=ctx)} == SKILL_TOOL_NAMES
     assert [t["name"] for t in RunSkillScriptPlugin().list_tools()] == [RUN_SKILL_SCRIPT_TOOL]
 

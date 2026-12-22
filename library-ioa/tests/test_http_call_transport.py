@@ -177,7 +177,7 @@ def test_redirects_are_not_followed_unless_the_row_asks() -> None:
 
 
 def test_a_cross_origin_redirect_is_refused_even_without_secret_headers() -> None:
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     transport = HttpCallTransport.from_params(
         {"url": "https://mcp.example/mcp", "headers": {"X-Tenant": "lab"}, "follow_redirects": True}

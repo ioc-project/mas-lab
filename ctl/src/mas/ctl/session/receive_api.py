@@ -7,7 +7,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from mas.runtime.boundary.receive_api import ReceiveApi
+from mas.runtime.contracts.receive_api import ReceiveApi
 
 FIELD = "spec.communication.receive_api"
 DEFAULT = "on-delegation"
@@ -49,16 +49,6 @@ def fill_receive_binding(raw: Any) -> dict[str, Any]:
     params.setdefault("when_busy", default)
     binding["params"] = params
     return binding
-
-
-def receive_binding(manifest: dict[str, Any] | None) -> dict[str, Any] | None:
-    """``communication.receive_api`` as ``{type, params}``, or None when the spec names none (on-delegation)."""
-    raw = raw_binding((manifest or {}).get("spec"))
-    if raw is None:
-        return None
-    from mas.runtime.spec.plugin_binding import normalize_plugin_binding
-
-    return normalize_plugin_binding(raw, field=FIELD)
 
 
 def receive_name(spec: Any) -> str | None:

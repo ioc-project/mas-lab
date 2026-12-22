@@ -8,11 +8,10 @@ import json
 from types import SimpleNamespace
 from typing import Any
 
-from mas.runtime.boundary.context import assemble as context_assemble
-from mas.runtime.boundary.context.assemble import assemble_llm_messages
-from mas.runtime.boundary.context.provider_invariant import assert_provider_payload
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
+from mas.runtime.contracts import context_assembly as context_assemble
 from mas.runtime.contracts.cm_factory import CMFactory
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.runtime.contracts.context_assembly import assemble_llm_messages, assert_provider_payload
 
 
 async def test_legacy_custom_assembler_does_not_need_model_budget_hints(monkeypatch) -> None:

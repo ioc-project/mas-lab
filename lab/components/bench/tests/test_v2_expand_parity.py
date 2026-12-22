@@ -2,36 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
-from mas.lab.benchmark.pipeline.expand import expand_step_dicts, planned_nodes
-from mas.lab.benchmark.pipeline.keys import RunKey
 from mas.lab.benchmark.pipeline.scheduler import ResourcePool
-from mas.lab.lab.config.pipeline import PipelineStepSpec
-
-
-def test_v2_expand_parity(tmp_path: Path) -> None:
-    keys = [
-        RunKey("demo", "alpha", "item1", "r1"),
-        RunKey("demo", "bravo", "item1", "r1"),
-    ]
-    planned = planned_nodes(keys, tmp_path)
-    assert {n.scenario for n in planned["run"]} == {"alpha", "bravo"}
-    spec = PipelineStepSpec(
-        name="stats",
-        type="extract_trace_stats",
-        scope="run",
-        phase="post",
-    )
-    dicts = expand_step_dicts([spec], keys=keys, output_dir=tmp_path, scenario_ids=["alpha", "bravo"])
-    assert dicts, "plan-based expansion must emit at least one step dict"
-    blob = json.dumps(dicts, default=str)
-    assert "alpha" in blob and "bravo" in blob
-    names = [str(d.get("name") or "") for d in dicts]
-    assert any("stats" in name for name in names)
-    assert len(dicts) == 2
-    assert all(d.get("scope") == "run" for d in dicts)
 
 
 def test_v2_ordering_property() -> None:

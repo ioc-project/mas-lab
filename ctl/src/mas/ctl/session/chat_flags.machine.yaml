@@ -1,0 +1,28 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# Which flag combinations of a chat session are refused before it blocks on stdin.
+#
+# A session with no terminal and no scripted turns has nobody to answer: it is refused when it asks for an interactive
+# prompt (`-i`) or when its governance asks a human to approve (`hitl_mode` interactive). A single scripted turn that
+# would wait for a human without a terminal is refused too. Whether the manifest asks for a human is read by the code;
+# the table takes the flags as parameters (1 for yes, 0 for no) and says which refusal, if any.
+schema: machine/v1
+name: chat_flags
+doc: "Which flag combinations of a chat session are refused before it blocks on stdin."
+external:
+  "the chat command": [check]
+check_bound: 3
+params: ["interactive", "tty", "scripted", "hitl", "single"]
+vars:
+  checked: {domain: "nat", init: 0}
+observe: ["checked"]
+inputs:
+  check: {where: "checked < bound", doc: "the flags of one chat session are checked"}
+rules:
+  - {input: "check", guard: "interactive == 1 and tty == 0 and scripted == 0", out: "'interactive_needs_tty'", accepted: false}
+  - {input: "check", guard: "not (interactive == 1 and tty == 0 and scripted == 0) and hitl == 1 and tty == 0 and scripted == 0", out: "'hitl_needs_tty'", accepted: false}
+  - {input: "check", guard: "not (interactive == 1 and tty == 0 and scripted == 0) and hitl == 1 and tty == 0 and scripted == 1 and single == 1", out: "'hitl_single_turn'", accepted: false}
+  - {input: "check", guard: "not ((interactive == 1 or hitl == 1) and tty == 0 and scripted == 0) and not (hitl == 1 and tty == 0 and scripted == 1 and single == 1)", set: {checked: "checked + 1"}, out: "'ok'"}
+properties:
+  a_refusal_starts_nothing: {kind: transition, expr: "next_checked == checked", when: "out != 'ok'", doc: "a refused combination counts as no session started"}
+  an_accepted_session_is_counted: {kind: transition, expr: "next_checked == checked + 1", when: "out == 'ok'", doc: "a session that passes the check is counted once"}

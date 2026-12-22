@@ -8,8 +8,10 @@ import logging
 from typing import Any, Dict, List
 
 from mas.library.standard.lib.comm.text import safe_text
-from mas.runtime.boundary.agentcomm.protocol import LayerRefusal
-from mas.runtime.registry.provider_protocol import ToolProvider
+from mas.runtime.contracts.agent_comm import LayerRefusal
+from mas.runtime.contracts.tool_provider import ToolProvider
+from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
+from mas.runtime.reliability.provider_caps import Probe, timed_probe, typed_failure, typed_requested
 from mas.runtime.spec.endpoint_usage import usage_connects
 
 from library_ioa.plugins.mcp.client import MCPClient
@@ -140,9 +142,13 @@ class MCPToolProvider(ToolProvider):
         tools_claim: str | list[str] | tuple[str, ...] | None = "*",
         timeout: float | None = None,
         inner: Any = None,
+        typed_errors: bool = False,
     ) -> None:
         self._client = client_wrapper
         self.inner = inner
+        # off: a failed call answers the error dict (as always). on: a failure of the transport is raised, typed, with
+        # ``sent`` saying whether the request left, so a route stage can fail over.
+        self.typed_errors = typed_errors
         self.provider_name = provider_name
         self.timeout = timeout
         if tools_claim is None or tools_claim == "*":
@@ -187,6 +193,7 @@ class MCPToolProvider(ToolProvider):
                 tools_claim=binding.tools,
                 timeout=binding.timeout,
                 inner=layer,
+                typed_errors=bool(binding.params.get("typed_errors", False)),
             )
         client = MCPClientFactory(binding).create_client()
         return cls(
@@ -194,6 +201,7 @@ class MCPToolProvider(ToolProvider):
             provider_name=binding.name,
             tools_claim=binding.tools,
             timeout=binding.timeout,
+            typed_errors=bool(binding.params.get("typed_errors", False)),
         )
 
     @classmethod
@@ -266,6 +274,44 @@ class MCPToolProvider(ToolProvider):
             return [{"name": n, "parameters": {"type": "object", "properties": {}}} for n in self.tools_claim]
         return self.discover_tools(ctx=ctx)
 
+    async def _alist(self, ctx: Any = None) -> list[dict[str, Any]]:
+        """``tools/list`` on the caller's loop (the session stays on the client's own)."""
+        call = self._list_coro(ctx)
+        arun = getattr(self._client, "arun", None)
+        return (await arun(call) if callable(arun) else await call) or []
+
+    async def listing(self) -> tuple[str, ...]:
+        """The tool names this server serves: the claim when it names them (no call), else its ``tools/list``.
+
+        A failure is a :class:`ClassifiedFailure` (``sent`` False when the server was never reached)."""
+        if self.tools_claim != "*":
+            return tuple(self.tools_claim)
+        try:
+            tools = await self._alist()
+        except Exception as exc:
+            logger.error("Failed to list tools from MCP client: %s", mcp_error_text(exc))
+            raise self._typed(exc) from None
+        return tuple(dict.fromkeys(str(t["name"]) for t in tools if isinstance(t, dict) and t.get("name")))
+
+    async def probe(self) -> Probe:
+        """Whether the server answers a fresh ``tools/list`` (the list cache is dropped first). Never raises."""
+
+        async def check() -> None:
+            self.invalidate()
+            await self._alist()
+
+        return await timed_probe(check)
+
+    @staticmethod
+    def _typed(exc: BaseException) -> ClassifiedFailure:
+        """*exc* as the typed failure of a call: a layer's refusal ran nothing (``sent`` False, fatal), anything else
+        is classified by what the transport raised."""
+        if isinstance(exc, LayerRefusal):
+            failure = ClassifiedFailure(str(exc), failure_class=FailureClass.FATAL, code="REFUSED")
+            failure.sent = False
+            return failure
+        return typed_failure(exc, message=f"MCP request failed: {mcp_error_text(exc)}")
+
     async def acall_tool(
         self,
         tool_name: str,
@@ -295,7 +341,11 @@ class MCPToolProvider(ToolProvider):
         except LayerRefusal as exc:
             # a layer's refusal is a value-free code: it is the whole story, with no traceback
             logger.error("MCP tool %s refused: %s", tool_name, exc)
+            if self.typed_errors or typed_requested():
+                raise self._typed(exc) from None
             return translate_mcp_error(exc)
         except Exception as exc:
             logger.error("Error calling MCP tool %s: %s", safe_text(tool_name), mcp_error_text(exc))
+            if self.typed_errors or typed_requested():
+                raise self._typed(exc) from None
             return translate_mcp_error(exc)

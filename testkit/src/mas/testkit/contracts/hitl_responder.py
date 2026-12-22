@@ -24,11 +24,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-import pytest
 from mas.runtime.schema.egress import EmitHitlRequest
 from mas.runtime.schema.hitl import HitlQuestionType, HitlResolveChoice
 from mas.runtime.schema.ingress import HitlResolve
-from mas.testkit.contracts.base import make_registry, run_all
+from mas.testkit.contracts.base import Kit, PluginConformance, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -252,27 +251,13 @@ def _interactive_bounded(s: HitlResponderSubject) -> None:
     assert state(waiting) == held and waiting.driver.engine.tool_runs == 0, "an answer after the abort was applied"
 
 
-def run_invariants(subject: HitlResponderSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+KIT = Kit(INVARIANTS)
+run_invariants = KIT.run
 
 
-class HitlResponderConformance:
+class HitlResponderConformance(PluginConformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
 
-    plugin_class: type | None = None
-    plugin_name: str | None = None
+    kit = KIT
 
-    def make_plugin(self):
-        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
-        return self.plugin_class()
-
-    def _subject(self) -> HitlResponderSubject:
-        return HitlResponderSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+    subject_type = HitlResponderSubject

@@ -96,7 +96,7 @@ LIBRARY_ROWS = (
         "flag": "lib_skills",
         "name": "skills",
         "dir": "library-skills",
-        "cov": "mas.library.skills,sandbox",
+        "cov": "mas.library.skills,sandbox,agentskills",
         "fail_under": "90",
     },
     {

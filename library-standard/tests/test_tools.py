@@ -9,9 +9,9 @@ import pytest
 import yaml
 from mas.library.standard.plugins.tools.local import LocalToolProvider
 from mas.runtime.contracts.tool_contract import ToolContract
-from mas.runtime.engine.manifest_tool_provider import build_manifest_tool_provider
-from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
-from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+from mas.runtime.contracts.tool_provider import ManifestToolLoadError
+from mas.runtime.driver.executors.tool import aexecute_engine_tool
+from mas.runtime.registry.tool_servers import build_manifest_tool_provider
 
 
 def _provider_with_calculator(tmp_path: Path):
@@ -277,7 +277,7 @@ async def test_acall_tool_awaits_async_execute_of_a_tool_contract():
 async def test_a_batch_of_async_on_execute_tools_overlaps_on_the_loop():
     import time
 
-    from mas.runtime.engine.tool_workers import ToolPlacement, bind_placement, unbind_placement
+    from mas.runtime.driver.placement import ToolPlacement, bind_placement, unbind_placement
 
     provider = LocalToolProvider()
     provider._add_instance(_SlowOnExecute(), None)
@@ -410,7 +410,7 @@ class _WrappedCoroutine:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("worker", ["inline", "thread"])
 async def test_a_wrapped_coroutine_from_a_sync_on_execute_tool_is_awaited(worker):
-    from mas.runtime.engine.tool_workers import ToolPlacement, bind_placement, unbind_placement
+    from mas.runtime.driver.placement import ToolPlacement, bind_placement, unbind_placement
 
     provider = LocalToolProvider()
     inst = _WrappedCoroutine()

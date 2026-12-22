@@ -703,7 +703,7 @@ def test_agent_overlay_rejects_provider_wiring() -> None:
     with pytest.raises(OverlayTargetError, match="providers"):
         merge_overlay(
             base,
-            _overlay({"providers": [{"name": "mcp", "kind": "mcp", "url": "http://127.0.0.1:9001/mcp"}]}),
+            _overlay({"providers": [{"name": "remote", "kind": "remote", "url": "http://127.0.0.1:9001/remote"}]}),
         )
 
 

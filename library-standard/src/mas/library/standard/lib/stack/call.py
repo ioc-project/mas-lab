@@ -27,6 +27,26 @@ class LayerLifecycle(LayerBase):
     _started: bool = False
     _stopped: bool = False
 
+    @classmethod
+    def build(cls, inner: Any, params: dict[str, Any] | None, call_kinds: tuple[str, ...] | None) -> Any:
+        """The layer over ``inner`` for a manifest's ``params``; a layer that does not take them as keywords overrides
+        it."""
+        return cls(inner=inner, **dict(params or {}))
+
+    @classmethod
+    def wrap(
+        cls,
+        inner: Any,
+        params: dict[str, Any] | None = None,
+        *,
+        call_kinds: tuple[str, ...] | None = None,
+    ) -> Any:
+        """The layer over ``inner``, narrowed to ``call_kinds`` when given."""
+        wrapped = cls.build(inner, params, call_kinds)
+        if call_kinds is not None:
+            wrapped.call_kinds = call_kinds
+        return wrapped
+
     def bind(self, inner: object) -> None:
         self.inner = inner
 

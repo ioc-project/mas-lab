@@ -9,14 +9,16 @@ import logging
 from typing import Any, Callable
 
 import httpx
+from mas.library.standard.lib.llm.discovery import ModelListing, ModelListingUnsupported
+from mas.library.standard.lib.llm.reasoning import ReasoningSettings, coerce_reasoning_settings
 from mas.library.standard.lib.stack.call import LayerLifecycle
 from mas.library.standard.lib.tls import resolve_ssl_verify
 from mas.library.standard.plugins.llm.http import arequest_once
 from mas.library.standard.plugins.llm.structured import apply_structured_result, schema_from_format
 from mas.runtime.contracts.content_types import MediaStore
-from mas.runtime.engine.llm_reasoning import ReasoningSettings, coerce_reasoning_settings
-from mas.runtime.engine.llm_request import DEFAULT_TEMPERATURE
-from mas.runtime.registry.llm_model_discovery import ModelListing
+from mas.runtime.contracts.llm_provider import DEFAULT_TEMPERATURE
+from mas.runtime.contracts.provider_directory import ScanUnsupported
+from mas.runtime.http_timeout import http_timeout
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.reliability.classify import (
     classify_llm_failure,
@@ -24,11 +26,11 @@ from mas.runtime.reliability.classify import (
     safe_exception_text,
     shown_urls,
 )
+from mas.runtime.reliability.provider_caps import Probe, mark_unsent, request_sent, typed_failure
 from mas.runtime.secrets.errors import SecretMissing, SecretRefError
 from mas.runtime.secrets.ref import SecretRef, parse_secret_ref
 from mas.runtime.secrets.resolver import SecretResolver, current_resolver
 from mas.runtime.secrets.transport import PlainHttpRefused, httpx_client_kwargs_for, reveal_headers_for
-from mas.runtime.transport.http_timeout import http_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -115,19 +117,19 @@ def normalize_usage(raw: Any) -> dict[str, Any]:
 
 def catalog_supports(model: str, name: str) -> bool:
     """False only when the model catalog lists ``name`` for ``model`` as unsupported; unknown models allow it."""
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.contracts.model_catalog import current_catalog
 
-    info = default_model_catalog().get(model)
+    info = current_catalog().info(model)
     return info is None or info.supports(name)
 
 
 def sampling_value(sampling: dict[str, Any] | None, model: str, name: str) -> Any:
     """An explicit sampling value, bounded by the catalog, or ``None`` when absent or unsupported for the model."""
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.contracts.model_catalog import current_catalog
 
     if not sampling or sampling.get(name) is None:
         return None
-    info = default_model_catalog().get(model)
+    info = current_catalog().info(model)
     if info is None:
         return sampling[name]
     return info.clamp(name, sampling[name]) if info.supports(name) else None
@@ -137,7 +139,7 @@ def _default_markers(model: str, default_unknown: bool) -> bool:
     """Whether the default markers go on a request that sets none (``cache_marker_default``).
 
     With nothing known about the model, ``default_unknown``."""
-    from mas.runtime.engine.llm_model_data import cache_marker_default
+    from mas.library.standard.lib.llm.model_data import cache_marker_default
 
     decided = cache_marker_default(model).markers
     return default_unknown if decided is None else decided
@@ -157,7 +159,7 @@ def cache_breakpoints(
         return False, False, 0
     raw = (sampling or {}).get("prompt_cache_breakpoints")
     if raw is None:
-        from mas.runtime.engine.llm_model_data import DEFAULT_CACHE_BREAKPOINTS
+        from mas.library.standard.lib.llm.model_data import DEFAULT_CACHE_BREAKPOINTS
 
         raw = DEFAULT_CACHE_BREAKPOINTS if _default_markers(model, default_unknown) else False
     if isinstance(raw, dict):
@@ -331,10 +333,11 @@ class HttpLlmProtocol(LayerLifecycle):
         )
 
     async def ainvoke(self, io: Any) -> Any:
-        from mas.runtime.engine.infra_pipeline import PROVIDER_CALL, provider_result_return
+        from mas.runtime.layers.call import llm_payload
+        from mas.runtime.layers.pipeline import provider_result_return
 
-        payload = PROVIDER_CALL.get()
-        if not isinstance(payload, dict):
+        payload = llm_payload()
+        if payload is None:
             raise RuntimeError(f"{self.kind or 'llm'} layer invoked without a chat_completion in flight")
         call = {key: value for key, value in payload.items() if key != "_result"}
         return provider_result_return(io, payload, await self.achat_completion(**call))
@@ -398,19 +401,109 @@ class HttpLlmProtocol(LayerLifecycle):
             raise
         except Exception as exc:
             logger.debug("%s LLM call failed: %s", self.kind or "protocol", safe_exception_text(exc))
-            classified = classify_llm_failure(exc)
-            failure = ClassifiedFailure(
-                classify_llm_http_error(exc),
-                failure_class=classified.failure_class,
-                code=classified.code,
-                retry_after_s=classified.retry_after_s,
-            )
+            failure = self._failure_of(exc)
         raise failure
+
+    @staticmethod
+    def _failure_of(exc: BaseException) -> ClassifiedFailure:
+        """*exc* as the typed failure a caller sees: the operator's text, and ``sent`` False when the request never
+        left (a refused connection, a name that does not resolve, a connect timeout)."""
+        classified = classify_llm_failure(exc)
+        failure = ClassifiedFailure(
+            classify_llm_http_error(exc),
+            failure_class=classified.failure_class,
+            code=classified.code,
+            retry_after_s=classified.retry_after_s,
+        )
+        failure.sent = request_sent(exc)
+        return failure
+
+    async def _aget(self, url: str, *, headers: dict[str, str], params: dict[str, Any] | None = None) -> httpx.Response:
+        """One GET on the leaf's client, the key already in *headers*. A failure is the typed one."""
+        try:
+            return await arequest_once(
+                self._get_async_client(),
+                "GET",
+                url,
+                headers=headers,
+                params=params,
+                get_client=self._get_async_client,
+                on_failure=self._adiscard_client_after_transport_failure,
+            )
+        except ClassifiedFailure:
+            raise
+        except Exception as exc:
+            raise self._failure_of(exc) from None
+
+    def _unsent_key_failure(self, exc: BaseException) -> ClassifiedFailure:
+        failure = typed_failure(exc)
+        failure.sent = False  # the key is read before anything goes out
+        return failure
+
+    async def listing(self) -> tuple[str, ...]:
+        """The models the endpoint serves: its listing request (``model_listing``), one GET, the key in the header.
+
+        A protocol that cannot list raises :class:`ScanUnsupported`, so a directory leaves its claim a wildcard. A
+        failure is a :class:`ClassifiedFailure` with ``sent`` set from where it happened."""
+        try:
+            spec = self.model_listing(self.api_base, self.protocol_params())
+        except ModelListingUnsupported as exc:
+            raise ScanUnsupported(str(exc)) from None
+        try:
+            headers = {**spec.headers, **self._key_headers()}
+        except ClassifiedFailure:
+            raise
+        except Exception as exc:
+            raise self._unsent_key_failure(exc) from None
+        resp = await self._aget(spec.url, headers=headers, params=dict(spec.query))
+        if resp.status_code != 200:
+            try:
+                resp.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                raise self._failure_of(exc) from None
+            raise self._failure_of(RuntimeError(f"HTTP {resp.status_code}"))
+        try:
+            return tuple(dict.fromkeys(spec.parse(resp.json())))
+        except (ValueError, TypeError) as exc:
+            raise ClassifiedFailure(
+                f"the model list of {shown_urls(spec.url)!r} is not in the form its protocol answers: {exc}",
+                failure_class=FailureClass.APPLICATION,
+                code="BAD_LISTING",
+            ) from None
+
+    async def probe(self) -> Probe:
+        """Whether the endpoint answers: one GET of its model list (or of the base url when the protocol has none).
+
+        Any answer below 500 is a live endpoint (a refused key is the endpoint's, not its absence, and a 429 is an
+        endpoint that is alive and rate limiting); a failed connection, a timeout and a 5xx are a failed probe. It never
+        raises and it sends no prompt."""
+        import time
+
+        started = time.monotonic()
+        try:
+            try:
+                spec = self.model_listing(self.api_base, self.protocol_params())
+                url, params, headers = spec.url, dict(spec.query), {**spec.headers, **self._key_headers()}
+            except (ModelListingUnsupported, ClassifiedFailure, RuntimeError):
+                url, params, headers = self.api_base, None, {}
+            resp = await self._aget(url, headers=headers, params=params)
+        except ClassifiedFailure as exc:
+            if exc.code == "HTTP_429":  # alive, and rate limiting: the endpoint answered, so it is up
+                return Probe(ok=True, latency_s=time.monotonic() - started)
+            return Probe(ok=False, latency_s=time.monotonic() - started, error=f"{type(exc).__name__}: {exc}"[:200])
+        except Exception as exc:  # noqa: BLE001 - the failure is the answer
+            return Probe(ok=False, latency_s=time.monotonic() - started, error=f"{type(exc).__name__}: {exc}"[:200])
+        ok = resp.status_code < 500
+        return Probe(ok=ok, latency_s=time.monotonic() - started, error="" if ok else f"HTTP {resp.status_code}")
 
     async def _complete(self, **kwargs: Any) -> dict[str, Any]:
         from mas.runtime.contracts.content_types import check_messages_modalities
 
-        check_messages_modalities(str(kwargs.get("model") or ""), list(kwargs.get("messages") or []))
+        try:
+            check_messages_modalities(str(kwargs.get("model") or ""), list(kwargs.get("messages") or []))
+        except Exception as exc:
+            mark_unsent(exc)
+            raise
         use_stream = self.stream if kwargs.get("stream") is None else bool(kwargs.get("stream"))
         settings = coerce_reasoning_settings(
             kwargs["reasoning"] if kwargs.get("reasoning") is not None else self.reasoning,
@@ -458,7 +551,11 @@ class HttpLlmProtocol(LayerLifecycle):
         return apply_structured_result(message, schema)
 
     async def _apost_chat(self, **kwargs: Any) -> dict[str, Any]:
-        url, payload, headers, query = self._build_chat_request(**kwargs)
+        try:
+            url, payload, headers, query = self._build_chat_request(**kwargs)
+        except Exception as exc:
+            mark_unsent(exc)  # the request is not built: nothing left
+            raise
         reasoning = kwargs["reasoning"]
         extra = {key: kwargs[key] for key in ("reasoning_stream",) if kwargs.get(key) is not None}
         if kwargs.get("stream"):

@@ -6,11 +6,6 @@ from __future__ import annotations
 
 # Workspace / user YAML config (same basename; different directories via xdg.py).
 WORKSPACE_CONFIG_FILENAME = "config.yaml"
-USER_CONFIG_FILENAME = WORKSPACE_CONFIG_FILENAME
-
-# Former project config name — not read; kept for tests and migration docs only.
-LEGACY_WORKSPACE_CONFIG_FILENAME = "mas-workspace.yaml"
-
 CONNECTIONS_CONFIG_FILENAME = "connections.yaml"
 
 # A manifest library's root marker (see mas.library_roots).

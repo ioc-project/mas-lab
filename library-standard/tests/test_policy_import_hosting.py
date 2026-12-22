@@ -296,7 +296,7 @@ def test_an_answer_that_names_no_held_call_is_not_offered_to_the_tables() -> Non
 
 
 def test_attach_puts_the_importer_s_set_and_plugin_on_a_kernel_once_and_before_any_table() -> None:
-    from mas.runtime.boundary.gov.plugin import GovernancePluginChain
+    from mas.runtime.edge.gov_chain import GovernancePluginChain
     from mas.runtime.kernel.orchestrator import RuntimeKernel
 
     kernel = RuntimeKernel()
@@ -306,7 +306,7 @@ def test_attach_puts_the_importer_s_set_and_plugin_on_a_kernel_once_and_before_a
     kernel.add_policy(table)
     chain = kernel.config.egress_governance_plugin
     assert isinstance(chain, GovernancePluginChain)
-    assert [type(p).__name__ for p in chain.plugins] == ["PolicyGovernance", "ImportedGovernance", "_Profile"]
+    assert [type(p).__name__ for p in chain.plugins] == ["PolicyGovernance", "ImportedGovernance"]
     late = RuntimeKernel()
     late.add_policy(table.machine)
     with pytest.raises(ValueError, match="before any policy table"):

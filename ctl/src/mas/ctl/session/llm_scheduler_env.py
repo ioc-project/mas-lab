@@ -55,8 +55,8 @@ def refresh_env_overrides() -> None:
     overrides (a spawned run worker), and a ``.env`` read mid-run must not drop them. A variable in
     hostenv wins over an override of the same key. Values never enter ``os.environ``.
     """
+    from mas.library.standard.lib.llm.cache import install_cli_path
     from mas.library.standard.lib.llm_scheduler import explicit_overrides, install_overrides
-    from mas.runtime.engine.llm_cache import install_cli_path
 
     source = hostenv.snapshot()
     install_overrides({**explicit_overrides(), **llm_scheduler_overrides(source)})
@@ -71,8 +71,8 @@ def install_env_overrides(env: Mapping[str, str] | None = None) -> dict[str, Any
     With no *env*, installs the host first and reads hostenv, overlay included: a ``.env`` already
     read keeps its ``MAS_LLM_*`` values.
     """
+    from mas.library.standard.lib.llm.cache import install_cli_path
     from mas.library.standard.lib.llm_scheduler import ENV_KEYS, install_overrides
-    from mas.runtime.engine.llm_cache import install_cli_path
 
     source = install_host_environment() if env is None else env
     declare_lab_keys(ENV_KEYS)  # a lab child (a daemon, a run worker) gets the pacing variables too

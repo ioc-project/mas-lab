@@ -1,11 +1,8 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Shared CLI observability overrides.
+"""Shared CLI observability: ``--run-dir`` and ``--transport-observability``.
 
-``--events*`` is a shortcut on the agent or MAS, not a Flavour overlay.
-``--no-events`` and ``--events-format`` ``native`` / ``otel`` / ``both``
-replace the plugin set. ``--events-stdout`` and ``--events-file`` add native
-when it is not selected; they do not replace a plugin. ``bind.events`` adds a
+The plugin set comes from Controls (``--control``); ``bind.events`` adds a
 sink and keeps native unless a Control named the observability list (including
 ``[]``) or leftover agent observability named plugins.
 """
@@ -21,7 +18,6 @@ from mas.ctl.adapters.obs.config import ObservabilityConfig
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.run_record import active_run, keeping_run
 from mas.ctl.session.manifest_config import observability_config_from_manifest
-from mas.runtime.deprecation import deprecation_message
 
 
 def run_dir_option(fn: Callable) -> Callable:
@@ -63,53 +59,9 @@ def run_dir_option(fn: Callable) -> Callable:
     )(wrapper)
 
 
-EVENTS_FLAGS_DOC = "docs/cli/observability.md"
-
-
-def _deprecated(id: str, *, unset: tuple = (None, False, ())) -> Callable:
-    """A click callback: the flag still works, and a warning on stderr names what replaces it."""
-
-    def warn(ctx: click.Context, param: click.Parameter, value: Any) -> Any:
-        if value not in unset:
-            click.echo(f"warning: {deprecation_message(id, f'See {EVENTS_FLAGS_DOC}.')}", err=True)
-        return value
-
-    return warn
-
-
 def observability_options(fn: Callable) -> Callable:
     """Optional CLI overrides for manifest-declared observability plugins, and ``--run-dir``."""
     fn = run_dir_option(fn)
-    fn = click.option(
-        "--events/--no-events",
-        default=None,
-        callback=_deprecated("flag.events", unset=(None,)),
-        help="Deprecated: use --control native or --control off. Turn recording on or off.",
-    )(fn)
-    fn = click.option(
-        "--events-file",
-        default=None,
-        type=click.Path(),
-        callback=_deprecated("flag.events-file"),
-        help="Deprecated: use --run-dir. Write the native JSONL log here. Adds native if it is not selected.",
-    )(fn)
-    fn = click.option(
-        "--events-stderr",
-        "--events-stdout",
-        "events_stdout",
-        is_flag=True,
-        default=False,
-        callback=_deprecated("flag.events-stderr"),
-        help="Deprecated: use --run-dir and follow its events file. Also stream native JSONL on stderr. "
-        "--events-stdout is a legacy alias.",
-    )(fn)
-    fn = click.option(
-        "--events-format",
-        default=None,
-        type=click.Choice(["native", "boundary", "both", "otel"], case_sensitive=False),
-        callback=_deprecated("flag.events-format"),
-        help="Deprecated: use --control native, otel or native-otel. native, otel, and both replace the plugin set.",
-    )(fn)
     fn = click.option(
         "--transport-observability",
         "transport_observability",
@@ -122,10 +74,8 @@ def observability_options(fn: Callable) -> Callable:
 
 def resolve_observability_config(
     *,
-    events: bool | None,
-    events_file: str | None,
-    events_stdout: bool,
-    events_format: str | None,
+    record: bool = False,
+    events_file: str | None = None,
     transport_observability: tuple[str, ...] = (),
     agent_id: str = "",
     mas_id: str = "",
@@ -138,27 +88,24 @@ def resolve_observability_config(
 ) -> ObservabilityConfig:
     """Resolve the effective observability config.
 
-    ``--events*`` is a shortcut on the agent or MAS. Leftover Flavour
-    ``observability`` is unread. ``bind.events`` rows add the plugins they name
+    Leftover Flavour ``observability`` is unread. ``bind.events`` rows add the plugins they name
     and keep native unless a Control named the observability list (including
     ``[]``) or leftover agent observability named plugins.
-    ``--events-file`` and ``--events-stdout`` add native when it is not selected. In a run kept with ``--run-dir`` the
-    events file is ``traces/events.jsonl`` in that folder unless ``--events-file`` is given.
+    ``events_file`` adds native when it is not selected. In a run kept with ``--run-dir`` the
+    events file is ``traces/events.jsonl`` in that folder unless ``events_file`` is given.
     """
     from mas.ctl.session.transport_obs import parse_cli_patches
 
     run = active_run()
     if run is not None and not events_file:
-        events_file = str(run.events_file)  # inside the run folder, unless ``--events-file`` says otherwise
+        events_file = str(run.events_file)  # inside the run folder, unless ``events_file`` says otherwise
     cfg = observability_config_from_manifest(
         manifest,
         deployment=deployment,
         agent_id=agent_id,
         mas_id=mas_id,
-        cli_events=events,
-        cli_events_file=events_file,
-        cli_events_stdout=events_stdout,
-        cli_events_format=events_format,
+        record=record,
+        events_file=events_file,
         flavour_spec=flavour_spec,
         resolved_infra=resolved_infra,
         entry_id=entry_id,

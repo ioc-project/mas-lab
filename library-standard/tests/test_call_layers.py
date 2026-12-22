@@ -22,7 +22,7 @@ from mas.library.standard.plugins.stack.impair import (
     FailLayer,
     ReplayLayer,
 )
-from mas.runtime.engine.tool_dispatch import IN_FLIGHT_TOOL, InFlightTool
+from mas.runtime.layers.call import CALL, announce, tool_call_of
 from mas.runtime.layers.lifecycle import Lifecycle
 from mas.runtime.layers.probe import ToolProber
 from mas.runtime.layers.state import MemorySpecPort
@@ -247,14 +247,14 @@ async def test_tick_skips_what_it_cannot_probe() -> None:
 
 async def test_a_tool_call_that_keeps_failing_is_recorded_under_its_name() -> None:
     layer = CircuitBreakerLayer(inner=_Body(fail=True), failure_threshold=1, reset_timeout_s=30)
-    token = IN_FLIGHT_TOOL.set(InFlightTool(owner=1, name="lookup", arguments={}))
+    token = announce(tool_call_of("lookup", {}, owner=1, cid=0))
     try:
         with pytest.raises(ClassifiedFailure):
             await layer.ainvoke(_tool())
         with pytest.raises(CircuitOpenError):
             await layer.ainvoke(_tool())
     finally:
-        IN_FLIGHT_TOOL.reset(token)
+        CALL.reset(token)
     assert layer.is_open("tool:lookup")
 
 
@@ -382,3 +382,58 @@ def test_a_layer_entry_keeps_its_priority_and_per() -> None:
     ]
     with pytest.raises(StackError):
         normalize_layers([{"type": "x", "bogus": 1}])
+
+
+class _Endpoint(_Body):
+    """A body whose endpoint can say, through its own health check, whether it answers."""
+
+    def __init__(self, *, alive: bool, fail: bool = False) -> None:
+        super().__init__(fail=fail)
+        self.alive = alive
+        self.probes = 0
+
+    async def probe(self) -> Any:
+        from mas.runtime.reliability.provider_caps import Probe
+
+        self.probes += 1
+        return Probe(ok=self.alive, error="" if self.alive else "refused")
+
+
+def _tripped(body: _Body, **params: Any) -> tuple[CircuitBreakerLayer, dict[str, float]]:
+    now = {"t": 1000.0}
+    layer = CircuitBreakerLayer(inner=body, failure_threshold=1, reset_timeout_s=30, clock=lambda: now["t"], **params)
+    with pytest.raises(ClassifiedFailure):
+        asyncio.run(layer.ainvoke(_llm()))
+    now["t"] = 1031.0
+    return layer, now
+
+
+def test_a_breaker_that_probes_holds_the_half_open_call_while_the_endpoint_is_down() -> None:
+    body = _Endpoint(alive=False, fail=True)
+    layer, now = _tripped(body, probe=True)
+    calls = body.calls
+    with pytest.raises(CircuitOpenError):
+        asyncio.run(layer.ainvoke(_llm()))
+    assert body.probes == 1 and body.calls == calls, "a real call was sent to an endpoint whose probe failed"
+    assert layer.is_open("llm:http://llm.test")
+    now["t"] = 1040.0  # the circuit was opened again at 1031: it is still waiting out another timeout
+    with pytest.raises(CircuitOpenError):
+        asyncio.run(layer.ainvoke(_llm()))
+    assert body.probes == 1
+    body.alive, body.fail = True, False
+    now["t"] = 1062.0
+    assert asyncio.run(layer.ainvoke(_llm())).text == "ok"
+    assert body.probes == 2 and not layer.is_open("llm:http://llm.test")
+
+
+def test_a_breaker_does_not_probe_unless_asked_or_when_the_provider_cannot() -> None:
+    body = _Endpoint(alive=False, fail=True)
+    layer, _ = _tripped(body)  # probe is off by default: the call is the trial
+    with pytest.raises(ClassifiedFailure):
+        asyncio.run(layer.ainvoke(_llm()))
+    assert body.probes == 0
+    plain = _Body(fail=True)
+    layer, _ = _tripped(plain, probe=True)  # no probe on the provider: the call is the trial
+    with pytest.raises(ClassifiedFailure):
+        asyncio.run(layer.ainvoke(_llm()))
+    assert plain.calls == 2

@@ -8,12 +8,13 @@ from types import SimpleNamespace
 from typing import get_type_hints
 
 import pytest
+from mas.library.standard.lib.comm.delegation_api import LINK_USES
 from mas.library.standard.lib.comm.headers import bound_headers
 from mas.library.standard.lib.stack.layer import LinkIdentity
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.system_tools.send import SendTool, SendToolContext
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
-from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
+from mas.runtime.contracts.agent_comm import AgentCommError, SendContext
+from mas.runtime.registry.agent_comm_routes import AgentCommRoute
 
 
 def _ctx(**fields: object) -> SimpleNamespace:
@@ -30,6 +31,8 @@ def _ctx(**fields: object) -> SimpleNamespace:
 
 
 class _RunTurn:
+    USES = LINK_USES
+
     def __init__(self) -> None:
         self.calls: list[tuple] = []
 
@@ -203,10 +206,14 @@ async def test_send_errors_and_claims() -> None:
             raise AgentCommError("down")
 
     class Missing:
+        USES = LINK_USES
+
         async def asend(self, *args, **kwargs):
             raise KeyError("gone")
 
     class Crash:
+        USES = LINK_USES
+
         async def asend(self, *args, **kwargs):
             raise RuntimeError("boom")
 
@@ -248,6 +255,7 @@ async def test_asend_uses_same_prepare_including_routes() -> None:
     remote_calls: list[tuple[str, str]] = []
 
     class Remote:
+        USES = LINK_USES
         plugin_id = "a2a"
         fabric_id = None
         endpoint = ""
@@ -275,6 +283,8 @@ async def test_asend_uses_same_prepare_including_routes() -> None:
     assert "extra arguments" in smuggled
 
     class SyncOnly:
+        USES = LINK_USES
+
         async def asend(self, target, task, **_):
             return f"sync:{target}:{task}"
 
@@ -282,14 +292,20 @@ async def test_asend_uses_same_prepare_including_routes() -> None:
     assert await sync_tool.asend("w", "t") == "sync:w:t"
 
     class Boom:
+        USES = LINK_USES
+
         async def asend(self, *args, **kwargs):
             raise AgentCommError("down")
 
     class Missing:
+        USES = LINK_USES
+
         async def asend(self, *args, **kwargs):
             raise KeyError("gone")
 
     class Crash:
+        USES = LINK_USES
+
         async def asend(self, *args, **kwargs):
             raise RuntimeError("boom")
 
@@ -333,6 +349,8 @@ async def test_non_string_message_is_rejected() -> None:
 
 async def test_plugin_without_headers_or_context_is_called() -> None:
     class Legacy:
+        USES = LINK_USES
+
         async def asend(self, target_agent_id: str, task: str) -> str:
             return f"legacy:{target_agent_id}:{task}"
 
@@ -353,6 +371,7 @@ async def test_headers_and_context_reach_a_plugin_that_takes_them() -> None:
     seen: list[dict[str, object]] = []
 
     class Modern:
+        USES = LINK_USES
         HONOURED_SEND_INTENTS = frozenset({"task", "inform", "ask"})
 
         async def asend(
@@ -388,6 +407,7 @@ async def test_headers_and_context_reach_a_plugin_that_takes_them() -> None:
 
 async def test_same_fabric_send_uses_this_identity_not_the_target_handler() -> None:
     class Sender(LinkIdentity):
+        USES = LINK_USES
         plugin_id = "meshx"
         fabric_id = None
         endpoint = ""
@@ -396,6 +416,7 @@ async def test_same_fabric_send_uses_this_identity_not_the_target_handler() -> N
             return f"from-sender:{target_agent_id}:{task}"
 
     class Target(LinkIdentity):
+        USES = LINK_USES
         plugin_id = "meshx"
         fabric_id = None
         endpoint = ""
@@ -413,6 +434,7 @@ async def test_same_fabric_send_uses_this_identity_not_the_target_handler() -> N
 
 async def test_same_kind_on_different_endpoints_uses_the_peer_handler() -> None:
     class Sender(LinkIdentity):
+        USES = LINK_USES
         plugin_id = "meshx"
         fabric_id = None
         endpoint = "http://127.0.0.1:46357"
@@ -421,6 +443,7 @@ async def test_same_kind_on_different_endpoints_uses_the_peer_handler() -> None:
             raise AssertionError("must not use sender for another stack")
 
     class Peer(LinkIdentity):
+        USES = LINK_USES
         plugin_id = "meshx"
         fabric_id = None
         endpoint = "http://127.0.0.1:46358"
@@ -438,6 +461,7 @@ async def test_same_kind_on_different_endpoints_uses_the_peer_handler() -> None:
 
 async def test_same_fabric_id_uses_caller_send() -> None:
     class Sender(LinkIdentity):
+        USES = LINK_USES
         plugin_id = "meshx"
         fabric_id = 7
 
@@ -445,6 +469,7 @@ async def test_same_fabric_id_uses_caller_send() -> None:
             return f"from-sender:{target_agent_id}:{task}"
 
     class Target(LinkIdentity):
+        USES = LINK_USES
         plugin_id = "meshx"
         fabric_id = 7
 
@@ -461,6 +486,7 @@ async def test_same_fabric_id_uses_caller_send() -> None:
 
 async def test_different_fabric_id_uses_the_peer_handler() -> None:
     class Sender(LinkIdentity):
+        USES = LINK_USES
         plugin_id = "meshx"
         fabric_id = 1
 
@@ -468,6 +494,7 @@ async def test_different_fabric_id_uses_the_peer_handler() -> None:
             raise AssertionError("must not use sender for another stack")
 
     class Peer(LinkIdentity):
+        USES = LINK_USES
         plugin_id = "meshx"
         fabric_id = 2
 
@@ -484,6 +511,7 @@ async def test_different_fabric_id_uses_the_peer_handler() -> None:
 
 async def test_a2a_route_still_uses_the_peer_handler() -> None:
     class Sender(LinkIdentity):
+        USES = LINK_USES
         plugin_id = "meshx"
         fabric_id = None
         endpoint = ""
@@ -492,6 +520,7 @@ async def test_a2a_route_still_uses_the_peer_handler() -> None:
             raise AssertionError("must not use sender for a2a")
 
     class Peer:
+        USES = LINK_USES
         plugin_id = "a2a"
         fabric_id = None
         endpoint = ""
@@ -525,7 +554,7 @@ async def test_session_comm_and_routes_replace_configured() -> None:
 
 
 def test_engine_tool_context_does_not_declare_the_comm_bus() -> None:
-    from mas.runtime.boundary.engine_tools import EngineToolContext
+    from mas.runtime.contracts.engine_tools import EngineToolContext
 
     assert "agent_comm" not in EngineToolContext.__dict__
     assert "arun_turn" in EngineToolContext.__dict__
@@ -535,6 +564,7 @@ async def test_send_tool_passes_ambient_hop_headers_to_the_link() -> None:
     seen: dict[str, object] = {}
 
     class Rec(LinkIdentity):
+        USES = LINK_USES
         plugin_id = "a2a"
 
         async def asend(self, target_agent_id: str, task: str, **kwargs: object) -> str:
@@ -586,6 +616,7 @@ async def test_a_service_is_sent_only_over_a_link_that_carries_it() -> None:
     seen: list[SendContext | None] = []
 
     class Plain:
+        USES = LINK_USES
         HONOURED_SEND_INTENTS = frozenset({"task"})
 
         async def asend(

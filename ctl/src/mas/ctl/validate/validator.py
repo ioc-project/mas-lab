@@ -12,6 +12,7 @@ from typing import Any
 from mas.ctl.manifest.agency_groups import agency_group_findings
 from mas.ctl.validate.providers import check_provider_tool_claims
 from mas.ctl.validate.refs import check_refs, resolve_refs_enabled
+from mas.ctl.validate.routes import check_pipeline_order, check_route_conflicts
 from mas.ctl.validate.schema_errors import humanize_schema_error
 from mas.ctl.validate.schemas import declared_kind, lab_schema_registry, load_schema, schema_path_for_kind
 from mas.ctl.validate.separation import check_separation
@@ -77,7 +78,7 @@ def _explicit_path_ref_issue(value: str, path: str) -> ValidationIssue | None:
 
 
 def _check_system_plugin_name(name_or_item: Any, path: str, *, parse: bool, issues: list[ValidationIssue]) -> None:
-    from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+    from mas.runtime.contracts.tool_provider import ManifestToolLoadError
     from mas.runtime.system_plugins import parse_system_plugin_item, require_entry
 
     try:
@@ -324,7 +325,7 @@ def validate_data(
         ):  # the check the engine runs at startup and the session runs on a change
             result.issues.append(ValidationIssue("warning", msg, path="spec.models"))
         from mas.ctl.validate.model_settings import unknown_model_findings
-        from mas.library_catalog import load_library_model_catalogs
+        from mas.library.standard.lib.llm.library_models import load_library_model_catalogs
 
         load_library_model_catalogs(base_dir)  # a model a library describes is known here
         for path, msg in unknown_model_findings(spec):
@@ -350,10 +351,6 @@ def validate_data(
                 result.issues.append(ValidationIssue(level, msg, path=f"plugins[{index}].attributes"))
 
     if resolved_kind == "infra":
-        from mas.ctl.validate.deprecations import collect_endpoint_usage_deprecation
-
-        for path, msg in collect_endpoint_usage_deprecation(data):
-            result.issues.append(ValidationIssue("warning", msg, path=path))
         from mas.ctl.infra.row_issue import endpoint_rows, row_issue
 
         for path, row in endpoint_rows(data):
@@ -384,7 +381,7 @@ def validate_data(
     if resolved_kind == "agent":
         try:
             from mas.ctl.manifest.spec_bindings import validate_agent_spec_bindings
-            from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+            from mas.runtime.contracts.tool_provider import ManifestToolLoadError
 
             validate_agent_spec_bindings(data.get("spec"))
         except ManifestToolLoadError:
@@ -435,6 +432,11 @@ def validate_data(
         claim_base = Path(source).parent
     for msg in check_provider_tool_claims(data, resolved_kind, claim_base):
         result.issues.append(ValidationIssue("error" if strict else "warning", msg))
+
+    for msg in check_route_conflicts(data, resolved_kind, claim_base):
+        result.issues.append(ValidationIssue("error", msg))
+    for msg in check_pipeline_order(data):
+        result.issues.append(ValidationIssue("error", msg))
 
     if any(i.level == "error" for i in result.issues):
         result.ok = False

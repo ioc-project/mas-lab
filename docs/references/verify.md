@@ -232,65 +232,79 @@ guarantee for other worlds.
 Every plugin category of the registry has a kit. The table is generated from the catalogue: invariants of the kit,
 properties a spec can be guaranteed (checked by an invariant) and gaps (named, with the reason nothing checks them yet).
 
+<!-- contract-kinds -->
 | Kind | Invariants | Properties checked | Gaps | What it protects |
 |---|---|---|---|---|
-| `admission` | 12 (AD-01 to AD-12) | 8 | 0 | when a run of an experiment may start, so that the runs in flight stay within what the endpoin |
-| `agent_comm` | 17 (AC-01 to AC-17) | 15 | 0 | the link an agent uses to send a message to another agent and get its answer |
-| `agent_directory` | 11 (DR-01 to DR-11) | 8 | 0 | a registry where agent records are listed and found (search, publish and withdraw a record) |
-| `agent_expose` | 10 (AE-01 to AE-10) | 10 | 0 | the face an agent shows to its callers, an application that serves its card and takes its |
-| `agent_loop` | 13 (AL-01 to AL-13) | 12 | 0 | the seam between a task a host hands over and the loop that runs it (the kernel, or an ext |
-| `analyzer` | 10 (AN-01 to AN-10) | 9 | 0 | the report on a merged results tree, produced after the runs by any process that has the t |
+| `admission` | 12 (AD-01 to AD-12) | 8 | 0 | when a run of an experiment may start, so that the runs in flight stay within what the endpoint accepts |
+| `agent_comm` | 25 (AC-01 to AC-25) | 22 | 0 | the link an agent uses to send a message to another agent and get its answer |
+| `agent_directory` | 11 (DR-01 to DR-11) | 8 | 0 | a registry mas-ctl lists agent records in (search, publish and withdraw a record) |
+| `agent_expose` | 10 (AE-01 to AE-10) | 10 | 0 | the face an agent shows to its callers, an application that serves its card and takes its messages |
+| `agent_loop` | 14 (AL-01 to AL-14) | 13 | 0 | the seam between a task a host hands over and the loop that runs it (the kernel, or an external harness) |
+| `analyzer` | 10 (AN-01 to AN-10) | 9 | 0 | the report on a merged results tree, produced after the runs by any process that has the tree |
 | `artifact` | 13 (AR-01 to AR-13) | 12 | 0 | a thing a run leaves behind, with its place, its format and its live stream |
-| `assembler` | 14 (AS-01 to AS-14) | 12 | 0 | the prompt an agent sends to its model, assembled from the history, the memory and the ski |
+| `assembler` | 14 (AS-01 to AS-14) | 12 | 0 | the prompt an agent sends to its model, assembled from the history, the memory and the skills within the token budget |
 | `authorizer` | 11 (AZ-01 to AZ-11) | 8 | 0 | who may talk to an agent once the identity scheme has verified who they are |
-| `call_layer` | 12 (CL-01 to CL-12) | 11 | 0 | the next call of the pipeline (model call, tool call), wrapped |
-| `checkpoint_store` | 11 (CS-01 to CS-11) | 8 | 0 | the snapshots a session can be restored or backtracked to |
+| `call_layer` | 22 (CL-01 to FB-10) | 15 | 0 | the next call of the pipeline (model call, tool call), wrapped |
+| `checkpoint_store` | 12 (CS-01 to CS-12) | 9 | 0 | the snapshots a session can be restored or backtracked to |
 | `codec` | 14 (CO-01 to CO-14) | 13 | 0 | the artifacts (events, traces) a pipeline writes to and reads from a store |
 | `comm_pattern` | 7 (CP-01 to CP-07) | 4 | 0 | who a send goes to (the members of a group) |
+| `command_executor` | 7 (CX-01 to CX-07) | 7 | 0 | the code that serves a command the kernel gives and answers it as messages |
+| `context_host` | 8 (CH-01 to CH-08) | 8 | 0 | the transcript, the working memory and the archive of one agent, held for the driver and saved by the session as a value |
 | `context_manager` | 8 (CM-01 to CM-08) | 5 | 0 | the conversation history the model is shown |
-| `control_protocol` | 10 (CP2-01 to CP2-10) | 9 | 0 | the wire on which an outside client drives a running agent system through its control obje |
-| `design_pattern` | 35 (DP-01 to DP-35) | 23 | 0 | the agent's control loop, which decides what to ask next |
-| `engine_tool_provider` | 13 (ET-01 to ET-13) | 10 | 0 | the tools that run another agent (delegate to a peer, spawn a child), and the children the |
+| `control_protocol` | 10 (CP2-01 to CP2-10) | 9 | 0 | the wire on which an outside client drives a running agent system through its control object |
+| `design_pattern` | 36 (DP-01 to DP-36) | 24 | 0 | the agent's control loop, which decides what to ask next |
+| `engine` | 7 (EN-01 to EN-07) | 5 | 0 | what runs the model and tool calls the kernel asks for |
+| `engine_tool_provider` | 14 (ET-01 to ET-13) | 11 | 0 | the tools that run another agent (delegate to a peer, spawn a child), and the children they start |
 | `eval_metric` | 10 (EM-01 to EM-10) | 8 | 0 | the score of one run, written next to the other metrics of an evaluation |
-| `execute_sandbox` | 14 (XS-01 to XS-14) | 8 | 0 | the host's directory and environment while a tool body runs after governance said ALLOW |
-| `executor` | 12 (EX-01 to EX-12) | 11 | 0 | one attempt at a run, its deadline, and the verdict the retrier and the result file are bu |
-| `framing_layer` | 11 (FL-01 to FL-11) | 10 | 0 | the frame a protocol puts round the text of a message above the identity layer, written on |
+| `execute_sandbox` | 14 (XS-01 to XS-14) | 9 | 0 | the host's directory and environment while a tool body runs after governance said ALLOW |
+| `executor` | 12 (EX-01 to EX-12) | 11 | 0 | one attempt at a run, its deadline, and the verdict the retrier and the result file are built from |
+| `framing_layer` | 11 (FL-01 to FL-11) | 10 | 0 | the frame a protocol puts round the text of a message above the identity layer, written on send and read on receive |
 | `governance` | 20 (GV-01 to GV-20) | 16 | 0 | what is allowed, judged at every call and every engine return |
-| `hitl_contract` | 11 (HC-01 to HC-11) | 9 | 0 | the question a tool asks a human and the answer that resumes the agent |
+| `governance_judge` | 11 (JUDGE-01 to JUDGE-11) | 9 | 0 | the one door to governance that the kernel asks about a call, a return, an approval and a ceiling |
+| `hitl_contract` | 12 (HC-01 to HC-12) | 10 | 0 | the question a tool asks a human and the answer that resumes the agent |
 | `hitl_responder` | 9 (HR-01 to HR-09) | 8 | 0 | the answer to a question the kernel asked a human |
-| `identity_scheme` | 57 (IS-01 to IS-57) | 10 | 0 | the identity an agent presents, verifies and delegates (wallet, verifier, evidence) |
-| `lifecycle_hook` | 9 (LH-01 to LH-09) | 8 | 0 | what mas-ctl calls when an exposure or a run opens or closes (a record, a route), built from a row o |
-| `llm_provider` | 15 (LP-01 to LP-15) | 11 | 0 | the model a turn asks, an answer to a conversation in the shape the engine reads |
-| `machine_conformance` | 16 (MC-01 to MC-17) | 14 | 0 | the Mealy machines of MAS Lab (the scheduler phases, a parallel batch, the activation slot, the timer inbox, the host flow, what a checkpoint and a restore keep) |
-| `memory` | 16 (ME-01 to ME-16) | 13 | 0 | what an agent remembers between turns and sessions (episodic, semantic, procedural) |
-| `observability` | 15 (OB-01 to OB-15) | 13 | 0 | a sink that records what the run does, beside the kernel log |
-| `policy_importer` | 10 (PI-01 to PI-10) | 8 | 0 | a customer's policy or workflow document, read once and turned into the tables (machine/v1 |
-| `receive_api` | 14 (RC-01 to RC-14) | 10 | 0 | what happens to a message that reaches the agent (queue, start a turn, steer, forward) |
-| `related_state` | 12 (RL-01 to RL-12) | 11 | 0 | the workspace files a session works in, kept beside the checkpoint by a pointer and put ba |
-| `retrier` | 11 (RT-01 to RT-11) | 8 | 0 | whether a failed run runs again and after how long, in-process and across rounds rebuilt f |
-| `run_selector` | 10 (RS-01 to RS-10) | 9 | 0 | which planned runs a pipeline runs next, from the pool the host hands over and the scores |
-| `sandbox_policy` | 8 (SB-01 to SB-08) | 5 | 0 | the policy file a sandbox row points at, read in its own format (native, srt, oci) |
+| `identity_scheme` | 58 (IS-01 to IS-58) | 11 | 0 | the identity an agent presents, verifies and delegates (wallet, verifier, evidence) |
+| `library_catalog` | 7 (LC-01 to LC-07) | 7 | 0 | which apps, datasets and tools the manifest libraries hold and where each one is, read when a library reference is resolved |
+| `lifecycle_hook` | 9 (LH-01 to LH-09) | 8 | 0 | what mas-ctl calls when an exposure or a run opens or closes (a record, a route), built from a row of the infra |
+| `llm_provider` | 18 (LP-01 to LP-18) | 14 | 0 | the model a turn asks, an answer to a conversation in the shape the engine reads |
+| `machine_conformance` | 16 (MC-01 to MC-17) | 15 | 0 | the Mealy machines of MAS Lab (the scheduler phases, a parallel batch of tool calls, the activation slot, the timer inbox, the host flow that couples a timer, the inbox queue and the slot, the children an agent spawns, and the wallet behind the identity API) as specs (YAML, schema machine/v1) that the runtime runs as they are written and the code is checked against |
+| `memory` | 17 (ME-01 to ME-17) | 14 | 0 | what an agent remembers between turns and sessions (episodic, semantic, procedural) |
+| `model_catalog` | 9 (MC-01 to MC-09) | 7 | 0 | what is known of each model (window, price, modalities, settings), read at every model call |
+| `model_router` | 8 (MR-01 to MR-08) | 4 | 0 | which served model gets each model call (the choice is a name; the call goes out as it always did) |
+| `object_store` | 13 (OS-01 to OS-13) | 8 | 0 | immutable blobs under the sha256 of their bytes (the archive of a conversation, later checkpoints) |
+| `observability` | 17 (OB-01 to OB-16) | 15 | 0 | a sink that records what the run does, beside the kernel log |
+| `policy_importer` | 10 (PI-01 to PI-10) | 8 | 0 | a customer's policy or workflow document, read once and turned into the tables (machine/v1) the runtime runs as vetoes on the scheduler's hooks |
+| `provider_directory` | 10 (PD-01 to PD-10) | 6 | 0 | what each provider serves, from where and when it was learned (the discovery a route table is built from) |
+| `receive_api` | 15 (RC-01 to RC-15) | 11 | 0 | what happens to a message that reaches the agent (queue, start a turn, steer, forward) |
+| `related_state` | 12 (RL-01 to RL-12) | 11 | 0 | the workspace files a session works in, kept beside the checkpoint by a pointer and put back on restore |
+| `resource_probe` | 7 (RP-01 to RP-07) | 4 | 0 | the peak memory and CPU time the host reports for the process and its ended children (the sys_stats record, the resource_limit plugin) |
+| `retrier` | 11 (RT-01 to RT-11) | 8 | 0 | whether a failed run runs again and after how long, in-process and across rounds rebuilt from result files |
+| `route_table` | 8 (RT-01 to RT-08) | 6 | 0 | which providers serve a model, tool or agent name, and in what order (read at every call) |
+| `run_selector` | 10 (RS-01 to RS-10) | 9 | 0 | which planned runs a pipeline runs next, from the pool the host hands over and the scores of the scenarios |
+| `sandbox_policy` | 8 (SB-01 to SB-08) | 5 | 0 | a sandbox policy file of one format, read as what a sandbox here can enforce |
 | `scenario_generator` | 10 (SG-01 to SG-10) | 9 | 0 | the runs an experiment plans, which every result row, resume and retry is keyed by |
-| `scheduler` | 9 (SC-01 to SC-09) | 8 | 0 | the order an experiment's planned runs are started in, and so which runs a resumed experim |
+| `scheduler` | 9 (SC-01 to SC-09) | 8 | 0 | the order an experiment's planned runs are started in, and so which runs a resumed experiment runs |
 | `secret_generator` | 7 (GE-01 to GE-07) | 6 | 0 | the value of a secret that mas-ctl writes into the file store when it is missing |
 | `secret_store` | 13 (SS-01 to SS-13) | 12 | 0 | the values behind the secret refs of a manifest |
-| `send_api` | 11 (SN-01 to SN-11) | 8 | 0 | the tools an agent is given to send and delegate to other agents, restricted to the peers |
-| `service` | 8 (SP-01 to SP-08) | 8 | 0 | one kind of service the ctl service engine runs (a process, a compose project), started, p |
+| `send_api` | 12 (SN-01 to SN-12) | 9 | 0 | the tools an agent is given to send and delegate to other agents, restricted to the peers and groups it may reach |
+| `service` | 8 (SP-01 to SP-08) | 8 | 0 | one kind of service the ctl service engine runs (a process, a compose project), started, probed and stopped |
+| `sink_dispatcher` | 5 (OB-18 to OB-22) | 5 | 0 | how the operator hands each transition to the observability sinks of a run, one bounded queue and one worker per sink |
 | `skill_catalog` | 10 (KC-01 to KC-10) | 10 | 0 | the list of skills the model is told it may activate (name and when-to-use only) |
-| `skill_impl` | 16 (KI-01 to KI-16) | 11 | 0 | the engine that finds, activates, reads and runs the skills |
+| `skill_impl` | 17 (KI-01 to KI-17) | 11 | 0 | the engine that finds, activates, reads and runs the skills |
 | `skill_shell` | 13 (KS-01 to KS-13) | 9 | 0 | the tool that runs a script or a command launcher of a skill |
 | `skill_tools` | 12 (KT-01 to KT-12) | 9 | 0 | the tools the model uses to activate a skill and read its files |
 | `step` | 15 (ST-01 to ST-15) | 15 | 0 | one stage of an experiment pipeline, built from a name and a config |
-| `summarizer` | 12 (SM-01 to SM-12) | 11 | 0 | the older turns of a history, compressed into text or dropped |
+| `summarizer` | 13 (SM-01 to SM-13) | 12 | 0 | the older turns of a history, compressed into text or dropped |
 | `system_plugin` | 13 (SP-01 to SP-13) | 10 | 0 | the tools the kernel runs for the agent (timer, inbox, human question, sub-agents) |
-| `timer` | 15 (TM-01 to TM-15) | 14 | 0 | the timers an agent arms to hear from itself later (a message to itself when one is due) |
-| `tool_provider` | 17 (TP-01 to TP-17) | 13 | 0 | the tools an agent may call, advertised to the model and run by name |
-| `team_source` | 7 (TS-01 to TS-07) | 4 | 0 | who is in a team, read by the `team` authorization provider at every decision |
+| `team_source` | 7 (TS-01 to TS-07) | 4 | 0 | who is in a team, read by the team authorization provider at every decision |
+| `timer` | 16 (TM-01 to TM-16) | 15 | 0 | the timers an agent arms to hear from itself later (a message to itself when one is due) |
+| `tool_provider` | 20 (TP-01 to TP-20) | 16 | 0 | the tools an agent may call, advertised to the model and run by name |
 | `topology` | 11 (TO-01 to TO-11) | 10 | 0 | which agents of a system may reach which, expanded from a named shape at deploy time |
 | `transport_classifier` | 9 (TC-01 to TC-09) | 9 | 0 | the native transport events made from the SDK spans of a protocol |
 | `turn_end` | 13 (TE-01 to TE-13) | 11 | 0 | the call a turn with no termination makes, and the bound of a request |
 | `user_io_contract` | 10 (UI-01 to UI-10) | 9 | 0 | the progress updates shown to whoever watches a session |
 | `webserver` | 11 (WS-01 to WS-11) | 8 | 0 | the server that serves an agent's ASGI application on a host and a port |
+<!-- /contract-kinds -->
 
 A sandbox of kind `execute_sandbox` may declare `runs_in_process = False` (a class attribute, `True` when absent) when it
 runs the tool body in another process and gives results back by copy. Host memory is then out of reach, so the kit asks

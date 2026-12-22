@@ -30,9 +30,6 @@ class InProcessCommBus:
         """Remove one dynamically materialized endpoint after its turn ends."""
         self._endpoints.pop(agent_id, None)
 
-    def resolve_address(self, agent_id: str) -> str:
-        return f"inproc://{agent_id}"
-
     async def asend(self, *, from_agent: str, to_agent: str, intent: InvokeEngineIo) -> EngineIoReturn | None:
         target = self._endpoints.get(to_agent)
         if target is None:

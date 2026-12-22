@@ -17,6 +17,9 @@ import logging
 from typing import Any, Callable
 from urllib.parse import quote
 
+from mas.library.standard.lib.llm.discovery import ModelListing, ModelListingUnsupported
+from mas.library.standard.lib.llm.reasoning import ReasoningSettings, sanitize_assistant_message
+from mas.library.standard.lib.llm.request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
 from mas.library.standard.plugins.llm.http_protocol import (
     HttpLlmProtocol,
     cache_breakpoints,
@@ -32,9 +35,6 @@ from mas.library.standard.plugins.llm.thinking import (
     thinking_off,
 )
 from mas.runtime.contracts.content_types import MediaStore
-from mas.runtime.engine.llm_reasoning import ReasoningSettings, sanitize_assistant_message
-from mas.runtime.engine.llm_request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
-from mas.runtime.registry.llm_model_discovery import ModelListing, ModelListingUnsupported
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.secrets.ref import SecretRef
 
@@ -227,9 +227,9 @@ class BedrockLLMProvider(HttpLlmProtocol):
 
 def _thinking(model: str, reasoning: ReasoningSettings, cap: int | None) -> AnthropicThinking:
     """Anthropic-style thinking request for a model the catalog lists with a thinking mode; none otherwise."""
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.contracts.model_catalog import current_catalog
 
-    info = default_model_catalog().get(model)
+    info = current_catalog().info(model)
     if info is None or not info.thinking_mode:
         return AnthropicThinking()
     return anthropic_thinking(model, reasoning, max_tokens=int(cap) if cap is not None else 8192)

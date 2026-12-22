@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 from kit_rows import one_row
-from mas.runtime.boundary.receive_api import Decision, Envelope
+from mas.runtime.contracts.receive_api import Decision, Envelope
 from mas.testkit.contracts.receive_api import (
     INVARIANTS,
     ReceiveApiConformance,

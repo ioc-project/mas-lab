@@ -62,10 +62,10 @@ def _lab_graphs(
     import tempfile
     from pathlib import Path
 
+    from mas.library.standard.lib.observability.trace_io import read_trace_text
     from mas.library.telemetry.conversion.replay import replay_events_file
     from mas.library.telemetry.conversion.session import runtime_events_path
     from mas.library.telemetry.conversion.topology import derive_app_name
-    from mas.runtime.trace_io import read_trace_text
     from norm import RealtimeKG, normalize, realtime_record_to_span
 
     run_id = next((str(e["run_id"]) for e in events if e.get("run_id")), "run")

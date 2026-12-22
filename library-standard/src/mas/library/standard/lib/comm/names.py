@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 _PART = re.compile(r"^[A-Za-z0-9._-]+$")
 

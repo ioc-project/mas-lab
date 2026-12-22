@@ -11,8 +11,8 @@ from typing import Any
 
 from mas.ctl.benchmark.runner import MasBenchRunner
 from mas.ctl.executor.stacks import ChainHandles
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.llm_live import LiveLlmEngine
 from mas.runtime.kernel.config import KernelConfig
 
 

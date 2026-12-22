@@ -5,45 +5,16 @@
 from pathlib import Path
 
 from mas.ctl.overlay.canvas import (
-    apply_ui_canvas_to_overlay_yaml,
     apply_ui_canvas_to_yaml,
-    extract_overlay_document_canvas,
     extract_ui_canvas_overlay,
-    find_layout_overlay,
     overlay_has_canvas_extensions,
     overlay_is_layout_only,
-    overlay_targets_mas,
     persist_ui_canvas_yaml,
     plan_overlay_canvas_yaml,
     plan_ui_canvas_yaml,
     project_ui_canvas,
-    write_ui_canvas_overlay,
 )
 from mas.ctl.overlay.merge import merge_overlay
-
-
-def test_target_binds_overlay_to_mas():
-    assert overlay_targets_mas(
-        {"kind": "Overlay", "spec": {"target": {"kind": "MAS"}, "patch": {}}},
-        mas_name="demo",
-    )
-    assert overlay_targets_mas(
-        {"kind": "Overlay", "spec": {"target": {"kind": "MAS", "name": "demo"}, "patch": {}}},
-        mas_name="demo",
-    )
-    assert not overlay_targets_mas(
-        {"kind": "Overlay", "spec": {"target": {"kind": "MAS", "name": "other"}, "patch": {}}},
-        mas_name="demo",
-    )
-    assert not overlay_targets_mas(
-        {"kind": "Overlay", "spec": {"target": {"kind": "Agent"}, "patch": {}}},
-        mas_name="demo",
-    )
-    assert not overlay_targets_mas(
-        {"kind": "Overlay", "spec": {"target": {"kind": "MAS"}, "patch": {}}},
-        mas_name="demo",
-        require_name=True,
-    )
 
 
 def test_spec_overlay_with_canvas_keys_is_not_layout():
@@ -54,7 +25,6 @@ def test_spec_overlay_with_canvas_keys_is_not_layout():
         "x-canvas-positions": {"sre": {"x": 1, "y": 2}},
     }
     assert overlay_has_canvas_extensions(doc)
-    assert overlay_targets_mas(doc, mas_name="sre-triage")
     assert not overlay_is_layout_only(doc)
 
 
@@ -249,38 +219,6 @@ def test_extract_picks_root_level_text_input():
     assert "x-node-id" not in agents["qa-agent"]["metadata"]
 
 
-def test_write_uses_mas_name_not_reserved_filename(tmp_path: Path):
-    overlay = extract_ui_canvas_overlay(
-        {"x-canvas-positions": {"n": {"x": 1, "y": 2}}},
-        {},
-        mas_name="trip-planner",
-    )
-    assert overlay is not None
-    dest = write_ui_canvas_overlay(tmp_path, overlay, mas_name="trip-planner")
-    assert dest.name == "trip-planner.yaml"
-    assert find_layout_overlay(tmp_path, "trip-planner") == dest
-
-
-def test_write_does_not_clobber_behavioral_overlay(tmp_path: Path):
-    overlays = tmp_path / "overlays"
-    overlays.mkdir()
-    (overlays / "demo.yaml").write_text(
-        "kind: Overlay\nmetadata: {name: demo}\nspec:\n  target: {kind: MAS, name: demo}\n"
-        "  patch: {agents: {}}\nx-canvas-positions:\n  n: {x: 0, y: 0}\n",
-        encoding="utf-8",
-    )
-    overlay = extract_ui_canvas_overlay(
-        {"x-canvas-positions": {"n": {"x": 3, "y": 4}}},
-        {},
-        mas_name="demo",
-    )
-    assert overlay is not None
-    dest = write_ui_canvas_overlay(tmp_path, overlay, mas_name="demo")
-    assert dest.name != "demo.yaml"
-    behavioral = (overlays / "demo.yaml").read_text(encoding="utf-8")
-    assert "agents:" in behavioral
-
-
 def test_persist_skips_unparseable_agent(tmp_path: Path):
     mas_yaml, agents = persist_ui_canvas_yaml(
         tmp_path,
@@ -291,34 +229,6 @@ def test_persist_skips_unparseable_agent(tmp_path: Path):
     assert "x-canvas-positions" in mas_yaml
     assert agents["coordinator"] == "spec: [\n"
     assert not (tmp_path / "overlays").exists()
-
-
-def test_overlay_document_canvas_roundtrip(tmp_path: Path):
-    spec = {
-        "kind": "Overlay",
-        "metadata": {"name": "cot-moderator"},
-        "spec": {"target": {"kind": "MAS"}, "patch": {"agents": {"moderator": {"design_pattern": {"type": "cot"}}}}},
-        "x-canvas-positions": {"n1": {"x": 1, "y": 2}},
-        "x-canvas-node-ids": {"moderator": {"agent": "n1"}},
-    }
-    layout = extract_overlay_document_canvas(spec, overlay_name="cot-moderator")
-    assert layout is not None
-    assert layout["spec"]["target"] == {"kind": "Overlay", "name": "cot-moderator"}
-    assert layout["spec"]["patch"] == {}
-    assert "x-canvas-positions" not in spec
-    dest = write_ui_canvas_overlay(tmp_path, layout, target_kind="Overlay", target_name="cot-moderator")
-    assert dest.name == "cot-moderator.yaml"
-    spec_yaml = (
-        "kind: Overlay\nmetadata: {name: cot-moderator}\n"
-        "spec:\n  target: {kind: MAS}\n  patch: {agents: {moderator: {}}}\n"
-    )
-    (tmp_path / "cot-moderator.yaml").write_text(spec_yaml, encoding="utf-8")
-    dest = write_ui_canvas_overlay(tmp_path, layout, target_kind="Overlay", target_name="cot-moderator")
-    assert dest.name == "cot-moderator-layout.yaml"
-    projected, path = apply_ui_canvas_to_overlay_yaml(tmp_path, spec_yaml)
-    assert path == dest
-    assert "x-canvas-positions" in projected
-    assert "agents:" in projected
 
 
 def test_persist_overlay_peels_canvas_off_spec(tmp_path: Path):
@@ -394,18 +304,3 @@ def test_plan_ui_canvas_writes_nothing(tmp_path: Path):
     assert agents == {}
     assert planned is not None and "x-canvas-positions" in planned.content
     assert list(app_dir.rglob("*")) == []
-
-
-def test_an_unreadable_document_is_logged_without_its_text(tmp_path: Path, caplog) -> None:
-    # kills: a debug log of str(exc) of a PyYAML error, which quotes the source line or the tag's value
-    import logging
-
-    canary = "sk-CANARY-canvas"
-    caplog.set_level(logging.DEBUG, logger="mas.ctl.overlay.canvas")
-    for text in (f"a: {canary}\n\tb: x\n", f"a: !!int {canary}\n", f"a: !{canary} x\n"):
-        assert apply_ui_canvas_to_yaml(tmp_path, text, {}) == (text, {}, None)
-        assert apply_ui_canvas_to_overlay_yaml(tmp_path, text) == (text, None)
-        (tmp_path / "overlays").mkdir(exist_ok=True)
-        (tmp_path / "overlays" / "bad.yaml").write_text(text, encoding="utf-8")
-        find_layout_overlay(tmp_path, "m")
-    assert caplog.records and "CANARY" not in caplog.text

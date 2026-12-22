@@ -6,12 +6,12 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.hitl_step import (
-    _modified_ingress_return,
-    _operator_tool_text,
     apply_hitl_resolve,
+    denied_return,
+    operator_text,
 )
 from mas.runtime.kernel.state import DpState, LifecycleState, QProduct, RunLedger
 from mas.runtime.machines.gov import gov_enter_hitl_pending
@@ -40,9 +40,9 @@ def test_hitl_resolve_payload_includes_operator_and_steering() -> None:
 
 
 def test_block_appends_operator_steering_to_the_denial() -> None:
-    canned = _operator_tool_text(blocked=True, tool_ran=False, tool_name="calc", steering="")
+    canned = operator_text(blocked=True, tool_ran=False, tool_name="calc", steering="")
     assert canned == "Operator blocked tool 'calc' via HITL."
-    with_steer = _operator_tool_text(
+    with_steer = operator_text(
         blocked=True,
         tool_ran=False,
         tool_name="calc",
@@ -50,14 +50,14 @@ def test_block_appends_operator_steering_to_the_denial() -> None:
     )
     assert with_steer.startswith(canned)
     assert "Budget work is out of policy." in with_steer
-    skipped = _operator_tool_text(
+    skipped = operator_text(
         blocked=False,
         tool_ran=False,
         tool_name="calc",
         steering="Ask the user instead.",
     )
     assert skipped == "Ask the user instead."
-    blocked_result = _operator_tool_text(
+    blocked_result = operator_text(
         blocked=True,
         tool_ran=True,
         tool_name="web-search",
@@ -65,7 +65,7 @@ def test_block_appends_operator_steering_to_the_denial() -> None:
     )
     assert "tool result for 'web-search'" in blocked_result
     assert "Drop the result." in blocked_result
-    skipped_result = _operator_tool_text(
+    skipped_result = operator_text(
         blocked=False,
         tool_ran=True,
         tool_name="web-search",
@@ -74,32 +74,32 @@ def test_block_appends_operator_steering_to_the_denial() -> None:
     assert skipped_result == "Operator skipped tool result for 'web-search' via HITL."
 
 
-def test_modified_ingress_return_stops_on_block_or_non_tool_result() -> None:
+def testdenied_return_stops_on_block_or_non_tool_result() -> None:
     tool = EngineIoReturn(
         correlation_id=3,
         response_kind="TOOL_RESULT",
         next_step="LLM_CALL",
         text="secret",
     )
-    blocked = _modified_ingress_return(tool, "denied", blocked=True)
+    blocked = denied_return(tool, "denied", blocked=True)
     assert blocked.text == "denied"
     assert blocked.next_step == "STOP"
     assert blocked.response_kind == "TOOL_RESULT"
-    skipped = _modified_ingress_return(tool, "steer instead", blocked=False)
+    skipped = denied_return(tool, "steer instead", blocked=False)
     assert skipped.next_step == "LLM_CALL"
     model = EngineIoReturn(correlation_id=4, response_kind="MODEL_TEXT", next_step="LLM_CALL", text="hi")
-    folded = _modified_ingress_return(model, "no", blocked=False)
+    folded = denied_return(model, "no", blocked=False)
     assert folded.response_kind == "MODEL_TEXT"
     assert folded.next_step == "STOP"
 
 
 def _pending_tool_gate(q: QProduct, *, request_id: int, tool_name: str) -> None:
-    q.pending_tool_name = tool_name
+    q.assign("pending_tool_name", tool_name)
     gov_enter_hitl_pending(q, request_id=request_id, pending_schedule="TOOL_CALL", tool_name=tool_name)
 
 
 def _pending_tool_result(q: QProduct, event: EngineIoReturn) -> None:
-    q.pending_tool_name = event.tool_name or "tool"
+    q.assign("pending_tool_name", event.tool_name or "tool")
     gov_enter_hitl_pending(
         q,
         request_id=event.correlation_id,

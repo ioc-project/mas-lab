@@ -7,7 +7,6 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from mas.runtime.boundary.gov.policy import EgressIntentView
 from mas.runtime.state.fields import PluginState, state_field
 
 ACCOUNTING_MAP = "accounting"
@@ -72,7 +71,7 @@ class Accounting(PluginState):
         for key, value in (("prompt_tokens", prompt), ("completion_tokens", completion), ("total_tokens", total)):
             if value:
                 self.usage[(agent, key)] = float(self.usage.get((agent, key), 0)) + value
-        from mas.runtime.engine.llm_output_limits import estimate_model_cost_usd
+        from mas.runtime.contracts.model_catalog import estimate_model_cost_usd
 
         cost = estimate_model_cost_usd("", usage, pricing_override=pricing if isinstance(pricing, dict) else None)
         if cost is None:
@@ -138,11 +137,6 @@ def start_turn_accounting(config: object) -> None:
     accounting = _accounting_of(config)
     if accounting is not None:
         accounting.start_turn()
-
-
-def record_admitted(intent: EgressIntentView, config: object) -> None:
-    """Count an admitted egress on the session accounting map."""
-    record_call(config, intent.op, cid=intent.correlation_id)
 
 
 def record_call(config: object, op: str, *, cid: int | None = None) -> None:

@@ -122,8 +122,8 @@ def _plugin(recorder: _Recorder) -> Any:
 
 
 def _ctx(cm: Any, **fields: Any) -> Any:
-    from mas.runtime.boundary.context.working_memory import WorkingMemoryStore
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.lib.context.working_memory_store import WorkingMemoryStore
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
 
     ctx = AutoCtxAssembler(last_user_text="now", **fields)
     ctx._assembly_cm, ctx._assembly_cm_manifest = cm, _MANIFEST

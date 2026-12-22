@@ -1,0 +1,17 @@
+spec:
+  kinds:
+    route_table:
+      category: route_table
+      resource: which providers serve a model, tool or agent name, and in what order (read at every call)
+      contract: mas.runtime.contracts.route_table:RouteTableContract
+      machine: function
+      slots: []
+      checks: route_table
+      kit: {module: route_table, subject: RouteTableSubject, kernel: [contracts/route_table.py]}
+      properties:
+        - {id: declared_params, class: structure, tier: sanity, severity: medium, composes: true, invariants: [RT-01], statement: "It declares its parameters as a valid JSON Schema for an object, its examples fit, a parameter nothing reads is refused, and it declares its capabilities as plain booleans."}
+        - {id: pure_read, class: determinism, tier: invariant, severity: high, composes: true, invariants: [RT-02], statement: "resolve() is a read of memory: the same answer every time, with no return to the listings, no clock and no provider."}
+        - {id: ordered, class: determinism, tier: contract, severity: high, composes: true, invariants: [RT-03, RT-05], statement: "Routes are ordered by priority then by declaration, never by hash order, and with no configuration explicit ranks above discovered above local."}
+        - {id: no_silent_choice, class: safety, tier: contract, severity: high, composes: true, invariants: [RT-04], statement: "Two different providers at one priority for one name are a RouteConflict naming both; a provider that claims a name twice is one route."}
+        - {id: unknown_names, class: safety, tier: contract, severity: medium, composes: true, invariants: [RT-06, RT-08], statement: "A name nobody serves resolves to (); Unclaimed is raised only for a required name; a wildcard claim serves unknown names after the exact routes and is never listed as a name."}
+        - {id: version_is_content, class: determinism, tier: invariant, severity: medium, composes: true, invariants: [RT-07], statement: "version moves when a route, its priority, its target or the order moves, and not for a fact that is no route (scan time, ok)."}

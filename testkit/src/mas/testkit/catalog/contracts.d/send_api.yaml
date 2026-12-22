@@ -3,11 +3,11 @@ spec:
     send_api:
       category: send_api
       resource: the tools an agent is given to send and delegate to other agents, restricted to the peers and groups it may reach
-      contract: mas.runtime.boundary.send_api:SendApi
+      contract: mas.runtime.contracts.send_api:SendApi
       machine: function
       slots: []
       checks: send_api
-      kit: {module: send_api, subject: SendApiSubject, kernel: [boundary/send_api.py, boundary/delegation]}
+      kit: {module: send_api, subject: SendApiSubject, kernel: [contracts/send_api.py, contracts/delegation.py]}
       properties:
         - {id: listing_is_a_read, class: safety, tier: contract, severity: low, composes: true, invariants: [SN-01], statement: Listing tools changes neither the view nor the manifest and gives the same list twice.}
         - {id: tools_well_formed, class: structure, tier: sanity, severity: low, composes: true, invariants: [SN-02, SN-03], statement: "Every tool has a unique name, a description, an object schema and semantics, all plain JSON, and the API owns every tool it offers and no other name."}

@@ -1,16 +1,15 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""The checkpoint layout has a version: format 2 adds the state of the policy tables; format 1 is still read."""
+"""The checkpoint layout has a version: format 2 adds the state of the policy tables; an older checkpoint is refused."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
+from mas.runtime.edge.state_serialize import CheckpointVersionError
 from mas.runtime.kernel.orchestrator import CHECKPOINT_FORMAT, RuntimeKernel
-from mas.runtime.kernel.state_serialize import CheckpointVersionError
 from mas.runtime.machines import policy, spec
-from mas.runtime.schema.ingress import CtxAssemblyComplete, UserInputReceived
 
 REFUND = Path(__file__).resolve().parents[2] / "docs" / "examples" / "policies" / "refund_needs_manager.machine.yaml"
 
@@ -37,21 +36,17 @@ def test_a_format_2_snapshot_puts_the_policy_state_back() -> None:
     assert other.policies.offer("dp_scheduler.call", {"tool": "refund", "args": {"amount": 250}}) == "allow"
 
 
-def test_a_format_1_snapshot_still_restores_and_the_tables_start_at_their_first_state() -> None:
+def test_an_older_snapshot_is_refused_with_a_clear_reason() -> None:
     k = kernel()
-    k.transition(UserInputReceived(user_turn_id="t1", text="hi"))
     old = {key: value for key, value in k.snapshot().items() if key in ("q", "run", "pattern_plugin_id")}  # format 1
-    fresh = kernel()
-    fresh.policies.offer("dp_scheduler.call", {"tool": "refund", "args": {"amount": 250}})
-    fresh.restore(old)
-    assert fresh.policies.encode() == {"refund_needs_manager": {"approval": "none"}}
-    fresh.transition(CtxAssemblyComplete())  # the turn goes on from where the old checkpoint was
+    with pytest.raises(CheckpointVersionError, match="older checkpoint cannot be loaded"):
+        kernel().restore(old)
 
 
 def test_a_later_format_is_refused_not_read_with_parts_dropped() -> None:
     snap = kernel().snapshot()
     snap["format"] = CHECKPOINT_FORMAT + 1
-    with pytest.raises(CheckpointVersionError, match="formats 1 and 2"):
+    with pytest.raises(CheckpointVersionError, match="format 2 only"):
         kernel().restore(snap)
 
 

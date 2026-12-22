@@ -155,6 +155,25 @@ def test_validate_forwards_warning_verbosity(tmp_path, monkeypatch):
     assert calls[0]["warning_verbosity"] == "full"
 
 
+def test_validate_forwards_the_events_file(tmp_path, monkeypatch):
+    from mas.library.kg.lab_cli import kg_group
+
+    kg_path = tmp_path / "kg.jsonld"
+    kg_path.write_text('{"nodes": [], "edges": []}', encoding="utf-8")
+    events = tmp_path / "events.jsonl"
+    events.write_text("", encoding="utf-8")
+    calls: list[dict[str, object]] = []
+
+    def _fake_run_validate_kg(**kwargs):
+        calls.append(kwargs)
+        return {"error_count": 0, "warning_count": 0, "results": []}
+
+    monkeypatch.setattr("mas.library.kg.steps.validate_kg.run_validate_kg", _fake_run_validate_kg)
+    result = CliRunner().invoke(kg_group, ["validate", str(kg_path), "--events", str(events)])
+    assert result.exit_code == 0
+    assert calls[0]["events_path"] == str(events)
+
+
 def test_validate_help_mentions_check_controls():
     from mas.library.kg.lab_cli import kg_group
 
@@ -265,3 +284,16 @@ def test_push_forwards_extension_layers(tmp_path, monkeypatch):
 
     assert result.exit_code == 0
     assert calls[0]["extension_layers"] == ["experiment"]
+
+
+def test_validating_with_an_events_file_also_runs_the_trace_completeness_check(tmp_path):
+    from mas.library.kg.steps.validate_kg import run_validate_kg
+
+    kg_path = tmp_path / "kg.jsonld"
+    kg_path.write_text(
+        '{"nodes": [{"id": "s", "node_type": "Session"}], "edges": []}', encoding="utf-8"
+    )
+    events = tmp_path / "events.jsonl"
+    events.write_text("", encoding="utf-8")
+    report = run_validate_kg(kg_path, checks=["unknown_node_types"], events_path=events)
+    assert [r["check"] for r in report["results"]] == ["unknown_node_types", "trace_completeness"]

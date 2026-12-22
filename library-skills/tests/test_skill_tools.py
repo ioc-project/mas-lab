@@ -6,9 +6,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mas.library.skills.lib.registry import SkillRecord, SkillRegistry
+from agentskills.registry import SkillRecord, SkillRegistry
 from mas.library.skills.plugins.plugin_skills_native import NativeSkillPlugin
 from mas.library.skills.plugins.sk_tools import SkillToolsPlugin
+from mas.runtime.contracts.session_handles import SessionHandles
 
 
 def _registry_with_skill(tmp_path: Path, name: str = "my-skill") -> tuple[SkillRegistry, Path]:
@@ -57,10 +58,7 @@ class _FakeCtx:
         registry: SkillRegistry | None = None,
         skill_session_state: _FakeSessionState | None = None,
     ):
-        if registry is not None:
-            self.skill_registry = registry
-        if skill_session_state is not None:
-            self.skill_session_state = skill_session_state
+        self.handles = SessionHandles(skill_registry=registry, skill_session_state=skill_session_state)
 
 
 # ---------------------------------------------------------------------------
@@ -84,7 +82,7 @@ def test_activate_skill_returns_body(tmp_path: Path):
 def test_activate_skill_tells_the_agent_its_id(tmp_path: Path):
     reg, _ = _registry_with_skill(tmp_path)
     ctx = _FakeCtx(reg)
-    ctx.agent_id = "searcher-2"
+    ctx.handles.agent_id = "searcher-2"
     result = SkillToolsPlugin().on_execute_tool("activate_skill", {"name": "my-skill"}, ctx=ctx)
     assert "Your agent id: searcher-2" in result["content"]
     # an engine that has no agent id adds no line
@@ -398,7 +396,7 @@ def test_on_collect_tools_advertises_unload_param_when_enabled(tmp_path: Path):
     reg = _registry_with_skills(tmp_path, ["skill-a", "skill-b"])
     plugin = SkillToolsPlugin()
     ctx = _FakeCtx(reg, skill_session_state=_FakeSessionState(["skill-a"]))
-    ctx.skill_allow_unload = True
+    ctx.handles.skill_allow_unload = True
     tools = plugin.on_collect_tools(ctx=ctx)
     activate = next(t for t in tools if t["name"] == "activate_skill")
     assert {t["name"] for t in tools} == {
@@ -440,7 +438,7 @@ def test_prompt_and_results_hold_no_host_path_and_the_script_still_runs(tmp_path
     assert "Skill directory" not in shown[0]["content"]
     assert "<file>scripts/where.py</file>" in shown[0]["content"]
 
-    ctx.session_id = "sess-1"
+    ctx.handles.session_id = "sess-1"
     run = RunSkillScriptPlugin(state_dir=tmp_path / "state").on_execute_tool(
         "run_skill_script", {"skill": "my-skill", "script": "where.py"}, ctx=ctx
     )
@@ -464,7 +462,7 @@ def test_one_off_command_reads_a_listed_skill_file_by_its_relative_path(tmp_path
 
     monkeypatch.setattr(sk_shell, "run_command", fake_run_command)
     ctx = _FakeCtx(reg)
-    ctx.session_id = "sess-1"
+    ctx.handles.session_id = "sess-1"
     command = ["uvx", "mdlint@1.0", "references/rules.md", "other.txt"]
     run = sk_shell.RunSkillScriptPlugin(state_dir=tmp_path / "state").on_execute_tool(
         "run_skill_script", {"skill": "my-skill", "command": command}, ctx=ctx
@@ -564,16 +562,6 @@ def test_langchain_backend_read_error_keeps_the_backend_text_out_of_the_exceptio
     assert "/home/me" not in str(caught.value)
 
 
-def test_tool_adapter_lists_resources_by_relative_path(tmp_path: Path):
-    from mas.library.skills.plugins.skill_plugin_adapter import SkillPluginToolAdapter
-
-    (tmp_path / "skills").mkdir()
-    _registry_with_skill(tmp_path / "skills")
-    shown = SkillPluginToolAdapter(impl="native", base_dir=tmp_path)._activate_skill("my-skill")
-    assert shown["resources"] == ["references/rules.md", "scripts/run.py"]
-    assert str(tmp_path) not in str(shown)
-
-
 def test_activate_skill_gives_the_reason_when_the_skill_file_cannot_be_read(tmp_path: Path):
     reg, skill_dir = _registry_with_skill(tmp_path)
     (skill_dir / "SKILL.md").unlink()
@@ -618,7 +606,7 @@ def test_run_skill_script_gives_the_reason_when_it_cannot_start(tmp_path: Path, 
 
     reg, _ = _registry_with_skill(tmp_path)
     ctx = _FakeCtx(reg)
-    ctx.session_id = "sess-1"
+    ctx.handles.session_id = "sess-1"
     plugin = sk_shell.RunSkillScriptPlugin(state_dir=tmp_path / "state")
 
     def refuse(*a, **k):
@@ -644,7 +632,7 @@ def test_a_large_body_and_a_large_file_are_cut(tmp_path: Path):
     (skill_dir / "references" / "big.md").write_text("F" * (MAX_SKILL_TEXT_CHARS * 3), encoding="utf-8")
 
     class Ctx:
-        skill_registry = reg
+        handles = SessionHandles(skill_registry=reg)
 
     plugin = SkillToolsPlugin()
     body = plugin.on_execute_tool("activate_skill", {"name": "my-skill"}, ctx=Ctx())

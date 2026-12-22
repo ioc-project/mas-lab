@@ -42,7 +42,7 @@ class _IngressOnlyPlugin:
         self.config = config
 
     def evaluate_ingress(self, intent, *, config):
-        from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
+        from mas.runtime.contracts.governance import IngressGovDecision
         from mas.runtime.schema.governance import GovernanceAction
 
         return IngressGovDecision(action=GovernanceAction.BLOCK, message="ingress test")
@@ -52,7 +52,7 @@ class _ErrorIngressPlugin:
     plugin_id = "test_error_ingress"
 
     def evaluate_ingress(self, intent, *, config):
-        from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
+        from mas.runtime.contracts.governance import IngressGovDecision
         from mas.runtime.schema.governance import GovernanceAction
 
         return IngressGovDecision(action=GovernanceAction.ALLOW, message="other error")
@@ -63,7 +63,7 @@ def test_same_plugin_key_last_config_wins() -> None:
         [
             {
                 "sample_governance": {
-                    "policies": [{"name": "budget-cap", "trigger": {"on": "budget_threshold"}, "action": "block"}]
+                    "policies": [{"name": "allow-all", "trigger": {"on": "tool_input"}, "action": "log"}]
                 }
             },
             {
@@ -86,84 +86,6 @@ def test_same_plugin_key_scalar_field_last_value_wins() -> None:
         ]
     )
     assert binding.hitl_on_tool is True
-
-
-def test_build_kernel_config_wires_merged_policies() -> None:
-    binding = parse_gov_spec(
-        [
-            {
-                "sample_governance": {
-                    "policies": [
-                        {
-                            "name": "p1",
-                            "trigger": {
-                                "on": "tool_input",
-                                "tool": "*",
-                                "condition": "",
-                                "evaluation": "deterministic",
-                            },
-                            "action": "log",
-                        }
-                    ]
-                }
-            },
-            {
-                "sample_governance": {
-                    "policies": [
-                        {
-                            "name": "p2",
-                            "trigger": {
-                                "on": "tool_input",
-                                "tool": "*",
-                                "condition": "",
-                                "evaluation": "deterministic",
-                            },
-                            "action": "log",
-                        }
-                    ]
-                }
-            },
-        ]
-    )
-    config = build_kernel_config(binding)
-    assert config.policy_engine is not None
-    assert {p.name for p in config.policy_engine.policies} == {"p2"}
-
-
-def test_malformed_policy_raises_spec_binding_error_regression() -> None:
-    """Regression: a malformed declarative policy (unrecognized action) used
-    to raise a raw ValueError from deep inside PolicyDefinition.__post_init__,
-    instead of this module's own SpecBindingError every other malformed
-    governance shape raises."""
-    binding = parse_gov_spec(
-        [
-            {
-                "sample_governance": {
-                    "policies": [
-                        {"name": "bad-policy", "trigger": {"on": "tool_input"}, "action": "not_a_real_action"},
-                    ]
-                }
-            }
-        ]
-    )
-    with pytest.raises(SpecBindingError, match="bad-policy"):
-        build_kernel_config(binding)
-
-
-def test_malformed_policy_missing_trigger_key_raises_spec_binding_error() -> None:
-    binding = parse_gov_spec(
-        [
-            {
-                "sample_governance": {
-                    "policies": [
-                        {"name": "no-trigger", "action": "block"},
-                    ]
-                }
-            }
-        ]
-    )
-    with pytest.raises(SpecBindingError, match="no-trigger"):
-        build_kernel_config(binding)
 
 
 def test_unknown_plugin_name_is_an_error() -> None:
@@ -206,13 +128,16 @@ def test_named_plugin_resolves_via_registry_not_a_hardcoded_check() -> None:
         reg.unregister(urn)
 
 
-def test_kernel_flags_without_a_named_plugin_build_no_plugin() -> None:
-    """No plugin is named by the runtime: a flag with no plugin leaves the parametric default."""
+def test_kernel_flags_without_a_named_plugin_build_the_default_policy() -> None:
+    """No plugin is named by the runtime: a flag with no plugin gets the plugin the registry names as the default."""
     import dataclasses
+
+    from mas.runtime.registry import get_registry
 
     binding = dataclasses.replace(parse_gov_spec([]), hitl_on_tool=True)
     config = build_kernel_config(binding)
-    assert config.egress_governance_plugin is None
+    default = get_registry().resolve_by_type("governance", get_registry().default_for("governance_policy"))
+    assert type(config.egress_governance_plugin) is default.load_class()
     assert config.hitl_on_tool is True
 
 
@@ -229,7 +154,7 @@ def test_agent_spec_defaults_to_none() -> None:
 
 
 def test_distinct_plugins_are_chained_not_last_wins() -> None:
-    from mas.runtime.boundary.gov.plugin import GovernancePluginChain
+    from mas.runtime.edge.gov_chain import GovernancePluginChain
     from mas.runtime.registry import get_registry, register_plugin
 
     allow_urn = "mas.gov.test_composite_allow"
@@ -351,9 +276,8 @@ def test_error_recovery_plugin_ignores_session_level_backtrack_fields() -> None:
 
 
 def test_backtrack_plugin_retries_first_error_and_requests_rollback_on_repeat() -> None:
+    from mas.library.standard.lib.governance.error_recovery import ErrorRecoveryAction, IngressErrorContext
     from mas.library.standard.plugins.governance.backtrack_on_error import BacktrackOnErrorPlugin
-    from mas.runtime.boundary.gov.error_recovery import ErrorRecoveryAction, IngressErrorContext
-    from mas.runtime.schema.governance import GovIngressProfile
 
     plugin = BacktrackOnErrorPlugin(repeat_threshold=2)
     context = IngressErrorContext(
@@ -361,7 +285,6 @@ def test_backtrack_plugin_retries_first_error_and_requests_rollback_on_repeat() 
         error_text="connection refused",
         retry_count=0,
         max_retries=2,
-        profile=GovIngressProfile.PERMISSIVE,
     )
 
     first = plugin.decide(context)
@@ -389,7 +312,8 @@ def test_ingress_plugins_from_manifest_are_wired_to_kernel_config() -> None:
 
         config = build_kernel_config(binding)
 
-        assert len(config.ingress_governance_plugins) == 1
+        # the default policy is the last rule of the ingress chain
+        assert len(config.ingress_governance_plugins) == 2
         entry = config.ingress_governance_plugins[0]
         assert isinstance(entry.plugin, _IngressOnlyPlugin)
         assert entry.chain == "continue"

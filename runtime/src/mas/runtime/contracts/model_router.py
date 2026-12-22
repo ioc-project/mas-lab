@@ -6,6 +6,10 @@ An infra lists the models it serves (``models.served``). A ``model_router`` plug
 picks one of them for each call, from the request and from what is known of each candidate. Nothing here calls a
 model: the choice is a name, and the call goes out as it always did.
 
+``order`` is the same choice over the routes the route table gives: it returns them in the order a call tries them
+(the chosen model's routes first, the rest after), which is what the fallback layer walks. A router that ranks routes
+itself (cheapest, round robin, sticky) overrides it; the default asks ``route``.
+
 A router is a plain synchronous object (the runtime runs it on a worker thread, so a router that scores a prompt
 with a library or a service may block), reads no environment variable, and keeps no state between calls that a
 second process would need. ``PARAMS_SCHEMA`` is the JSON Schema of ``models.router.params``.
@@ -18,7 +22,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Self
 
-from mas.runtime.engine.llm_model_catalog import ModelInfo
+from mas.runtime.contracts.model_catalog import ModelInfo
+from mas.runtime.contracts.route_table import Route
 
 PLUGIN_TYPE = "model_router"
 
@@ -75,3 +80,16 @@ class ModelRouter(ABC):
     @abstractmethod
     def route(self, request: RouteRequest, candidates: Sequence[RouteCandidate]) -> str:
         """The ``model`` of the chosen candidate. Raise :class:`RoutingError` when none fits."""
+
+    def order(
+        self, request: RouteRequest, routes: Sequence[Route], candidates: Sequence[RouteCandidate] = ()
+    ) -> Sequence[Route]:
+        """*routes* in the order the call tries them: those of the model :meth:`route` picks first, the others after
+        in the order given. *candidates* is what the caller knows of each model (hints, window); a model it does not
+        list is a candidate with its name only. Raises :class:`RoutingError` as :meth:`route` does."""
+        if len(routes) < 2:
+            return tuple(routes)
+        known = {c.model: c for c in candidates}
+        names = dict.fromkeys(r.name for r in routes)
+        chosen = self.route(request, [known.get(n) or RouteCandidate(model=n) for n in names])
+        return (*(r for r in routes if r.name == chosen), *(r for r in routes if r.name != chosen))

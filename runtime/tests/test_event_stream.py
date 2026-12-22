@@ -1,14 +1,14 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-from mas.runtime.boundary.obs.event_stream import (
+from mas.runtime.contracts.events import (
     EventStream,
     get_event_stream,
     publish_event,
     reset_event_stream,
     set_event_stream,
 )
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.contracts.observability import TransitionEvent
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 
 
 def test_event_stream_publish_subscribe() -> None:

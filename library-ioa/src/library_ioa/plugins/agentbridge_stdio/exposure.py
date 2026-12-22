@@ -30,7 +30,7 @@ PROTOCOL = "agentbridge-stdio"
 DEFAULT_MAX_REQUEST_BYTES = 1024 * 1024  # a longer request line is dropped
 DEFAULT_MAX_RESPONSE_BYTES = 64 * 1024 - 1  # the agentbridge refuses a response line of 64 KiB or more
 TRUNCATED = " [truncated]"
-_ENDPOINT_KEYS = {"protocol", "usage", "expose", "max_request_bytes", "max_response_bytes"}
+_ENDPOINT_KEYS = {"protocol", "usage", "max_request_bytes", "max_response_bytes"}
 
 
 def _packet(source_agent: str) -> dict[str, Any]:
@@ -202,8 +202,7 @@ class AgentbridgeStdioExposure:
     def _check_endpoint(endpoint: dict[str, Any]) -> None:
         if endpoint.get("protocol") != PROTOCOL:
             raise ValueError(f"this exposure needs an Application endpoint with protocol: {PROTOCOL}")
-        usage = endpoint.get("usage")
-        if not (usage_listens(usage) if usage is not None else endpoint.get("expose") is True):
+        if not usage_listens(endpoint.get("usage")):
             raise ValueError("the Application endpoint must set usage: listen or [connect, listen]")
         extra = sorted(set(endpoint) - _ENDPOINT_KEYS)
         if extra:

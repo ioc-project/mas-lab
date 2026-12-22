@@ -457,47 +457,6 @@ def _format_cpr_hover(cpr_parts: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _format_context_assembly_diff(messages: list[dict]) -> str:
-    """Format a context-assembly step as a small diff-style hover block.
-
-    The native trace already tells us which messages were assembled. We turn
-    that into a concise "what was added" view instead of repeating raw
-    input/output text.
-    """
-    if not messages:
-        return ""
-
-    lines: list[str] = ["\n\n📦 Context Diff:"]
-    added_parts = 0
-    for message in messages:
-        role = str(message.get("role") or "?").strip().lower()
-        from mas.runtime.contracts.content_types import text_of
-
-        content = text_of(message.get("content"), media="placeholder").strip()
-        if not content:
-            continue
-
-        badge = "PREPEND" if role == "system" else "APPEND"
-        desc = {
-            "system": "system prompt",
-            "user": "user turn",
-            "assistant": "assistant turn",
-            "tool": "tool result",
-        }.get(role, f"{role} chunk")
-        preview = content[:300].replace("\n", "\n     ")
-        if len(content) > 300:
-            preview += "…"
-        lines.append(f"\n  [{badge}] {desc}")
-        lines.append(f"     ───\n     {preview}")
-        added_parts += 1
-
-    if not added_parts:
-        return ""
-
-    lines.append(f"\n  ── {added_parts} part{'s' if added_parts != 1 else ''} added")
-    return "\n".join(lines)
-
-
 def _stagger_coinc_processing_calls(seq: list[dict]) -> list[dict]:
     """Stagger coincident point-in-time ProcessingCall records with small offsets.
 

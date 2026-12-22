@@ -13,7 +13,7 @@ from mas.library.standard.plugins.memory.memory_semantic import SemanticMemoryPl
 from mas.library.standard.plugins.related_state.copy_dir import CopyDirRelatedState
 from mas.library.standard.plugins.sandbox.workdir import WorkdirSandbox
 from mas.runtime import hostenv
-from mas.runtime.boundary.related_state import RelatedStateRef
+from mas.runtime.contracts.related_state import RelatedStateRef
 
 
 def test_workdir_sandbox_concurrent_calls_each_see_their_root(tmp_path: Path) -> None:

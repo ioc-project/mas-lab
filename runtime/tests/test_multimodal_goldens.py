@@ -8,8 +8,8 @@ import json
 
 from mas.lab.benchmark.cache.trace_store import compute_run_hash
 from mas.lab.inputs import fingerprint_run_input, load_run_input, run_input_to_dict
-from mas.runtime.engine.exchange_preview import format_llm_messages
-from mas.runtime.engine.llm_cache import llm_cache_key
+from mas.runtime.driver.obs_tap import format_llm_messages
+from mas.runtime.layers.pipeline import llm_cache_key
 
 # Recorded on feat/catalog-modalities (6adfd94d) before any multimodal change.
 GOLDEN_CACHE_KEY = "78e320f1a1169a559e97b08efe90b97e32dcef4f52e10af19ce52414ee0afe43"

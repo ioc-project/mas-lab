@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol, runtime_checkable
 
-from mas.runtime.boundary.obs.call_ids import interval_call_id
+from mas.runtime.driver.obs_tap import interval_call_id
 
 
 def _event_kind(record: dict) -> str:

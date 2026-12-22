@@ -27,10 +27,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mas.runtime import resource_usage, trace_io
-from mas.runtime.engine.tool_dispatch import _acall_provider
+from mas.library.standard.lib.observability import trace_io
+from mas.runtime.driver.executors.tool import _acall_provider
 from mas.runtime.reliability.classes import ClassifiedFailure
-from mas.testkit.contracts.base import make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -170,28 +170,54 @@ def _trace_no_cap(_s: object) -> None:
     "children as non-negative numbers, is JSON, and is absent, not wrong, when the numbers cannot be read.",
 )
 def _sys_stats(_s: object) -> None:
-    assert resource_usage.usage(), (
-        "the kernel gives no peak memory or CPU time (it reads them from the POSIX resource module)"
+    from mas.runtime.contracts.observability import ObservabilityPlugin
+    from mas.runtime.contracts.resource_probe import USAGE_KEYS, new_resource_probe
+    from mas.runtime.driver.obs_sinks import ObsPluginSet
+
+    class Collect(ObservabilityPlugin):
+        plugin_id = "kit-collect"
+
+        def __init__(self) -> None:
+            self.records: list[dict] = []
+
+        def write_record(self, record: dict) -> None:
+            self.records.append(record)
+
+    def closed_run() -> list[dict]:
+        plugin = Collect()
+        ObsPluginSet(plugins=[plugin], sys_stats=True).close()
+        return plugin.records
+
+    probe_cls = type(new_resource_probe())
+    assert new_resource_probe().usage(), (
+        "the installed resource probe gives no peak memory or CPU time (the standard one reads them from the POSIX "
+        "resource module)"
     )
-    record = resource_usage.sys_stats_record(agent_id="kit")
-    assert record is not None and record["kind"] == "sys_stats" and record["agent_id"] == "kit", record
+    (record,) = closed_run()
+    assert record["kind"] == "sys_stats" and record["agent_id"], record
     stats = json.loads(json.dumps(record["stats"]))
-    for key in ("rss_peak_mb", "cpu_s", "children_rss_peak_mb", "children_cpu_s"):
+    for key in USAGE_KEYS:
         assert isinstance(stats.get(key), (int, float)) and stats[key] >= 0, f"{key} is {stats.get(key)!r}"
     assert stats["rss_peak_mb"] > 0 and stats["cpu_s"] > 0, "a running process reports no memory or CPU time"
-    real = resource_usage.usage
-    resource_usage.usage = dict  # type: ignore[assignment]  (an operating system with no numbers)
+    real = probe_cls.usage
+    probe_cls.usage = lambda self: {}  # type: ignore[method-assign]  (an operating system with no numbers)
     try:
-        assert resource_usage.sys_stats_record() is None, "a record is made up where there are no numbers"
+        assert closed_run() == [], "a record is made up where there are no numbers"
     finally:
-        resource_usage.usage = real
+        probe_cls.usage = real  # type: ignore[method-assign]
 
 
 def _store(directory: Path, max_bytes: int | None, *, on_overflow: str | None = None) -> Any:
-    from mas.runtime.boundary.context.archive.store import ConversationChunkStore
+    from mas.library.standard.lib.context.archive.store import ConversationChunkStore
+    from mas.library.standard.lib.object_store.filesystem import FilesystemObjectStore
 
     store = ConversationChunkStore()
-    store.configure(persist_dir=str(directory), max_bytes=max_bytes, on_overflow=on_overflow)
+    store.configure(
+        persist_dir=str(directory),
+        object_store=FilesystemObjectStore(directory),
+        max_bytes=max_bytes,
+        on_overflow=on_overflow,
+    )
     return store
 
 
@@ -200,7 +226,7 @@ def _turns(store: Any, n: int) -> list[str]:
 
 
 def _disk(directory: Path) -> int:
-    return sum(p.stat().st_size for p in directory.glob("*.json"))
+    return sum(p.stat().st_size for p in directory.glob("*.blob"))
 
 
 @invariant(
@@ -216,7 +242,7 @@ def _archive_cap(_s: object) -> None:
         store = _store(directory, cap)
         ids = _turns(store, n)
         assert _disk(directory) <= cap, f"the archive holds {_disk(directory)} bytes under a cap of {cap}"
-        written = {p.stem for p in directory.glob("*.json")}
+        written = set(store.payload_keys)
         assert 0 < len(written) < n, f"{len(written)} of {n} chunks were written under the cap"
         assert written == set(ids[: len(written)]), "the chunks kept on disk are not the first ones"
         for cid in ids:
@@ -252,7 +278,7 @@ def _archive_no_cap(_s: object) -> None:
         directory = Path(tmp) / "archive"
         store = _store(directory, None)
         ids = _turns(store, 40)
-        assert {p.stem for p in directory.glob("*.json")} == set(ids), "an archive with no cap lost chunks"
+        assert set(store.payload_keys) == set(ids), "an archive with no cap lost chunks"
         for bad in (0, -1, True):
             with pytest.raises(ValueError):
                 _store(Path(tmp) / "bad", bad)
@@ -260,17 +286,14 @@ def _archive_no_cap(_s: object) -> None:
             _store(Path(tmp) / "bad-mode", 1000, on_overflow="ignore")
 
 
-def run_invariants(subject: object = None, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+KIT = Kit(INVARIANTS)
+run_invariants = KIT.run
 
 
-class KernelLimitsConformance:
+class KernelLimitsConformance(Conformance):
     """Pytest mixin: subclass it and every invariant runs as a test against the kernel in this process."""
 
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(None)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+    kit = KIT
+
+    def _subject(self) -> None:
+        return None

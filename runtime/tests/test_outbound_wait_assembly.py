@@ -12,9 +12,9 @@ from mas.library.standard.lib.context.working_memory import (
 )
 from mas.library.standard.plugins.context.assembler import ContextAssemblerPlugin
 from mas.library.standard.plugins.context.conversation import StackConversation
-from mas.runtime.boundary.context.assemble import assemble_llm_messages
-from mas.runtime.boundary.context.provider_invariant import assert_provider_payload
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
+from mas.runtime.contracts.context_assembly import assemble_llm_messages, assert_provider_payload
+from mas.runtime.contracts.session_handles import SessionHandles
 from mas.runtime.kernel.state import QProduct
 
 
@@ -286,11 +286,11 @@ async def test_concurrent_sessions_have_isolated_kernel_and_assembly() -> None:
     q_b = QProduct()
     q_a.apply("calls", "register", cid=1, kind="TOOL", op="TOOL_CALL")
 
-    ctx_a = AutoCtxAssembler(session_id="sess-a", last_user_text="A")
+    ctx_a = AutoCtxAssembler(last_user_text="A", handles=SessionHandles(session_id="sess-a"))
     ctx_a.record_assistant_tool_call(call_id="call_a", tool_name="search", arguments={})
     ctx_a.record_tool_result(call_id="call_a", content="result-a")
 
-    ctx_b = AutoCtxAssembler(session_id="sess-b", last_user_text="B")
+    ctx_b = AutoCtxAssembler(last_user_text="B", handles=SessionHandles(session_id="sess-b"))
 
     msgs_a = await assemble_llm_messages(ctx_a)
     msgs_b = await assemble_llm_messages(ctx_b)

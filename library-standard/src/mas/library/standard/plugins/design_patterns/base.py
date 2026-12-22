@@ -21,9 +21,9 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, ClassVar
 
-from mas.runtime.boundary.delegation.policy import (
+from mas.library.standard.lib.comm.delegation_policy import delegation_targets
+from mas.runtime.contracts.delegation import (
     delegate_tool_name,
-    delegation_targets,
     parse_delegate_tool_name,
     reachable_peers,
     unavailable_peers,
@@ -119,7 +119,6 @@ class _DeterministicBase(DesignPatternPlugin):
     plugin_id = "deterministic_base@v1"
     mode: str = "single"
     STEER_MODES = frozenset({"after"})
-    ASKED_BY_EVALUATE = True
     #: It sends calls to its participants (a participant that runs its own loop asks the model), and takes a steer
     #: that starts a turn, not one in the middle of a turn.
     USES = frozenset({"model.call", "tools.call", "steer.interrupt"})

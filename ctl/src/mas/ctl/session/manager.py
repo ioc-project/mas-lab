@@ -13,8 +13,8 @@ from typing import Any
 from mas.ctl.adapters.checkpoint import JsonCheckpointStore
 from mas.ctl.session.live_change import apply_overrides as _apply_overrides
 from mas.library.standard.lib.comm.turn_queue import TurnInputQueue
-from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
-from mas.runtime.boundary.control.contract import ControlCapability, ControlEvent
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
+from mas.runtime.contracts.control import ControlCapability, ControlEvent
 from mas.runtime.session import ManifestRef, Session, SessionLineage, SessionStatus
 from mas.runtime.session.snapshot import SnapshotTree
 from mas.runtime.session.spec_revision import SpecRevisionLog
@@ -36,7 +36,7 @@ def _sandbox_of(manifest_content: dict[str, Any], infra: Any | None, base_dir: P
     if not bound:
         return None
     from mas.ctl.session.manifest_config import agent_id_from_manifest
-    from mas.runtime.boundary.sandbox import sandbox_from_row
+    from mas.runtime.contracts.sandbox import sandbox_from_row
 
     name = bound.get(agent_id_from_manifest(manifest_content) or "")
     if not name:
@@ -113,7 +113,7 @@ class SessionManager:
         return SessionControl(self, capability=capability, deny_navigate=deny_navigate)
 
     def clear_session(self, session_id: str) -> None:
-        from mas.runtime.engine.inflight_llm import clear as clear_inflight
+        from mas.runtime.driver.inflight import clear as clear_inflight
 
         self.sessions.pop(session_id, None)
         self.turn_queue.clear_session(session_id)
@@ -273,7 +273,7 @@ class SessionManager:
         else:
             session.spec_revision = rev.revision
         self.sessions[session_id] = session
-        from mas.runtime.boundary.related_state import restore_all
+        from mas.runtime.contracts.related_state import restore_all
 
         restore_all(session.related_state, session_id, payload.get("related") or [])
         return session
@@ -285,20 +285,21 @@ class SessionManager:
         session.controller.turn_queue = self.turn_queue
         ctx = getattr(getattr(session.instance, "driver", None), "ctx", None)
         if ctx is not None:
-            ctx.session_id = session.session_id
+            handles = ctx.handles
+            handles.session_id = session.session_id
             ctx.spec_log = self.spec_log
             ctx.managed_session = session
-            ctx.current_spec = self.spec_log.current_spec(session.session_id)
+            handles.current_spec = self.spec_log.current_spec(session.session_id)
             ctx.execute_sandbox = session.execute_sandbox
-            from mas.runtime.engine.tools import is_control_tools_enabled
+            from mas.runtime.system_plugins.grants import is_control_tools_enabled
 
-            ctx.allow_control_tools = is_control_tools_enabled(ctx.current_spec)
+            handles.allow_control_tools = is_control_tools_enabled(handles.current_spec)
             from mas.ctl.session.control import SessionControl
 
             # A2A message/send is not an LLM tool. Steer (preempt / replace /
             # after) stays on this control surface; A2A has no steer RPC.
             # Call layers (circuit breaker) keep what they learn in the running spec, through this handle only.
-            ctx.layer_control = SessionControl(
+            handles.layer_control = SessionControl(
                 self,
                 capability=ControlCapability(
                     actor="layers",
@@ -309,7 +310,7 @@ class SessionManager:
                     ),
                 ),
             )
-            ctx.plugin_control = lambda plugin_type, name, _sid=session.session_id: self.plugin_control(
+            handles.plugin_control = lambda plugin_type, name, _sid=session.session_id: self.plugin_control(
                 _sid, plugin_type, name
             )
             ctx.control = SessionControl(

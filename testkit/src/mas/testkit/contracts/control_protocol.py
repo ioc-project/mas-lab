@@ -30,8 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -45,7 +44,7 @@ class FakeControl:
     calls: list[tuple[str, str, dict]] = field(default_factory=list)
 
     def _log(self, name: str, session_id: str, **kw: Any) -> None:
-        from mas.runtime.boundary.control.contract import ControlDenied, SessionNotStopped, SessionPaused
+        from mas.runtime.contracts.control import ControlDenied, SessionNotStopped, SessionPaused
 
         self.calls.append((name, session_id, kw))
         if session_id == "denied":
@@ -247,7 +246,7 @@ def _token(s: ControlProtocolSubject) -> None:
     "The control object's typed refusals come back typed; any other failure comes back as an error named by its type.",
 )
 def _typed_errors(s: ControlProtocolSubject) -> None:
-    from mas.runtime.boundary.control.contract import ControlDenied, SessionNotStopped, SessionPaused
+    from mas.runtime.contracts.control import ControlDenied, SessionNotStopped, SessionPaused
 
     client_cls = _client_class(s)
 
@@ -399,7 +398,7 @@ async def _read_json(reader: asyncio.StreamReader, wait: float = 5.0) -> dict:
     "each new record of its session in order and no other session's, and hanging up leaves no subscription.",
 )
 def _exchange_streaming(s: ControlProtocolSubject) -> None:
-    from mas.runtime.boundary.obs.exchange_hub import ExchangeHub
+    from mas.library.standard.lib.control.exchange_hub import ExchangeHub
 
     path, directory = _socket_path()
     hub = ExchangeHub()
@@ -470,12 +469,14 @@ def declared(subject: ControlProtocolSubject) -> set[str]:
     return {"exchange"} if "hub" in params else set()
 
 
-def run_invariants(subject: ControlProtocolSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("control_protocol", declared(subject)))
+KIT = Kit(INVARIANTS, "control_protocol", declared)
+run_invariants = KIT.run
 
 
-class ControlProtocolConformance:
+class ControlProtocolConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -486,11 +487,3 @@ class ControlProtocolConformance:
 
     def _subject(self) -> ControlProtocolSubject:
         return ControlProtocolSubject(self.make_plugin, self.plugin_name or self.plugin_class.__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        rows = run_invariants(self._subject(), [inv_id])
-        if not rows:
-            pytest.skip("not in this plugin's contract")
-        _, statement, verdict, detail = rows[0]
-        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}"

@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from mas.library.standard.plugins.receive_api.base import ReceiveBase
-from mas.runtime.boundary.receive_api import AgentView, Decision, Envelope, InboxView
+from mas.runtime.contracts.receive_api import AgentView, Decision, Envelope, InboxView
 
 
 class Forward(ReceiveBase):

@@ -1,0 +1,18 @@
+{
+ "abort": "{\"kind\":\"LIFECYCLE_ABORT\",\"reason\":\"r\"}",
+ "approve": "{\"kind\":\"HITL_APPROVE\"}",
+ "ask_human": "{\"choices\":[\"yes\"],\"context_data\":{\"a\":{\"k\":[true]},\"z\":null},\"kind\":\"EMIT_HITL_REQUEST\",\"offered_actions\":[\"ALLOW\",\"BLOCK\"],\"pending_schedule\":\"TOOL_CALL\",\"question\":\"Run it?\",\"question_type\":\"CONFIRM\",\"request_id\":3}",
+ "call_llm": "{\"call_id\":\"\",\"correlation_id\":1,\"destructive\":false,\"kind\":\"INVOKE_ENGINE_IO\",\"op\":\"LLM_CALL\",\"parent_call_id\":\"\"}",
+ "call_tool": "{\"call_id\":\"c-2\",\"correlation_id\":2,\"destructive\":true,\"kind\":\"INVOKE_ENGINE_IO\",\"op\":\"TOOL_CALL\",\"parent_call_id\":\"c-1\"}",
+ "ctx": "{\"collect_id\":\"c\",\"kind\":\"REQUEST_CTX_ASSEMBLY\",\"operator_context\":\"steer\"}",
+ "ctx_done": "{\"collect_id\":\"c\",\"kind\":\"CTX_ASSEMBLY_COMPLETE\"}",
+ "error": "{\"code\":\"GOV_BLOCK\",\"kind\":\"RAISE_BOUNDARY_ERROR\",\"message\":\"no\",\"policy_name\":\"p\",\"recoverable\":false}",
+ "model_return": "{\"cache_events\":[{\"k\":\"v\"}],\"cache_layer\":\"\",\"cache_status\":\"hit\",\"correlation_id\":1,\"failure_class\":\"\",\"failure_code\":\"\",\"finish_reason\":\"\",\"kind\":\"ENGINE_IO_RETURN\",\"max_tokens\":null,\"next_step\":\"STOP\",\"offered_tools\":null,\"parallel_tools\":[{\"tool_arguments\":{},\"tool_name\":\"u\"}],\"pricing\":{\"in\":0.5},\"provider_state\":{},\"response_kind\":\"MODEL_TEXT\",\"retry_attempts\":0,\"text\":\"ok\",\"tool_arguments\":{\"x\":2,\"y\":1},\"tool_name\":\"t\",\"truncation_retries\":0,\"usage\":{\"in\":5,\"out\":3}}",
+ "nothing": "{\"kind\":\"NO_OP\"}",
+ "pause": "{\"kind\":\"LIFECYCLE_PAUSE\",\"reason\":\"r\"}",
+ "reply": "{\"artifacts\":[{\"a\":[1,2],\"b\":1}],\"content\":\"é密\",\"finish_reason\":\"stop\",\"kind\":\"EMIT_CLIENT_RESPONSE\",\"stream_chunks\":[\"x\"],\"task_state\":null}",
+ "resolve": "{\"answer\":{\"b\":1},\"kind\":\"HITL_RESOLVE\",\"operator_context\":{\"o\":1},\"request_id\":3,\"resolution\":\"SKIP\"}",
+ "resume": "{\"kind\":\"LIFECYCLE_RESUME\"}",
+ "steer": "{\"context_text\":\"c\",\"intent\":\"\",\"kind\":\"OPERATOR_STEER_RECEIVED\",\"sender\":\"\",\"source\":\"\",\"steer_id\":\"s1\"}",
+ "user": "{\"content\":null,\"intent\":\"\",\"kind\":\"USER_INPUT_RECEIVED\",\"message_id\":\"\",\"sender\":\"\",\"session_id\":\"s\",\"source\":\"\",\"task_id\":\"task\",\"text\":\"hi\",\"upstream_correlation_id\":4,\"user_turn_id\":\"t\"}"
+}

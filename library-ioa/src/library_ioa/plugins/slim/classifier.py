@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from mas.runtime.transport.classifier import AliasTable, Decision, Drop, SpanView
+from mas.runtime.contracts.transport_classifier import AliasTable, Decision, Drop, SpanView
 
 from library_ioa.plugins.slim.aliases import ALIASES
 

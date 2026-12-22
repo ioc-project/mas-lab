@@ -31,8 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Kit, PluginConformance, make_registry, pid_alive
 
 INVARIANTS, invariant = make_registry()
 
@@ -130,16 +129,6 @@ def _wait(test: Callable[[], bool], seconds: float = 5.0) -> bool:
     return test()
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
 @invariant("SP-01", "prepare refuses a spec with nothing to run (no command, no compose file), before anything starts.")
 def _prepare_refuses(s: ServiceProviderSubject) -> None:
     from mas.ctl.service.spec import ServiceError, ServiceHandle, ServiceSpec
@@ -203,9 +192,9 @@ def _group(s: ServiceProviderSubject) -> None:
         assert _wait(lambda: log.exists() and log.read_text().strip().isdigit()), "the child did not report its pid"
         child = int(log.read_text().split()[0])
         try:
-            assert _alive(child), "the spawned child is not running before stop"
+            assert pid_alive(child), "the spawned child is not running before stop"
             provider.stop(spec, handle, env, 2.0)
-            assert _wait(lambda: not _alive(child), 3.0), "the child of the service survived stop"
+            assert _wait(lambda: not pid_alive(child), 3.0), "the child of the service survived stop"
         finally:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.kill(child, signal.SIGKILL)
@@ -270,29 +259,13 @@ def declared(s: ServiceProviderSubject) -> set[str]:
         return set()
 
 
-def run_invariants(subject: ServiceProviderSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("service_provider", declared(subject)))
+KIT = Kit(INVARIANTS, "service_provider", declared)
+run_invariants = KIT.run
 
 
-class ServiceProviderConformance:
+class ServiceProviderConformance(PluginConformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
 
-    plugin_class: type | None = None
-    plugin_name: str | None = None
+    kit = KIT
 
-    def make_plugin(self):
-        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
-        return self.plugin_class()
-
-    def _subject(self) -> ServiceProviderSubject:
-        return ServiceProviderSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        if why := Applies("service_provider", declared(self._subject())).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+    subject_type = ServiceProviderSubject

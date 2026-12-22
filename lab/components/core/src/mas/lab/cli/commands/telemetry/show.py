@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import click
-from mas.runtime.trace_io import open_trace
+from mas.library.standard.lib.observability.trace_io import open_trace
 
 _RESOURCE_FIELDS = (
     ("rss_peak_mb", "Peak memory (lab process)", "MB"),

@@ -52,9 +52,6 @@ are the same for every pattern. Override `start(turn, event)` and `steer(turn, e
 or a steer, `sent(data, receipt)` to learn which call ids a `CallTools` got, and set `EVALUATED` to the peer event
 the kernel applies after a result.
 
-The first API (a pattern that overrides `handle_event` and moves the kernel state itself) is deprecated for one
-release: it still runs, with a warning once per class.
-
 Integration tests: `runtime/tests/integration/test_design_pattern_plugins_integration.py`.
 
 ## Formal model

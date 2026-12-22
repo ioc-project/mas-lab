@@ -37,6 +37,10 @@ MCP `tools/call` **is** this method. Extra MCP SDK parameters and result parts a
 
 `invoke_call_tool` forwards optional kwargs only when the callee declares them or takes `**kwargs`.
 
+## Routing
+
+A tool provider may also offer `listing()`, `probe()` and typed failures, so its tools join the route table and a `fallback` can move a call off it. See [Routing](routing.md#writing-a-provider-that-can-be-routed).
+
 ## Optional advertise keys (`list_tools` / `kind: Tool`)
 
 A key appears only when set. Schema: [`tool.schema.yaml`](../schemas/runtime/tool.schema.yaml). Guide: [tool.md](../manifests/tool.md).

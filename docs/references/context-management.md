@@ -152,7 +152,8 @@ Default: **RAM only. No archive files.** Scaled experiments must not fill the
 disk. Persist only when `mas_ctl.archive.enabled` is **true**. Then every
 chunk is written under `traces/archive/` (needed for shallow checkpoints).
 `paths.archive_dir` chooses the folder after enable; setting the path does
-not turn persist on. RAM is a cache once on disk (schema
+not turn persist on. A context host built in code takes `store_ref` instead (an `object_store`
+plugin id, or `{type, params}`), which keeps the archive in that store. RAM is a cache once on disk (schema
 `memory_watermark_bytes`; folded leaves drop their in-memory payload). Path
 and watermark are **execution artefacts**, like the trace — not agent spec:
 

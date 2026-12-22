@@ -8,8 +8,8 @@ import json
 from pathlib import Path
 
 import pytest
-from mas.runtime.boundary.obs.binding import ObservabilityBinding
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.contracts.observability import TransitionEvent
+from mas.runtime.spec.obs import ObservabilityBinding
 
 _RECORDS = [
     {

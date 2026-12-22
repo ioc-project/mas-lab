@@ -13,11 +13,10 @@ from mas.ctl.infra.bind import refuse_retarget
 from mas.ctl.infra.models import InfraManifest, ModelsSpec, ProxySpec, proxy_protocol_fields
 from mas.ctl.libraries.bundles import list_manifest_libraries
 from mas.ctl.workspace.config import UserConfig, WorkspaceConfig
-from mas.library_catalog import load_library_model_catalogs
+from mas.library.standard.lib.llm.library_models import load_library_model_catalogs
 from mas.runtime import hostenv
-from mas.runtime.engine.call_kinds import as_str_list, read_aliased_field
-from mas.runtime.engine.infra_chain import BidirectionalInfraPipeline
-from mas.runtime.engine.infra_pipeline import stamp_middleware_step
+from mas.runtime.layers.call_kinds import as_str_list
+from mas.runtime.layers.pipeline import stamp_middleware_step
 from mas.runtime.secrets import is_loopback_host, prepare_manifest
 from mas.runtime.secrets.url import origin
 from mas.runtime.spec.endpoint_usage import CONNECT, LISTEN, usage_modes
@@ -77,11 +76,9 @@ class InfraResolveError(RuntimeError):
 
 
 _LEAF_KINDS = {
-    "Infrastructure",
     "LLMProxy",
     "LLMLocal",
     "InfraMiddleware",
-    "InfraInterceptor",
     "ToolServerRegistry",
     "PersonalSecrets",
     "Application",
@@ -97,18 +94,14 @@ _LEAF_KINDS = {
 }
 _VALID_KINDS = _LEAF_KINDS | {"InfraBundle"}
 
-_PROVIDER_KINDS = frozenset({"LLMProxy", "LLMLocal", "Infrastructure"})
+_PROVIDER_KINDS = frozenset({"LLMProxy", "LLMLocal"})
 
 
 def application_endpoint_usage(endpoint: dict[str, Any]) -> frozenset[str]:
-    """The endpoint's usage modes (``connect``, ``listen``), preserving legacy ``expose``.
-
-    Deprecated values (``use``, ``deploy``, ``use-and-deploy``) are read as
-    their replacements; ``mas-ctl validate`` and compose warn about them.
-    """
+    """The endpoint's usage modes (``connect``, ``listen``)."""
     usage = endpoint.get("usage")
     if usage is None:
-        return frozenset((CONNECT, LISTEN)) if endpoint.get("expose") is True else frozenset((CONNECT,))
+        return frozenset((CONNECT,))
     try:
         return usage_modes(usage)
     except ValueError as exc:
@@ -140,7 +133,7 @@ def resolve_infra_refs(
     prepend ``standard:local-tools`` or merge workspace interceptors / runtime.
     """
     from mas.ctl.workspace.config import (
-        merge_infra_interceptors,
+        merge_middleware_refs,
         merge_runtime_refs,
     )
     from mas.runtime.spec.runtime_engine import merge_runtime_engine_layers
@@ -174,10 +167,10 @@ def resolve_infra_refs(
         merged_interceptors = list(interceptors or [])
         runtime_effective = list(runtime_refs or [])
     else:
-        merged_interceptors = merge_infra_interceptors(
-            workspace_interceptors=list(ws.infra_interceptors),
+        merged_interceptors = merge_middleware_refs(
+            workspace_refs=list(ws.middleware_refs),
             user_refs=list(usr.default_pipeline),
-            cli_interceptors=list(interceptors or []),
+            cli_refs=list(interceptors or []),
         )
         runtime_effective = merge_runtime_refs(
             workspace_refs=ws.effective_runtime_refs,
@@ -236,7 +229,7 @@ def resolve_infra_refs(
     llm = merged.to_llm_proxy_dict()
     cache_path = usr.cache_dir / "llm_cache.json"
     llm["cache_path"] = str(cache_path)
-    from mas.runtime.engine.infra_pipeline import (
+    from mas.runtime.layers.pipeline import (
         filter_pipeline_for_kind,
         split_pipeline_layers,
     )
@@ -244,6 +237,7 @@ def resolve_infra_refs(
     stamped = [stamp_middleware_step(step) for step in (llm.get("pipeline") or []) if isinstance(step, dict)]
     llm_shared = filter_pipeline_for_kind(stamped, "llm")
     tool_shared = filter_pipeline_for_kind(stamped, "tool")
+    send_steps = filter_pipeline_for_kind(stamped, "send")
     if not catalog:
         _hydrate_pipeline_cache_paths(llm_shared, cache_path=cache_path)
 
@@ -274,6 +268,7 @@ def resolve_infra_refs(
         llm_proxies=leaves,
         tool_server_registry=tool_server_registry,
         tool_pipeline=tool_common,
+        send_pipeline=send_steps,
         observability={},
         runtime_engine=dict(runtime_engine),
         runtime_refs=list(runtime_effective),
@@ -286,27 +281,8 @@ def resolve_infra_refs(
     )
 
 
-def bidirectional_pipeline_for(
-    llm_proxy: dict[str, Any],
-    *,
-    handlers: dict[str, Any] | None = None,
-) -> BidirectionalInfraPipeline:
-    """Build a bidirectional infra chain from a resolved ``llm_proxy`` dict."""
-    steps = list(llm_proxy.get("pipeline") or [])
-    return BidirectionalInfraPipeline.from_pipeline_steps(steps, handlers=handlers)
-
-
-def bidirectional_pipeline_for_infra(
-    infra: ResolvedInfra,
-    *,
-    handlers: dict[str, Any] | None = None,
-) -> BidirectionalInfraPipeline:
-    """Convenience wrapper for :func:`bidirectional_pipeline_for`."""
-    return bidirectional_pipeline_for(infra.llm_proxy, handlers=handlers)
-
-
 def _load_runtime_ref(ref: str, *, anchor: Path, workspace: WorkspaceConfig) -> InfraManifest:
-    path = _resolve_runtime_ref_path(ref, anchor=anchor, workspace=workspace)
+    path = _resolve_ref_path(ref, anchor=anchor, workspace=workspace, runtime=True)
     manifest = _load_file(path, workspace=workspace, allow_runtime_engine=True)
     if manifest.kind != "RuntimeEngine":
         raise ValueError(f"{path}: expected kind RuntimeEngine, got {manifest.kind!r}")
@@ -352,7 +328,8 @@ def resolution_anchor(anchor: Path | None, workspace: WorkspaceConfig) -> Path:
     )
 
 
-def _resolve_ref_path(ref: str, *, anchor: Path, workspace: WorkspaceConfig) -> Path:
+def _resolve_ref_path(ref: str, *, anchor: Path, workspace: WorkspaceConfig, runtime: bool = False) -> Path:
+    """Resolve an infra ref (or, with ``runtime``, a RuntimeEngine ref) to a file."""
     if ":" in ref and "://" not in ref:
         lib_path = workspace.resolve_library_path(ref)
         if lib_path is not None:
@@ -373,31 +350,7 @@ def _resolve_ref_path(ref: str, *, anchor: Path, workspace: WorkspaceConfig) -> 
     return resolve_ref_with_search(
         ref,
         anchor,
-        search_dirs=_infra_search_dirs(anchor, workspace),
-    )
-
-
-def _resolve_runtime_ref_path(ref: str, *, anchor: Path, workspace: WorkspaceConfig) -> Path:
-    if ":" in ref and "://" not in ref:
-        lib_path = workspace.resolve_library_path(ref)
-        if lib_path is not None:
-            return lib_path
-        bundle_path = _entry_point_bundle_path(ref)
-        if bundle_path is not None:
-            return bundle_path
-
-    candidate = Path(ref).expanduser()
-    if candidate.is_absolute() and candidate.is_file():
-        return candidate.resolve()
-
-    anchored = anchor / candidate
-    if anchored.is_file():
-        return anchored.resolve()
-
-    return resolve_ref_with_search(
-        ref,
-        anchor,
-        search_dirs=_runtime_search_dirs(anchor, workspace),
+        search_dirs=(_runtime_search_dirs if runtime else _infra_search_dirs)(anchor, workspace),
     )
 
 
@@ -524,16 +477,7 @@ def _load_file(
                 loaded = _load_file(
                     child_path, workspace=workspace, _seen=seen, allow_runtime_engine=allow_runtime_engine
                 )
-                wraps_ids = tuple(
-                    as_str_list(
-                        read_aliased_field(
-                            entry,
-                            "wraps",
-                            "applies_to",
-                            where=f"{path}#{entry.get('id') or 'entry'}",
-                        )
-                    )
-                )
+                wraps_ids = tuple(as_str_list(entry.get("wraps")))
                 entry_steps = [
                     _resolve_pipeline_entry(step, anchor=path.parent, workspace=workspace)
                     for step in entry.get("pipeline") or []
@@ -563,13 +507,7 @@ def _load_file(
                 if not attached:
                     pipeline.extend(wrap_steps)
         else:
-            bundle_steps = read_aliased_field(
-                spec,
-                "pipeline",
-                "interceptors",
-                where=str(path),
-            )
-            for entry in bundle_steps or []:
+            for entry in spec.get("pipeline") or []:
                 pipeline.append(_resolve_pipeline_entry(entry, anchor=path.parent, workspace=workspace))
             for ref in spec.get("includes", []):
                 child = _resolve_ref_path(str(ref), anchor=path.parent, workspace=workspace)
@@ -608,14 +546,14 @@ def _load_file(
         steps: list[dict[str, Any]] = []
         for item in raw_layers or []:
             if isinstance(item, dict):
-                steps.append(stamp_middleware_step(item, where=where))
+                steps.append(stamp_middleware_step(item))
         return InfraManifest(name=where, kind=kind, pipeline=steps, raw=data, stacks={where: list(steps)})
 
-    if kind in {"InfraMiddleware", "InfraInterceptor"}:
+    if kind == "InfraMiddleware":
         spec = data.get("spec") or {}
         params = _resolve_pipeline_param_paths(dict(spec.get("params") or {}), anchor=path.parent)
         step = {
-            "layer": spec.get("layer") or spec.get("middleware") or path.stem.replace("-", "_"),
+            "layer": spec.get("layer") or path.stem.replace("-", "_"),
             "params": params,
         }
         for key in ("id", "enabled", "priority"):
@@ -623,14 +561,12 @@ def _load_file(
                 step[key] = spec[key]
         if "for" in spec:
             step["for"] = spec["for"]
-        if "applies_to" in spec:
-            step["applies_to"] = spec["applies_to"]
         if "per" in spec:
             step["per"] = spec["per"]
         return InfraManifest(
             name=str((data.get("metadata") or {}).get("name", path.stem)),
             kind=kind,
-            pipeline=[stamp_middleware_step(step, where=str(path))],
+            pipeline=[stamp_middleware_step(step)],
             raw=data,
         )
 
@@ -846,27 +782,20 @@ def _resolve_pipeline_entry(
                 dict(step.get("params") or {}),
                 anchor=child_path.parent,
             )
-            return stamp_middleware_step(step, where=str(child_path))
-        return stamp_middleware_step(
-            {"layer": entry.split(":")[-1].replace("-", "_"), "params": {}},
-            where=str(entry),
-        )
+            return stamp_middleware_step(step)
+        return stamp_middleware_step({"layer": entry.split(":")[-1].replace("-", "_"), "params": {}})
     if isinstance(entry, dict):
         if "ref" in entry:
             return _resolve_pipeline_entry(str(entry["ref"]), anchor=anchor, workspace=workspace)
-        mid = entry.get("layer") or entry.get("middleware") or entry.get("id")
+        mid = entry.get("layer") or entry.get("id")
         params = _resolve_pipeline_param_paths(dict(entry.get("params") or {}), anchor=anchor)
         step: dict[str, Any] = {"params": params}
-        if entry.get("layer"):
-            step["layer"] = entry.get("layer")
-        elif entry.get("middleware"):
-            step["middleware"] = entry.get("middleware")
-        elif mid:
+        if mid:
             step["layer"] = mid
-        for key in ("id", "enabled", "for", "per", "applies_to", "priority"):
+        for key in ("id", "enabled", "for", "per", "priority"):
             if key in entry:
                 step[key] = entry[key]
-        return stamp_middleware_step(step, where=str(mid or "pipeline"))
+        return stamp_middleware_step(step)
     raise ValueError(f"invalid pipeline entry: {entry!r}")
 
 
@@ -882,7 +811,7 @@ def _layer_pipelines(
     hydrate: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """Cache is common; remaining steps instantiate in front of each leaf."""
-    from mas.runtime.engine.infra_pipeline import (
+    from mas.runtime.layers.pipeline import (
         filter_pipeline_for_kind,
         is_cache_middleware,
         split_pipeline_layers,
@@ -909,7 +838,7 @@ def _layer_pipelines(
 
 
 def _hydrate_pipeline_cache_paths(pipeline: list[dict[str, Any]], *, cache_path: Path) -> None:
-    from mas.runtime.engine.infra_pipeline import is_cache_middleware
+    from mas.runtime.layers.pipeline import is_cache_middleware
 
     for entry in pipeline:
         if not is_cache_middleware(entry):

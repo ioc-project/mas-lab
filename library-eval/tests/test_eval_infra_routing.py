@@ -52,13 +52,13 @@ def test_judge_scheduler_steps_come_from_that_leaf() -> None:
             "api_base": "https://arm.example/v1",
             "api_key": {"secret": "arm"},
             "allowed": ["provider-a/model-a"],
-            "pipeline": [{"middleware": "llm_scheduler", "params": {"max_in_flight": 1}}],
+            "pipeline": [{"layer": "llm_scheduler", "params": {"max_in_flight": 1}}],
         },
         "judge": {
             "api_base": "https://judge.example/v1",
             "api_key": {"secret": "judge"},
             "allowed": ["judge-model"],
-            "pipeline": [{"middleware": "llm_scheduler", "params": {"max_in_flight": 7}}],
+            "pipeline": [{"layer": "llm_scheduler", "params": {"max_in_flight": 7}}],
         },
     }
     proxy = {"api_base": "https://arm.example/v1", "pipeline": []}
@@ -254,10 +254,9 @@ def test_install_openai_llm_service_routes_and_is_idempotent(monkeypatch) -> Non
 
     proxy = {
         "api_base": "https://judge.example/v1",
-        "pipeline": [{"middleware": "llm_scheduler", "params": {"max_in_flight": 7}}],
+        "pipeline": [{"layer": "llm_scheduler", "params": {"max_in_flight": 7}}],
     }
     leaves = {"judge": dict(proxy, allowed=["judge-model"])}
-    installed: list = []  # the judge must never install a process-wide policy: the agents run under it
 
     monkeypatch.setattr(
         runner,
@@ -273,10 +272,6 @@ def test_install_openai_llm_service_routes_and_is_idempotent(monkeypatch) -> Non
             self.kwargs = kwargs
 
     monkeypatch.setattr("openai.OpenAI", _Client)
-    monkeypatch.setattr(
-        "mas.library.standard.lib.llm_scheduler.install_policy_from_pipeline",
-        lambda steps: installed.append(list(steps)),
-    )
 
     class _Jury:
         def __init__(self, _cfg):
@@ -293,14 +288,12 @@ def test_install_openai_llm_service_routes_and_is_idempotent(monkeypatch) -> Non
     with bound_secrets({"judge": "test-key"}):
         first = install_openai_llm_service(model_override="judge-model")
         assert first == "judge-model"
-        assert installed == []
         policy = runner._service.policy
         assert policy.max_in_flight == 7
         assert policy.user == "pipeline" and "user" in policy.keys
 
         second = install_openai_llm_service(model_override="judge-model")
         assert second == "judge-model"
-        assert installed == []
         cfg = runner.llm_service_config()
         assert "api_key" not in cfg
         assert cfg["model"] == "judge-model"

@@ -42,8 +42,8 @@ from urllib.parse import urlparse
 
 from mas.library.eval.errors import JudgeCallFailed, judge_error_text
 from mas.library.eval.mce.catalog import run_mce_class, session_scope
+from mas.library.standard.lib.llm.output_limits import output_token_kwargs
 from mas.runtime import hostenv
-from mas.runtime.engine.llm_output_limits import output_token_kwargs
 from mas.runtime.secrets import SecretRef
 
 logger = logging.getLogger(__name__)
@@ -365,7 +365,7 @@ def _pipeline_for_routed_model(
     """Scheduler (and other per-leaf) steps for the leaf that owns *model*."""
     routed = proxy
     if leaves:
-        from mas.runtime.registry.llm_provider_registry import leaf_for_model
+        from mas.library.standard.lib.llm.served import leaf_for_model
 
         routed = leaf_for_model(model or "", leaves, default=proxy)
     steps = list((routed or {}).get("pipeline") or [])
@@ -385,8 +385,8 @@ def resolve_infra(
     proxy, ws, leaves = _resolve_infra_proxy(**({"infra_refs": infra_refs, "anchor": anchor} if infra_refs else {}))
     if proxy is None:
         return ("", None, model or "gpt-4o")
+    from mas.library.standard.lib.llm.served import infra_model_name, leaf_for_model
     from mas.runtime.agent_defaults import resolve_default_model
-    from mas.runtime.registry.llm_provider_registry import infra_model_name, leaf_for_model
 
     leaf = proxy
     if leaves:

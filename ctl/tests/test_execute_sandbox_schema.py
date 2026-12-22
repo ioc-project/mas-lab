@@ -102,3 +102,18 @@ def test_bind_refuses_a_name_that_is_no_sandbox_row() -> None:
         bind_flavour(resolved, {"bind": {"sandbox": "jial"}}, agent_ids=["desk"])
     with pytest.raises(BindError, match="no Sandbox row"):
         bind_flavour(resolved, {"bind": {"agents": {"desk": {"sandbox": "jial"}}}}, agent_ids=["desk"])
+
+
+def test_a_key_the_runtime_does_not_read_is_refused_by_the_schema(tmp_path) -> None:
+    # kills: the schema accepting a sandbox row key that parse_sandbox_row refuses when the session starts
+    assert not _ok(_row(plugin="confined", rooot="./x"), "infra", tmp_path)
+    assert not _ok(_row(plugin="confined", policy={"type": "native", "ref": "p.yaml", "extra": 1}), "infra", tmp_path)
+
+
+def test_the_row_keys_of_the_runtime_are_those_of_the_schema() -> None:
+    from mas.runtime.contracts.sandbox import _POLICY_KEYS, _ROW_KEYS
+
+    path = Path(__file__).resolve().parents[2] / "docs/schemas/runtime/fragments/infra-sandbox.schema.yaml"
+    schema = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert _ROW_KEYS == frozenset(schema["properties"])
+    assert _POLICY_KEYS == frozenset(schema["properties"]["policy"]["properties"])

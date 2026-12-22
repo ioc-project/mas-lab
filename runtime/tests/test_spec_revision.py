@@ -7,13 +7,15 @@ from mas.ctl.executor.engine_tool_context import MaterializedEngineToolContext
 from mas.ctl.session.control import SessionControl
 from mas.ctl.session.controller import SessionController
 from mas.ctl.session.manager import SessionManager
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.library.standard.plugins.system_tools.control import ControlTools
+from mas.library.standard.plugins.system_tools.spawn_ledger import SpawnLedger
 from mas.library.standard.plugins.system_tools.spawn_subagent import SpawnSubagentTool
-from mas.runtime.boundary.control.contract import ControlCapability
-from mas.runtime.driver.mocks import AutoCtxAssembler
-from mas.runtime.engine.tools import current_spec_for_advertise, disabled_tool_names, is_spawn_subagent_enabled
+from mas.runtime.contracts.control import ControlCapability
+from mas.runtime.contracts.session_handles import SessionHandles, current_spec_for_advertise
 from mas.runtime.session.spec_revision import SpecDelta, SpecRevisionLog
-from mas.runtime.system_plugins.spawn_ledger import SpawnLedger
+from mas.runtime.spec.tool_refs import disabled_tool_names
+from mas.runtime.system_plugins.grants import is_spawn_subagent_enabled
 
 
 def _manager_with_session(manifest: dict | None = None) -> tuple[SessionManager, str]:
@@ -102,7 +104,7 @@ def test_three_surfaces_same_event_kinds() -> None:
         control.disable_tool(sid, name="lookup", reason=surface)
         if surface == "llm":
             tools = ControlTools(control, sid)
-            ctx = SimpleNamespace(allow_control_tools=True)
+            ctx = SimpleNamespace(handles=SessionHandles(allow_control_tools=True))
             names = [t["name"] for t in tools.on_collect_tools(ctx=ctx)]
             assert "pause_session" in names
             assert "list_checkpoints" in names
@@ -141,14 +143,16 @@ def test_spawn_copies_parent_spec_revision() -> None:
     log.materialize("session", {"spec": {"tools": []}})
     log.apply("session", SpecDelta("set_pattern", {"pattern": "react"}), actor="admin", reason="evolve")
     parent = SimpleNamespace(
-        driver=SimpleNamespace(agent_id="root", ctx=SimpleNamespace(session_id="session", spec_log=log)),
+        driver=SimpleNamespace(
+            agent_id="root", ctx=SimpleNamespace(handles=SessionHandles(session_id="session"), spec_log=log)
+        ),
         obs_plugin_set=None,
     )
     materialized = SimpleNamespace(instances={"root": parent}, bus=None)
 
     def child_factory(_m, _d, _cid, _tid):
         return SimpleNamespace(
-            driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(session_id="", agent_id="")),
+            driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(handles=SessionHandles())),
             obs_plugin_set=None,
         )
 
@@ -163,12 +167,13 @@ def test_spawn_copies_parent_spec_revision() -> None:
     child = materialized.instances[child_id]
     assert child.spec_revision == 1
     assert child.driver.ctx.spec_revision == 1
-    assert child.driver.ctx.current_spec["design_pattern"] == "react"
+    assert child.driver.ctx.handles.current_spec["design_pattern"] == "react"
 
 
 def test_plan_mode_is_a_spec_revision_and_restore_rolls_it_back() -> None:
-    from mas.runtime.engine.tools import current_spec_for_advertise, disabled_tool_names
-    from mas.runtime.harness.recipes import apply_default_mode, apply_plan_mode
+    from mas.library.standard.lib.control.plan_mode import apply_default_mode, apply_plan_mode
+    from mas.runtime.contracts.session_handles import current_spec_for_advertise
+    from mas.runtime.spec.tool_refs import disabled_tool_names
 
     manifest = {
         "name": "agent",

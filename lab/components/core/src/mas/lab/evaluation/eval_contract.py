@@ -187,7 +187,7 @@ class EvalContract(BasePlugin):
         """Feed all events from a JSONL file into ``on_event``."""
         import json
 
-        from mas.runtime.trace_io import read_trace_text
+        from mas.library.standard.lib.observability.trace_io import read_trace_text
 
         text = read_trace_text(path)
         separator = "\n" if "\n" in text and text.count("\n") > 1 else r"\n"

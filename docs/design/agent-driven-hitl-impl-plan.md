@@ -33,7 +33,7 @@ Moderator never learns that the question is pending.
 | --- | --- |
 | Tool returns a `__hitl_request__` marker; the runtime pauses the turn and resumes on resolution | The wrapper (`SystemToolHitlWrapper` in `mas.library.standard.plugins.system_tools.wrappers`) **blocks** on an `HITLContract` and returns the answer as the tool result. No marker, no turn suspension. |
 | System plugins auto-injected into every agent | Opt-in: list `request_human_input` in `spec.system_plugins`. |
-| Tool lives in the runtime | Tool lives in `library-standard` (`plugins/system_tools/request_human_input.py`); the runtime keeps only the signal (`mas.runtime.system_tools.signal`) and the registry (`mas.runtime.boundary.hitl.registry`). |
+| Tool lives in the runtime | Tool lives in `library-standard` (`plugins/system_tools/request_human_input.py`); the runtime keeps only the signal (`mas.runtime.system_plugins.signals`) and the registry (`mas.library.standard.lib.hitl.pending`). |
 | Single resolution path through the registry | Pluggable `HITLContract`: `RegistryHitlContract` (default), `AutoResolveHitlContract` (unattended), `InteractiveHitlContract` (`mas-ctl chat -i`). |
 | Delegation tracks pending delegates | the session turn (`make_workflow_send`) lists a turn held for a human in `ChainHandles.held`; the operator's answer goes to its agent. |
 | Host helper module | Hosts call `HitlResolverRegistry` directly (`subscribe`, `get_pending_for_session`, `resolve`). |

@@ -42,7 +42,7 @@ def default_system_plugins(
 
 
 def _named(spec: Mapping[str, Any]) -> set[str]:
-    from mas.runtime.system_plugins.load import parse_system_plugin_item
+    from mas.runtime.system_plugins.grants import parse_system_plugin_item
 
     names = {parse_system_plugin_item(item)[0] for item in spec.get("system_plugins") or []}
     for item in spec.get("tools") or []:

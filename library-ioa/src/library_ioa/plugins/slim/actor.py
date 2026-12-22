@@ -13,7 +13,7 @@ from collections.abc import Coroutine
 from typing import Any, NoReturn
 
 from mas.runtime.aio import new_thread
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 from library_ioa.plugins.slim.bindings import load_slim_bindings
 from library_ioa.plugins.slim.endpoint import assert_endpoint_allowed, use_insecure_client_config

@@ -334,6 +334,14 @@ class TestPluginRegistry:
 class TestDynamicRegistration:
     """Test dynamic plugin registration."""
 
+    @pytest.fixture(autouse=True)
+    def _leave_the_registry_as_found(self):
+        """These tests register into the process-wide registry; nothing they add may outlive them."""
+        registry = get_registry()
+        before = registry.snapshot()
+        yield
+        registry.restore(before)
+
     def test_register_plugin_function(self):
         """Test registering a plugin via convenience function."""
 
@@ -522,60 +530,28 @@ def test_restore_puts_back_the_scan_paths_too(tmp_path) -> None:
     assert reg._scan_paths == [tmp_path / "one"]
 
 
-def _typed(urn: str, plugin_type: str, *, old: tuple[str, ...] = ()) -> PluginEntry:
-    attributes: dict = {"plugin_type": plugin_type}
-    if old:
-        attributes["deprecated_types"] = list(old)
+def _typed(urn: str, plugin_type: str) -> PluginEntry:
     return PluginEntry(
         urn=urn,
         default_variant="builtin",
         variants={"builtin": VariantInfo(module="m", class_name="C")},
-        attributes=attributes,
+        attributes={"plugin_type": plugin_type},
     )
 
 
 def test_the_entries_of_a_type_follow_every_change_of_the_catalog() -> None:
-    # Kills: the index of deprecated types (built once per change of the catalog) going stale: a plugin registered,
-    # replaced, removed or given a deprecated type after a lookup must show in the next lookup.
     registry = PluginRegistry()
     registry.register_type("governance")
-    registry.register_type("gov_old")
     urns = lambda t: [e.urn for e in registry._entries_for_type(t)]  # noqa: E731
-    assert urns("gov_old") == []
-    registry.register(_typed("mas.gov.a", "governance", old=("gov_old",)))
-    assert urns("gov_old") == ["mas.gov.a"] and urns("governance") == ["mas.gov.a"]
-    registry.register(_typed("mas.gov.b", "governance", old=("gov_old",)))
-    assert urns("gov_old") == ["mas.gov.a", "mas.gov.b"]
-    # replaced under the same urn, with the same number of entries: the old entry must not come back
+    registry.register(_typed("mas.gov.a", "governance"))
+    registry.register(_typed("mas.gov.b", "governance"))
+    assert urns("governance") == ["mas.gov.a", "mas.gov.b"]
     replacement = _typed("mas.gov.a", "governance")
     registry.register(replacement)
-    assert urns("gov_old") == ["mas.gov.b"]
     assert next(e for e in registry._entries_for_type("governance") if e.urn == "mas.gov.a") is replacement
     registry.unregister("mas.gov.b")
-    assert urns("gov_old") == []
-    # a deprecated type that comes with attributes added to an entry already registered (the plugin loader)
-    from mas.runtime.registry.bootstrap import register_plugin as load
-
-    class Plugin: ...
-
-    load(registry, "mas.gov.a", Plugin, attributes={"plugin_type": "governance", "deprecated_types": ["gov_old"]})
-    assert urns("gov_old") == ["mas.gov.a"]
-
-
-def test_a_restored_catalog_answers_as_it_did_and_a_changed_index_list_is_seen() -> None:
-    registry = PluginRegistry()
-    registry.register(_typed("mas.gov.a", "governance", old=("gov_old",)))
+    assert urns("governance") == ["mas.gov.a"]
     before = registry.snapshot()
-    registry.register(_typed("mas.gov.b", "governance", old=("gov_old",)))
-    assert [e.urn for e in registry._entries_for_type("gov_old")] == ["mas.gov.a", "mas.gov.b"]
+    registry.register(_typed("mas.gov.c", "governance"))
     registry.restore(before)
-    assert [e.urn for e in registry._entries_for_type("gov_old")] == ["mas.gov.a"]
-    # a catalog put back with as many entries as the one it replaces, but others
-    registry.unregister("mas.gov.a")
-    registry.register(_typed("mas.gov.c", "governance", old=("gov_old",)))
-    assert [e.urn for e in registry._entries_for_type("gov_old")] == ["mas.gov.c"]
-    registry.restore(before)
-    assert [e.urn for e in registry._entries_for_type("gov_old")] == ["mas.gov.a"]
-    # a test that edits the index of types directly is seen through the size of its lists
-    registry._by_type["governance"] = [e for e in registry._by_type["governance"] if e.urn != "mas.gov.a"]
-    assert registry._entries_for_type("gov_old") == []
+    assert urns("governance") == ["mas.gov.a"]

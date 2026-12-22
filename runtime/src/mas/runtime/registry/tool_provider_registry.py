@@ -7,7 +7,7 @@ Plugins register here. Runtime calling is a lookup, not execution:
 1. ``register_provider`` — record the plugin (no tool query).
 2. ``initialize`` — for ``tools: "*"``, query advertised names and bind them;
    for an explicit list, bind the claimed names (local YAML is listed to
-   confirm those names exist; MCP does not query ``tools/list``).
+   confirm those names exist; a remote tool server is not asked to list its tools).
 
 ``mas-ctl validate`` never calls ``initialize``. Star claims therefore always
 pass verification. Explicit lists can be checked at validate (names in
@@ -21,17 +21,19 @@ import fnmatch
 import inspect
 import logging
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, Dict, List
 
 from mas.runtime.contracts.tool_contract import invoke_call_tool
-from mas.runtime.engine.tool_routing import (
+from mas.runtime.contracts.tool_provider import ToolProvider
+from mas.runtime.registry.tool_routes import (
     ExplicitToolUnavailableError,
     ProviderClaim,
     UnclaimedToolError,
-    build_tool_routes,
+    build_tool_index,
+    head_routes,
     is_star_claim,
 )
-from mas.runtime.registry.provider_protocol import ToolProvider
 from mas.runtime.reliability.classify import safe_exception_text
 from mas.runtime.spec.endpoint_usage import usage_connects
 
@@ -165,6 +167,16 @@ def _is_declared(name: str, declared: tuple[str, ...]) -> bool:
     return any(name == d or (any(c in d for c in "*?[") and fnmatch.fnmatchcase(name, d)) for d in declared)
 
 
+@dataclass(frozen=True)
+class _Table:
+    """One build of the name table: the route index (every route of a name, best first), the handler of each
+    provider, and the head route of each name taken from them. Held whole, so a reader never mixes two builds."""
+
+    index: Any
+    handlers: dict[str, Any]
+    routes: dict[str, Any]
+
+
 class ToolProviderRegistry:
     """Registry mapping tool names to the provider plugin that owns them."""
 
@@ -173,9 +185,11 @@ class ToolProviderRegistry:
         exposes only those of the tools it offers; ``None`` keeps everything it offers. ``required`` are declared
         names no local tool answers: some tool server must offer each one."""
         self._providers: List[Any] = []
-        self._routes: dict[str, Any] | None = None
         self._declared = tuple(declared) if declared is not None else None
         self._required = tuple(required)
+        self._table: _Table | None = None  # None until initialized
+        #: Counts the builds of the table, so a holder of a derived view knows when to swap it.
+        self.generation = 0
 
     def register_provider(self, provider: ToolProvider) -> None:
         """Step 1: register a plugin. Does not query tools."""
@@ -183,22 +197,24 @@ class ToolProviderRegistry:
         if not callable(getattr(provider, "list_tools", None)) or not can_call:
             raise TypeError(f"Provider must implement list_tools and acall_tool (or call_tool), got {type(provider)}")
         self._providers.append(provider)
-        self._routes = None
+        self._drop_routes()
         logger.debug("Registered tool provider: %s", provider_name(provider))
-
-    def unregister_provider(self, provider: ToolProvider) -> None:
-        if provider in self._providers:
-            self._providers.remove(provider)
-            self._routes = None
-            logger.debug("Unregistered tool provider: %s", provider_name(provider))
 
     def invalidate(self) -> None:
         """Drop the name map so the next list/call re-runs initialize."""
-        self._routes = None
+        self._drop_routes()
         for provider in self._providers:
             drop = getattr(provider, "invalidate", None)
             if callable(drop):
                 drop()
+
+    def _drop_routes(self) -> None:
+        self._table = None
+        self.generation += 1
+
+    def route_index(self) -> Any:
+        """The route index of the tool names (``None`` until initialized): every route of a name, best first."""
+        return self._table.index if self._table is not None else None
 
     def providers(self) -> List[ToolProvider]:
         return list(self._providers)
@@ -216,7 +232,7 @@ class ToolProviderRegistry:
     def advertised_names_by_provider(self) -> dict[str, tuple[str, ...]]:
         """Tool names each provider currently routes, grouped by provider name."""
         buckets: dict[str, list[str]] = {}
-        for name, route in (self._routes or {}).items():
+        for name, route in (self._table.routes if self._table is not None else {}).items():
             sid = str(route.provider_name or "")
             token = str(name or "").strip()
             if sid and token:
@@ -233,24 +249,45 @@ class ToolProviderRegistry:
         return any(provider_origin(p) == "external" for p in self._providers)
 
     def has_tools(self) -> bool:
-        if self._routes is not None:
-            return bool(self._routes)
+        if self._table is not None:
+            return bool(self._table.routes)
         return any(bool(getattr(p, "has_tools", lambda: True)()) for p in self._providers)
 
     def initialize(self, *, ctx: Any = None) -> None:
         """Step 2: bind names. Star providers are queried now; explicit lists skip that query."""
-        if self._routes is not None:
+        if self._table is not None:
             return
+        self._swap(*self._build(ctx))
+
+    def refresh_routes(self, *, ctx: Any = None) -> None:
+        """Ask the providers for their tools again and swap in the table built from the answers.
+
+        Unlike :meth:`invalidate`, the registry is never without a table: the new one is built aside and put in place
+        whole, so a call reads the old table or the new one; a discovery that fails leaves the old one serving (and
+        raises, for the caller to log). A call in flight keeps the route it took."""
+        for provider in self._providers:
+            drop = getattr(provider, "invalidate", None)
+            if callable(drop):
+                drop()
+        self._swap(*self._build(ctx))
+
+    def _build(self, ctx: Any) -> tuple[Any, dict[str, Any], list[str]]:
         local = self.local_provider()
         local_specs = local.list_tools(ctx=ctx) if local is not None else []
         local_names = [n for n in _tool_names(local_specs) if n]
-        routes = build_tool_routes(local_names, self._provider_claims(local_names, ctx=ctx))
+        index, handlers = build_tool_index(local_names, self._provider_claims(local_names, ctx=ctx))
+        return index, handlers, local_names
+
+    def _swap(self, index: Any, handlers: dict[str, Any], order: list[str]) -> None:
+        routes = head_routes(index, handlers, order)
         absent = [n for n in self._required if n != "*" and not any(_is_declared(r, (n,)) for r in routes)]
         if absent:
             raise ExplicitToolUnavailableError(
                 f"spec.tools lists {absent}, which no local tool and no tool server offers"
             )
-        self._routes = routes
+        # one assignment: a reader sees one build
+        self._table = _Table(index, handlers, routes)
+        self.generation += 1
 
     def _discover_advertised(self, provider: Any, name: str, *, ctx: Any = None) -> tuple[str, ...]:
         discover = getattr(provider, "discover_tools", None) or provider.list_tools
@@ -395,7 +432,7 @@ class ToolProviderRegistry:
         out: List[Dict[str, Any]] = []
         seen: set[str] = set()
         pass_cache: dict[tuple[int, str], Any] = {}
-        for name, route in (self._routes or {}).items():
+        for name, route in (self._table.routes if self._table is not None else {}).items():
             if not name or name in seen:
                 continue
             if route.handler is None:
@@ -405,6 +442,24 @@ class ToolProviderRegistry:
                 out.append(routed)
                 seen.add(name)
         return out
+
+    def _route_of(self, tool_name: str) -> Any:
+        """The route a call goes to: the one the call in flight names (``meta["route"]``, set by the route stage when a
+        ``fallback`` layer moved it on), else the head route of the name."""
+        table = self._table  # one build for the whole lookup
+        head = table.routes.get(tool_name) if table is not None else None
+        from mas.runtime.layers.call import tool_call
+
+        current = tool_call()
+        wanted = str(current.meta.get("route") or "") if current is not None else ""
+        if not wanted or table is None or (head is not None and head.provider_name == wanted):
+            return head
+        for route in table.index.resolve("tool", tool_name):
+            if route.provider == wanted:
+                from mas.runtime.registry.tool_routes import ToolRoute, via_of
+
+                return ToolRoute(tool_name, wanted, via_of(route.claim), table.handlers.get(wanted))
+        return head
 
     async def acall_tool(
         self,
@@ -417,7 +472,7 @@ class ToolProviderRegistry:
     ) -> Any:
         """Async twin of :meth:`call_tool`. Prefers ``acall_tool`` on the owner."""
         self.initialize(ctx=ctx)
-        route = (self._routes or {}).get(tool_name)
+        route = self._route_of(tool_name)
         if route is None or route.handler is None:
             if self.has_external_providers():
                 raise UnclaimedToolError(
@@ -425,7 +480,7 @@ class ToolProviderRegistry:
                     "Claim it on a provider plugin, or reintroduce in-process with a kind: local overlay."
                 )
             raise UnclaimedToolError(f"Tool {tool_name!r} is not registered with any provider")
-        from mas.runtime.engine.tool_workers import arun_sync_tool, provider_ctx
+        from mas.runtime.driver.placement import arun_sync_tool, provider_ctx
 
         acall = getattr(route.handler, "acall_tool", None)
         if callable(acall):

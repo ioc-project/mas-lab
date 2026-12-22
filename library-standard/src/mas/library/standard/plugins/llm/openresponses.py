@@ -17,6 +17,9 @@ import json
 import logging
 from typing import Any, Callable
 
+from mas.library.standard.lib.llm.reasoning import ReasoningSettings, sanitize_assistant_message
+from mas.library.standard.lib.llm.request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
+from mas.library.standard.lib.llm.sse import sse_event
 from mas.library.standard.plugins.llm.http_protocol import (
     HttpLlmProtocol,
     araise_for_status,
@@ -29,8 +32,6 @@ from mas.library.standard.plugins.llm.media import openresponses_text, openrespo
 from mas.library.standard.plugins.llm.structured import apply_structured_result, schema_from_format
 from mas.library.standard.plugins.llm.thinking import thinking_off, wants_thinking
 from mas.runtime.contracts.content_types import MediaStore, has_media
-from mas.runtime.engine.llm_reasoning import ReasoningSettings, sanitize_assistant_message
-from mas.runtime.engine.llm_request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.reliability.classify import provider_failure
 from mas.runtime.secrets.ref import SecretRef
@@ -149,7 +150,7 @@ class OpenResponsesLLMProvider(HttpLlmProtocol):
             ) as resp:
                 await araise_for_status(resp)
                 async for raw_line in resp.aiter_lines():
-                    event = _sse_event(raw_line)
+                    event = sse_event(raw_line)
                     if not event:
                         continue
                     kind = str(event.get("type") or "")
@@ -375,17 +376,3 @@ def _response_error(err: dict[str, Any]) -> ClassifiedFailure:
 def _stream_error(event: dict[str, Any]) -> ClassifiedFailure:
     """An in-stream ``error`` event: the HTTP status was 200, the answer is not usable."""
     return _response_error(event.get("error") if isinstance(event.get("error"), dict) else event)
-
-
-def _sse_event(raw_line: Any) -> dict[str, Any] | None:
-    line = raw_line if isinstance(raw_line, str) else raw_line.decode("utf-8", "replace")
-    if not line.startswith("data:"):
-        return None
-    data_str = line[len("data:") :].strip()
-    if not data_str or data_str == "[DONE]":
-        return None
-    try:
-        event = json.loads(data_str)
-    except (TypeError, ValueError):
-        return None
-    return event if isinstance(event, dict) else None

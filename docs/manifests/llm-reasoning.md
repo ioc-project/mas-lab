@@ -221,8 +221,8 @@ A design pattern that wants a higher effort for its planning step declares the p
 and changes it through its own handle, which can change nothing else:
 
 ```python
-control = ctx.plugin_control("design_pattern", "plan_then_act")
-control.set_spec_values(ctx.session_id, changes={".agent.spec.models[main].reasoning.effort": "high"}, reason="plan step")
+control = ctx.handles.plugin_control("design_pattern", "plan_then_act")
+control.set_spec_values(ctx.handles.session_id, changes={".agent.spec.models[main].reasoning.effort": "high"}, reason="plan step")
 ```
 
 - The new value applies from the **next** model call. A call in progress finishes with the value it started with.

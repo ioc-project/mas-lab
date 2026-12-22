@@ -10,7 +10,7 @@ import pytest
 from mas.library.standard.lib.identity import holders
 from mas.library.standard.plugins.identity import layer as layer_module
 from mas.library.standard.plugins.identity.layer import IdentityLayer
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from wiring_builders import key_ref
 
 PARAMS = {"key": key_ref("k" * 16), "subject": "alice"}

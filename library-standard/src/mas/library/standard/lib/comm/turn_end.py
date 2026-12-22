@@ -4,7 +4,7 @@
 
 A turn has at most one termination: a ``reply``, a delegation's answer, or a ``send`` with the end marker. Its id is
 made from trace, agent and turn number, so a replayed turn sends once. The contract of a ``turn_end`` plugin, which
-names the call a turn with no termination makes, is ``mas.runtime.boundary.turn_end``.
+names the call a turn with no termination makes, is ``mas.runtime.contracts.turn_end``.
 """
 
 from __future__ import annotations
@@ -15,14 +15,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mas.library.standard.lib.comm.activation import ACTIVE, IDLE
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
-from mas.runtime.boundary.send_api import AddressView
-from mas.runtime.boundary.turn_end import EndCall, TurnEndError
+from mas.library.standard.lib.comm.host_rules import send_verdict
+from mas.runtime.contracts.agent_comm import AgentCommError
+from mas.runtime.contracts.send_api import AddressView
+from mas.runtime.contracts.turn_end import EndCall, TurnEndError
 
 # How a turn ended, besides the contract's ``no_send`` and ``error``: a termination to the user or a delegation's
 # answer, or a termination to an agent or no one.
 REPLY = "reply"
-SENT = "send"
 # The receive API of an agent with a ``turn_end`` that names none: its turns run in the inbox, one per message.
 RECEIVE_API = {"type": "inbox", "params": {"merge": "per_message"}}
 
@@ -70,15 +70,16 @@ def check_end(sender: str, recipient: str, headers: Mapping[str, str] | None) ->
     if log is None or log.agent != sender:
         return False
     ends = END_HEADER in (headers or {})
-    if ends and log.delegated:
-        raise AgentCommError("this turn answers the agent that delegated it: it cannot end by a send")
-    if log.state == ACTIVE:
-        return False
     again = next((item for item in log.replay if item[0] == recipient), None) if ends else None
-    if again is None:
+    verdict = send_verdict(ends=ends, delegated=log.delegated, ended=log.state == IDLE, again=again is not None)
+    if verdict == "refuse_delegated":
+        raise AgentCommError("this turn answers the agent that delegated it: it cannot end by a send")
+    if verdict == "refuse_ended":
         raise AgentCommError("this turn already ended: it passed its token and sends nothing more")
-    log.replay.remove(again)
-    return True
+    if verdict == "repeat":
+        log.replay.remove(again)
+        return True
+    return False
 
 
 def note_end(sender: str, recipient: str, intent: str, message_id: str, headers: Mapping[str, str] | None) -> None:
@@ -105,7 +106,7 @@ def answers_user(call: EndCall) -> bool:
     """True when ``call`` answers the user (``reply``, or a send to a user address): in a turn the user started, that
     answer is already the turn's result."""
     from mas.library.standard.plugins.send_api.builtin import DelegateTo, Reply, Send, is_user_address
-    from mas.runtime.boundary.send_api import SENDER
+    from mas.runtime.contracts.send_api import SENDER
 
     api = next((a for a in (DelegateTo(), Send(), Reply()) if a.owns(call.name)), None)
     made = api.resolve(call.name, {"message": "-", **call.args}) if api is not None else None
@@ -121,7 +122,7 @@ def check_call(
     round to the agent, through agents that each reach one other, when the request is not ``bounded``. Raises
     :class:`TurnEndError`."""
     from mas.library.standard.plugins.send_api.builtin import Reply, is_user_address
-    from mas.runtime.boundary.send_api import ONLY, SENDER, SendApiError, build_send_api
+    from mas.runtime.contracts.send_api import ONLY, SENDER, SendApiError, build_send_api
 
     try:
         apis = [*build_send_api(spec), Reply()]

@@ -8,7 +8,7 @@ import pytest
 from mas.library.standard.plugins.governance.no_undeclared_tool import NoUndeclaredToolPlugin
 from mas.library.standard.plugins.governance.retry_on_error import RetryOnErrorPlugin
 from mas.library.standard.plugins.governance.sample import SampleGovernancePlugin
-from mas.runtime.kernel.bus import Failed, JudgeEgress
+from mas.runtime.edge.bus import Failed, JudgeEgress
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.testkit.contracts import bus_executor as executor

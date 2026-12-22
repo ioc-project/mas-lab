@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from mas.lab.evaluation.eval_contract import EvalContract
-from mas.runtime.trace_io import TraceWriter
+from mas.library.standard.lib.observability.trace_io import TraceWriter
 
 
 class _Recorder(EvalContract):

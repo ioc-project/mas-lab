@@ -34,7 +34,7 @@ import tempfile
 from pathlib import Path
 
 import yaml
-from mas.runtime.trace_io import read_trace_text
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 
 REPO = Path(__file__).resolve().parents[1]
 WRITE = REPO / "tests" / "fixtures" / "llm-cache" / "ci-write.yaml"
@@ -235,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"benchmark failed while recording {label}", file=sys.stderr)
                 return rc
 
-        events_file = tmp / "hitl-events.jsonl"
+        events_file = tmp / "hitl-run" / "traces" / "events.jsonl"
         mas_ctl = Path(sys.executable).parent / "mas-ctl"
         print("  live tutorial HITL chat", flush=True)
         chat_env = _isolate(tmp / "hitl", refs=write_refs)
@@ -256,9 +256,8 @@ def main(argv: list[str] | None = None) -> int:
                 "overlays/tools.yaml",
                 "--control",
                 "controls/governance-hitl-auto-approve.yaml",
-                "--events",
-                "--events-file",
-                str(events_file),
+                "--run-dir",
+                str(events_file.parent.parent),
             ],
             cwd=T01,
             env=chat_env,

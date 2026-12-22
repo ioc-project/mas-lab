@@ -4,8 +4,8 @@
 
 from __future__ import annotations
 
+from mas.library.standard.lib.hitl.pending import HitlResolverRegistry
 from mas.library.standard.plugins.hitl.contracts import RegistryUserIOContract
-from mas.runtime.boundary.hitl.registry import HitlResolverRegistry
 
 
 def test_a_delivered_update_is_a_deep_copy_of_what_was_sent() -> None:

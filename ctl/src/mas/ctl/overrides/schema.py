@@ -30,14 +30,6 @@ def path_is_declared(schema: dict[str, Any], path: OverridePath, instance: Any |
     return bool(_nodes_at(schema, path, instance, root=schema))
 
 
-def path_may_create(target_kind: str, path: OverridePath, instance: Any | None = None) -> bool:
-    """True when missing keys along *path* may be created for *target_kind*."""
-    schema = load_target_schema(target_kind)
-    if schema is None:
-        return True
-    return path_is_declared(schema, path, instance)
-
-
 def assert_path_declared(
     schema: dict[str, Any] | None,
     path: OverridePath,

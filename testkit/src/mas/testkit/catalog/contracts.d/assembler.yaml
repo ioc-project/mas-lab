@@ -7,7 +7,7 @@ spec:
       machine: function
       slots: [{path: assembler, shape: one}]
       checks: assembler
-      kit: {module: assembler, subject: AssemblerSubject, kernel: [boundary/context, session]}
+      kit: {module: assembler, subject: AssemblerSubject, kernel: [contracts/context_assembly.py, session]}
       properties:
         - {id: sendable, class: safety, tier: sanity, severity: medium, composes: true, invariants: [AS-01, AS-09], statement: "The payload is a list of role and content messages a provider can take, every tool call paired with its one result, never empty; or the call is refused because the newest messages do not fit."}
         - {id: ends_with_user, class: safety, tier: contract, severity: medium, composes: true, invariants: [AS-02], statement: "The payload ends with the user's current message, whole and unchanged, whatever is dropped."}

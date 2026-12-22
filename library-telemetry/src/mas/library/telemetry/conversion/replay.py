@@ -16,9 +16,9 @@ import uuid
 from pathlib import Path
 from typing import Any, Dict
 
+from mas.library.standard.lib.observability.trace_io import open_trace
 from mas.library.telemetry.conversion.layers import ExportLayers
 from mas.library.telemetry.conversion.session import create_otel_export
-from mas.runtime.trace_io import open_trace
 
 logger = logging.getLogger(__name__)
 

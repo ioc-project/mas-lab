@@ -230,11 +230,11 @@ class Coupling:
         return out
 
     def api_problems(self, tables: Mapping[str, Machine] | None = None) -> list[str]:
-        """What is wrong with the API vocabulary (``mas.runtime.boundary.apis``) against the machines.
+        """What is wrong with the API vocabulary (``mas.runtime.contracts.apis``) against the machines.
 
         Every external input of a machine has exactly one owner: a plugin API that drives it, or the host alone (the
         clock, the lifecycle, a person). An API drives only inputs that exist, and no API drives a host-only input."""
-        from mas.runtime.boundary.apis import ALL, HOST_ONLY
+        from mas.runtime.contracts.apis import ALL, HOST_ONLY
 
         tables = dict(tables) if tables is not None else self.tables()
         inputs = {name: {i.name for i in table.inputs} for name, table in tables.items()}
@@ -392,19 +392,22 @@ def load_coupling(name_or_path: str | Path = "host") -> Coupling:
         path = COUPLINGS / f"{name_or_path}.yaml"
     data = safe_yaml_load(path.read_text(encoding="utf-8"), source=str(path))
     try:
-        return replace(from_dict(data), base=path.parent).assemble()
+        coupling = replace(from_dict(data), base=path.parent).assemble()
     except (ValueError, KeyError, TypeError) as exc:
         raise ValueError(f"{path}: {exc}") from exc
+    from mas.runtime.machines import checks
+
+    return checks.verify_coupling(coupling)
 
 
-def plugin_machine_file(module_file: str | Path) -> Path | None:
-    """Where a plugin ships its machine: ``<module>.machine.yaml`` next to ``<module>.py``, or ``machine.yaml`` in
-    the folder of a package. ``None`` when it ships none."""
+def plugin_machine_files(module_file: str | Path) -> list[Path]:
+    """Where a plugin ships its machines: ``<module>.machine.yaml`` next to ``<module>.py``, and in the folder of a
+    package ``machine.yaml`` and every ``*.machine.yaml``. Empty when it ships none."""
     module_file = Path(module_file)
-    candidates = [module_file.with_name(f"{module_file.stem}.machine.yaml")]
+    found = [module_file.with_name(f"{module_file.stem}.machine.yaml")]
     if module_file.name == "__init__.py":
-        candidates.insert(0, module_file.with_name("machine.yaml"))
-    return next((c for c in candidates if c.is_file()), None)
+        found += [module_file.with_name("machine.yaml"), *sorted(module_file.parent.glob("*.machine.yaml"))]
+    return sorted({p for p in found if p.is_file()})
 
 
 @dataclass(frozen=True)

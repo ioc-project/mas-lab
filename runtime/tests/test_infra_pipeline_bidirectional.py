@@ -11,7 +11,7 @@ from mas.library.standard.plugins.infra.llm_cache import (
     LlmCacheMiddleware,
     reset_llm_cache_replace_guard,
 )
-from mas.runtime.engine.infra_pipeline import (
+from mas.runtime.layers.pipeline import (
     BidirectionalPipelineEngine,
     PipedLLMProvider,
     apply_middleware,
@@ -108,7 +108,7 @@ def test_write_mode_append_keeps_existing_keys(tmp_path):
 async def test_bidirectional_engine_backward_reply_passthrough():
     echo = _EchoEngine()
     inner = LlmCacheMiddleware(inner=echo, allow_read=False, allow_write=False)
-    facade = BidirectionalPipelineEngine(inner=inner, pipeline_steps=[])
+    facade = BidirectionalPipelineEngine(inner=inner)
     io = InvokeEngineIo(correlation_id=2, op="LLM_CALL")
     ret = await facade.ainvoke(io)
     assert ret.text == "live-response-1"
@@ -180,7 +180,7 @@ async def test_llm_cache_caches_post_tool_preview(tmp_path):
 
 def test_live_engine_keeps_tool_setters_with_pipeline() -> None:
     """Callers talk to LiveLlmEngine; cache is a step, not a disguise."""
-    from mas.runtime.engine.llm_live import LiveLlmEngine
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
 
     engine = LiveLlmEngine(manifest=None, use_cache=False, llm_provider=_StubProvider())
     engine.install_infra_pipeline(
@@ -192,20 +192,6 @@ def test_live_engine_keeps_tool_setters_with_pipeline() -> None:
     assert engine._pending_tool == "web-search"
     assert type(engine) is LiveLlmEngine
     assert "__getattr__" not in LiveLlmEngine.__dict__
-
-
-def test_infra_has_cache_step_ignores_scheduler() -> None:
-    from mas.runtime.engine.infra_pipeline import infra_has_cache_step
-
-    assert infra_has_cache_step([{"layer": "llm_scheduler", "params": {}}]) is False
-    assert infra_has_cache_step([{"layer": "llm_cache", "params": {}}]) is True
-    assert (
-        infra_has_cache_step(
-            [],
-            {"arm": {"pipeline": [{"layer": "llm_cache", "params": {}}]}},
-        )
-        is True
-    )
 
 
 def test_split_pipeline_layers_keeps_cache_common() -> None:
@@ -295,7 +281,7 @@ def test_wrap_llm_provider_pipeline_empty_returns_inner() -> None:
 async def test_legacy_middleware_cache_hits_with_one_leaf(tmp_path) -> None:
     import json
 
-    from mas.runtime.engine.llm_cache import bind_route_cache_key, legacy_preview_cache_key
+    from mas.library.standard.lib.llm.cache import bind_route_cache_key, legacy_preview_cache_key
 
     cache_path = tmp_path / "cache.json"
     preview = "same-prompt"
@@ -317,7 +303,7 @@ async def test_legacy_middleware_cache_hits_with_one_leaf(tmp_path) -> None:
 async def test_legacy_middleware_cache_misses_with_several_leaves(tmp_path) -> None:
     import json
 
-    from mas.runtime.engine.llm_cache import legacy_preview_cache_key
+    from mas.library.standard.lib.llm.cache import legacy_preview_cache_key
 
     cache_path = tmp_path / "cache.json"
     preview = "same-prompt"

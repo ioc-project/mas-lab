@@ -9,14 +9,14 @@ from pathlib import Path
 from typing import Any, Callable
 
 from mas.ctl.executor.engine_tool_context import MaterializedEngineToolContext
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
+from mas.library.standard.plugins.system_tools.spawn_ledger import SpawnLedger
 from mas.library.standard.plugins.tools.containment import containment_roots, resolve_under_roots
-from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
-from mas.runtime.boundary.engine_tools import gated_engine_tool_context
+from mas.runtime.contracts.engine_tools import gated_engine_tool_context
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.tools import SPAWN_SUBAGENT_TOOL, spawn_subagent_params
 from mas.runtime.registry import get_registry
 from mas.runtime.secrets import load_checked_document
-from mas.runtime.system_plugins.spawn_ledger import SpawnLedger
+from mas.runtime.system_plugins.grants import SPAWN_SUBAGENT_TOOL, spawn_subagent_params
 
 
 def _resolve_engine_tool_class(name: str) -> type:
@@ -31,10 +31,7 @@ def subagents_state_from_engine(engine: Any) -> Any | None:
     """The bind state of the granted orchestration plugin on this engine, if any."""
     if engine is None:
         return None
-    from mas.runtime.engine.leaf import leaf_engine
-
-    leaf = leaf_engine(engine)
-    provider = getattr(leaf, "tool_provider", None)
+    provider = getattr(engine, "tool_provider", None)
     getter = getattr(provider, "system_plugins", None)
     bound = getter() if callable(getter) else None
     state = bound.state_for_capability("orchestration") if bound is not None else None
@@ -158,12 +155,10 @@ def _adapt_instance_factory(
 
 def spawner_of(engine: Any) -> Any | None:
     """The spawner contract that keeps this engine's subagents, if it has one."""
-    from mas.runtime.engine.leaf import leaf_engine
-
     if engine is None:
         return None
     spawner = getattr(subagents_state_from_engine(engine), "spawner", None)
-    for contract in () if spawner is not None else getattr(leaf_engine(engine), "engine_tool_contracts", ()) or ():
+    for contract in () if spawner is not None else getattr(engine, "engine_tool_contracts", ()) or ():
         if callable(getattr(contract, "live_addresses", None)):
             spawner = contract
     return spawner if callable(getattr(spawner, "live_addresses", None)) else None
@@ -171,12 +166,10 @@ def spawner_of(engine: Any) -> Any | None:
 
 def link_live_subagents(engine: Any, spawner: Any | None = None) -> None:
     """Let the engine's send tool see the subagents this agent keeps alive, as addresses of its view."""
-    from mas.runtime.engine.leaf import leaf_engine
-
     if engine is None:
         return
     spawner = spawner or spawner_of(engine)
-    send = getattr(leaf_engine(engine), "delegation", None)
+    send = getattr(engine, "delegation", None)
     if spawner is not None and send is not None:
         send.live = spawner.live_addresses
         send.live_groups = spawner.live_groups
@@ -246,9 +239,7 @@ def _wire_subagent_spawning(
     if materialized is not None:
         materialized._subagent_spawn_ledger = ledger
 
-    from mas.runtime.engine.leaf import leaf_engine
-
-    leaf = leaf_engine(engine)
+    leaf = engine
     if state is not None:
         # the granted subagents plugin owns the call: hand it the spawner, add no second contract
         existing = state.spawner

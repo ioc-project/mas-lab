@@ -20,11 +20,11 @@ from mas.library.standard.lib.comm.text import safe_text
 from mas.library.standard.lib.stack import AuthorizableTransport, Envelope, Layer, SessionHook
 from mas.library.standard.lib.tls import resolve_ssl_verify
 from mas.runtime.aio import LoopCache, new_thread
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
+from mas.runtime.http_timeout import http_timeout
 from mas.runtime.secrets import is_loopback_host
 from mas.runtime.secrets.transport import reveal_headers_for
 from mas.runtime.secrets.url import has_unsafe_chars, origin
-from mas.runtime.transport.http_timeout import http_timeout
 
 from library_ioa.utils.http_headers import sendable
 
@@ -165,7 +165,7 @@ class HttpCallTransport(AuthorizableTransport):
         self._header_refs = dict(headers or {})
         check_http_header_secrets(self._header_refs)
         _check_header_names(self._header_refs)
-        # Unset: the transport budget of mas.runtime.transport.http_timeout (30 s connect, 300 s read).
+        # Unset: the transport budget of mas.runtime.http_timeout (30 s connect, 300 s read).
         self.timeout = float(timeout) if timeout is not None else None
         scheme, host, _port = origin(self.url)
         if bool(dev) and scheme == "https" and is_loopback_host(host):

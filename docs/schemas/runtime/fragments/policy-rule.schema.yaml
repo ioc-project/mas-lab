@@ -24,24 +24,12 @@ properties:
     properties:
       "on":
         type: string
-        enum:
-          - tool_input
-          - tool_output
-          - llm_output
-          - delegation_output
-          - budget_threshold
-          - event
-          - tool_failure_streak
+        enum: [tool_input]
       tool:
         type: string
       condition:
         type: string
       evaluation:
-        type: string
-      threshold:
-        type: integer
-        minimum: 1
-      reset_on:
         type: string
   params:
     type: object

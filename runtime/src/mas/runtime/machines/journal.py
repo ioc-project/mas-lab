@@ -3,8 +3,9 @@
 """The effect behind the journal table (``journal.machine.yaml``): append one line to the store the agent was given.
 
 A line is a JSON object: ``seq`` (its place in the journal), ``kind`` (``intent`` for a call about to leave, ``result``
-for what came back), the tool, its arguments and, for a result, whether it succeeded. The arguments are what a replay
-needs, so they are written as they are: a journal of an agent that handles secrets is as private as the secrets.
+for what came back), the tool, its arguments and, for a result, whether it succeeded and, when the call went through
+a route table, the route that ran it (``route``) and the table's ``version`` (``route_table``). The arguments are what a
+replay needs, so they are written as they are: a journal of an agent that handles secrets is as private as the secrets.
 
 The store is a service of the policy set (``PolicySet(..., services={"journal": FileJournal(path)})``), so two agents
 never share a journal by accident and a test gives its own. A store is anything with ``append(line) -> bool``; a
@@ -65,6 +66,8 @@ def append(ctx: Any) -> str:
     }
     if "ok" in facts:
         line["ok"] = bool(facts["ok"])
+    if facts.get("route"):  # which route ran the call, and the version of the route table, so a replay can check it
+        line["route"], line["route_table"] = facts["route"], facts.get("route_table", "")
     try:
         return "acked" if store is not None and store.append(line) else "failed"
     except Exception:  # a store that raises is a store that failed

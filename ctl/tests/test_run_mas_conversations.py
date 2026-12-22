@@ -15,7 +15,7 @@ from mas.ctl.infra.identities import agency_ids
 from mas.ctl.session.engine_factory import EngineSelection
 from mas.ctl.session.exposure import close_exposures, start_materialized_exposures
 from mas.ctl.session.params_sidecar import params_from_mas_config
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 
 AGENT = """apiVersion: mas/v1
 kind: Agent
@@ -81,7 +81,7 @@ def test_run_mas_listener_opens_a_fresh_copy_per_context_id(tmp_path):
         )
         result.resolved_infra = bind_session(result.resolved_infra, {}, agent_ids=agency_ids(result.mas_config))
         result.resolved_infra.applications = {
-            "solo": {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9001"}
+            "solo": {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9001"}
         }
         args = _EntrySession(
             entry="solo",

@@ -122,3 +122,31 @@ def test_an_effect_nobody_registered_is_refused_when_the_table_is_added() -> Non
     text = TABLE.read_text().replace("journal.append", "journal.nonexistent")
     with pytest.raises(ValueError, match="not registered"):
         PolicySet([spec.loads(text)])
+
+
+class Routed(ScriptedModel):
+    """A model whose tool results carry the route stamp the tool router adds."""
+
+    async def ainvoke(self, io):
+        ret = await super().ainvoke(io)
+        if io.op == "LLM_CALL":
+            return ret
+        stamp = {"layer": "route", "route": "search", "version": "v1"}
+        return ret.model_copy(update={"cache_events": [stamp]})
+
+
+def test_the_result_line_says_which_route_ran_the_call_and_the_table_version(tmp_path: Path) -> None:
+    store = FileJournal(tmp_path / "journal.jsonl")
+    inst = RuntimeInstance.from_parts(engine=Routed([("lookup", {"id": 7})]))
+    inst.kernel.add_policy(spec.load_file(TABLE), journal=store)
+    inst.run_user_text("look up 7")
+    intent, result = store.lines()
+    assert "route" not in intent
+    assert (result["route"], result["route_table"]) == ("search", "v1")
+
+
+def test_a_result_with_no_route_stamp_has_no_route_in_its_line(tmp_path: Path) -> None:
+    store = FileJournal(tmp_path / "journal.jsonl")
+    inst, _model = agent(store, [("lookup", {"id": 7})])
+    inst.run_user_text("look up 7")
+    assert "route" not in store.lines()[1]

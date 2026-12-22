@@ -14,11 +14,10 @@ from mas.ctl.session.observability import (
     obs_config_to_binding,
     setup_instance_obs,
     setup_observability,
-    setup_observability_from_binding,
     setup_shared_obs,
 )
-from mas.runtime.boundary.obs.binding import ObservabilityBinding
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
+from mas.runtime.driver.obs_tap import ObservabilityOperator
+from mas.runtime.spec.obs import ObservabilityBinding
 
 
 @dataclass
@@ -116,10 +115,10 @@ def test_release_unbinds_the_transport_sink(tmp_path: Path) -> None:
     cfg = ObservabilityConfig(enabled=True, plugins=["native"], agent_id="planner")
     first = setup_instance_obs(inst, cfg, base_dir=tmp_path)
     assert first is not None
-    assert first.plugins[0] in emit._fanout._sinks  # noqa: SLF001
+    assert first.plugins[0] in emit.bound_sinks()
     shared, scoped = partition_instances_by_observability({"planner": inst})
     assert "planner" in shared and not scoped
-    assert first.plugins[0] not in emit._fanout._sinks  # noqa: SLF001
+    assert first.plugins[0] not in emit.bound_sinks()
     first.close()
     emit.reset()
 
@@ -140,17 +139,3 @@ def test_setup_observability_reuses_existing_plugin_set(tmp_path: Path) -> None:
     assert rec is not None
     assert rec.plugin_set is first
     first.close()
-
-
-def test_setup_observability_from_binding_reuses_existing_set(tmp_path: Path) -> None:
-    inst = _FakeInstance()
-    binding = ObservabilityBinding(plugins=["native"])
-    rec = setup_observability_from_binding(inst, binding, base_dir=tmp_path, agent_id="planner")
-    assert rec is not None
-    assert inst.obs_plugin_set is rec.plugin_set
-    rec.plugin_set.close()
-
-
-def test_setup_observability_from_binding_empty_plugins_returns_none(tmp_path: Path) -> None:
-    rec = setup_observability_from_binding(_FakeInstance(), ObservabilityBinding(plugins=[]), base_dir=tmp_path)
-    assert rec is None

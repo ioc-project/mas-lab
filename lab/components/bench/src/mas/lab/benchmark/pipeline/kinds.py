@@ -34,24 +34,3 @@ def is_control_kind(kind: str) -> bool:
 
 def is_lifecycle_kind(kind: str) -> bool:
     return str(kind or "").startswith(LIFECYCLE_PREFIX)
-
-
-def is_artifact_kind(kind: str) -> bool:
-    return str(kind or "").startswith(ARTIFACT_PREFIX)
-
-
-def is_native_export_kind(kind: str) -> bool:
-    """Kinds that belong in traces/events.jsonl (native export, not envelope-only)."""
-    from mas.library.standard.lib.observability.emit.jsonl import envelope_only_kind
-
-    text = str(kind or "")
-    return bool(text) and not envelope_only_kind(text)
-
-
-def reserved_kind(kind: str) -> bool:
-    return (
-        is_control_kind(kind)
-        or is_lifecycle_kind(kind)
-        or is_artifact_kind(kind)
-        or str(kind or "").startswith(SCOPE_PREFIX)
-    )

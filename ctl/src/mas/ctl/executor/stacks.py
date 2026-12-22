@@ -28,8 +28,8 @@ from mas.library.standard.lib.comm.message import message_envelope
 from mas.library.standard.lib.comm.receive_host import trace_of
 from mas.library.standard.lib.stack import StackHandle
 from mas.library.standard.lib.stack.handle import RunTurnFn
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, current_session, inbound_send
-from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
+from mas.runtime.contracts.agent_comm import AgentCommError, current_session, inbound_send
+from mas.runtime.registry.agent_comm_routes import AgentCommRoute
 
 logger = logging.getLogger(__name__)
 

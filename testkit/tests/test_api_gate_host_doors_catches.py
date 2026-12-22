@@ -18,8 +18,8 @@ from typing import Any
 import pytest
 from mas.library.standard.plugins.hitl.contracts import AutoResolveHitlContract, RegistryHitlContract
 from mas.library.standard.plugins.loop.stdio_harness import StdioHarnessLoop
-from mas.runtime.boundary.host_doors import api_for
-from mas.runtime.boundary.loop import LoopReply, LoopTask
+from mas.runtime.contracts.agent_loop import LoopReply, LoopTask
+from mas.runtime.doors import api_for
 from mas.testkit.contracts import agent_loop as al
 from mas.testkit.contracts import hitl_contract as hc
 from mas.testkit.contracts import observability as ob
@@ -178,7 +178,7 @@ def test_an_exporter_that_sends_around_the_door_is_red() -> None:
 
 
 def test_the_door_of_a_class_that_declares_nothing_refuses() -> None:
-    from mas.runtime.boundary.apis import ApiNotDeclared
+    from mas.runtime.contracts.apis import ApiNotDeclared
 
     api = api_for("agent_loop", _Good, "stdio-harness")
     with pytest.raises(ApiNotDeclared) as err:

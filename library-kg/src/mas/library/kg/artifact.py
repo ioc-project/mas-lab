@@ -95,6 +95,11 @@ class KGArtifact:
         )
 
     @classmethod
+    def coerce(cls, inp: "KGArtifact | str | Path") -> "KGArtifact":
+        """An artifact as it is, or the one a ``kg.jsonld`` path holds."""
+        return inp if isinstance(inp, cls) else cls.from_file(inp)
+
+    @classmethod
     def from_file(cls, path: str | Path) -> "KGArtifact":
         """Load a ``KGArtifact`` from ``kg.jsonld`` on disk."""
         p = Path(path).expanduser().resolve()

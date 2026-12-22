@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """The carried-state conformance kit: CS-1 to CS-9, on the contract, for any implementation of it.
 
-The kit speaks to the two halves of the contract (``mas.runtime.boundary.agentcomm.carried``): a ``Sender`` and a
+The kit speaks to the two halves of the contract (``mas.runtime.contracts.carried``): a ``Sender`` and a
 ``Receiver``. It knows no protocol: a binding (A2A or another) is checked by handing the kit the two halves it uses, so
 the same eight properties hold for every binding. The subject is an object with two attributes, ``Sender`` and
 ``Receiver``, that build a half (the reference implementation is :class:`ReferenceSubject`). Time is moved by hand.
@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from mas.runtime.boundary.agentcomm.carried import (
+from mas.runtime.contracts.carried import (
     CarriedRefusal,
     Declaration,
     Field,
@@ -240,7 +240,7 @@ def value_free(subject: Any) -> None:
     "a value: what a sender sealed is what the receiver admitted, so a chain of delegations can be followed.",
 )
 def chain_followed(subject: Any) -> None:
-    from mas.runtime.boundary.agentcomm.protocol import bound_span, bound_trace
+    from mas.runtime.contracts.agent_comm import bound_span, bound_trace
 
     w = World(subject)
     profile = w.settle()

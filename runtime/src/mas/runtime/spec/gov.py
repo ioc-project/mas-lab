@@ -9,9 +9,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-
-class SpecBindingError(ValueError):
-    """Agent spec governance binding violates v2 contract."""
+from mas.runtime.spec.obs import SpecBindingError
 
 
 @dataclass(frozen=True)
@@ -159,18 +157,15 @@ def build_kernel_config(
     """Instantiate governance plugins and build a KernelConfig from a GovernanceBinding.
 
     The only function that turns a GovernanceBinding into instantiated
-    governance plugins — mirrors mas.runtime.boundary.obs.plugins's role for
+    governance plugins — mirrors mas.runtime.driver.obs_sinks's role for
     observability. ctl/session/manifest_config.py::kernel_config_from_manifest
     (deprecated) delegates here rather than duplicating plugin resolution.
     """
     from mas.runtime.agent_defaults import default_pattern_plugin_id
-    from mas.runtime.boundary.gov.filter import GovTransitionFilter
-    from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
-    from mas.runtime.boundary.gov.plugin import GovernancePlugin, GovernancePluginChain
-    from mas.runtime.boundary.gov.policy_engine import GovernancePolicyEngine
+    from mas.runtime.contracts.governance import GovernancePlugin, GovTransitionFilter
+    from mas.runtime.edge.gov_chain import GovernancePluginChain, RegisteredIngressPlugin, ingress_hitl_rule
     from mas.runtime.kernel.config import KernelConfig
     from mas.runtime.registry import get_registry
-    from mas.runtime.schema.governance import GovIngressProfile, GovPolicyProfile
 
     def _instantiate(name: str, cfg: dict[str, Any]) -> GovernancePlugin | None:
         """Resolve *name* to a registered governance plugin class and build it.
@@ -184,19 +179,6 @@ def build_kernel_config(
             raise SpecBindingError(f"governance plugin {name!r} is not registered as a governance plugin")
         plugin_cls = variant.load_class()
         return plugin_cls(**constructor_kwargs(plugin_cls, cfg))
-
-    def _ingress_entry_for(plugin: GovernancePlugin, *, priority: int = 0) -> Any | None:
-        # Ingress (tool-result) participation is opt-in and duck-typed via
-        # .config.hitl_on_tool_result, not tied to any specific plugin class.
-        plugin_cfg = getattr(plugin, "config", None)
-        if plugin_cfg is not None and getattr(plugin_cfg, "hitl_on_tool_result", False):
-            return RegisteredIngressPlugin(
-                plugin=plugin,
-                filter=GovTransitionFilter(hook="ingress", response_kind=("TOOL_RESULT",)),
-                chain="stop",
-                priority=priority,
-            )
-        return None
 
     def _ingress_sort_key(entry: RegisteredIngressPlugin) -> tuple[int, str]:
         name = getattr(entry.plugin, "plugin_id", None) or type(entry.plugin).__name__
@@ -217,7 +199,7 @@ def build_kernel_config(
         plugin = _instantiate(name, plugin_cfg)
         if plugin is not None:
             egress_plugins.append(plugin)
-            entry = _ingress_entry_for(plugin, priority=priority)
+            entry = ingress_hitl_rule(plugin, plugin_cfg, priority=priority)
             if entry is not None:
                 ingress_entries.append(entry)
 
@@ -242,10 +224,7 @@ def build_kernel_config(
             kwargs["admission_plugins"] = (_instantiate("budget", {**ceilings, "on_exceeded": "respond"}),)
         except SpecBindingError as exc:
             raise SpecBindingError("spec.budget requires the budget@v1 governance plugin; it is not installed") from exc
-    if isinstance(binding.gov_policy_profile, str):
-        kwargs["gov_policy_profile"] = GovPolicyProfile(binding.gov_policy_profile)
     for key, value in (
-        ("gov_block_destructive", binding.gov_block_destructive),
         ("gov_trigger_destructive", binding.gov_trigger_destructive),
         ("hitl_on_tool", binding.hitl_on_tool),
         ("hitl_on_tool_result", binding.hitl_on_tool_result),
@@ -257,8 +236,6 @@ def build_kernel_config(
     ):
         if value is not None:
             kwargs[key] = value
-    if isinstance(binding.gov_ingress_profile, str):
-        kwargs["gov_ingress_profile"] = GovIngressProfile(binding.gov_ingress_profile)
 
     recovery_entry: RegisteredIngressPlugin | None = None
     if binding.error_recovery_plugin:
@@ -282,13 +259,9 @@ def build_kernel_config(
             priority=plugin_priority(plugin_cfg),
         )
 
-    if binding.policies:
-        from mas.runtime.boundary.gov.policy_engine import PolicyParseError
-
-        try:
-            kwargs["policy_engine"] = GovernancePolicyEngine.from_yaml({"policies": binding.policies})
-        except PolicyParseError as exc:
-            raise SpecBindingError(f"spec.governance: {exc}") from exc
+    default_policy = _default_policy(binding, _instantiate)
+    if default_policy is not None and not egress_plugins:
+        kwargs["egress_governance_plugin"] = default_policy
 
     # Extend the ingress chain with explicitly declared ingress-only plugins.
     # Same-transition order is priority (higher first), not recovery-first.
@@ -317,11 +290,40 @@ def build_kernel_config(
             )
         )
     chain.sort(key=_ingress_sort_key)
+    if default_policy is not None:
+        # The last rule of the ingress chain: the return no other plugin took is judged by the default policy.
+        chain.append(RegisteredIngressPlugin(plugin=default_policy, chain="stop"))
     if chain:
         kwargs["ingress_governance_plugins"] = chain
 
     # parallel_tool_calls is not part of GovernanceBinding; caller sets via RuntimeEngine
     return KernelConfig(**kwargs)
+
+
+_POLICY_KEYS = ("gov_policy_profile", "gov_block_destructive", "gov_ingress_profile", "hitl_on_tool")
+
+
+def _default_policy(binding: GovernanceBinding, instantiate: Any) -> Any | None:
+    """The default governance policy of this spec: the plugin the registry names under ``governance_policy``, made from
+    the flat keys of ``spec.governance`` (the same ``setdefault`` rule as the rest of the binding). It is the only
+    egress rule of a spec that lists no governance plugin, and the last rule of the ingress chain.
+
+    ``None`` when no library provides it and the spec asks nothing of it.
+    """
+    from mas.runtime.registry import get_registry
+
+    params = {key: getattr(binding, key) for key in _POLICY_KEYS if getattr(binding, key) is not None}
+    if binding.policies:
+        params["policies"] = binding.policies
+    name = get_registry().default_for("governance_policy")
+    if not name or get_registry().resolve_by_type("governance", name) is None:
+        if params:
+            raise SpecBindingError(
+                f"spec.governance sets {', '.join(sorted(params))}, which the default governance policy answers; "
+                "no library provides it (install mas-library-standard)"
+            )
+        return None
+    return instantiate(name, params)
 
 
 _BUDGET_KEYS = ("max_llm_calls", "max_tool_calls")

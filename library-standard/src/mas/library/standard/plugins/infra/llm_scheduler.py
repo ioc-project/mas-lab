@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -16,8 +15,10 @@ from mas.library.standard.lib.llm_scheduler import (
     release,
 )
 from mas.library.standard.lib.stack.call import LayerLifecycle
-from mas.runtime.engine.ainvoke import ainvoke_call, apreview_call
-from mas.runtime.engine.call_kinds import call_kind_matches
+from mas.runtime.contracts.engine import ainvoke_call, apreview_call
+from mas.runtime.driver.executors import clock
+from mas.runtime.layers.call_kinds import call_kind_matches
+from mas.runtime.reliability.tables import step
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
 
@@ -124,35 +125,33 @@ class LlmSchedulerMiddleware(LayerLifecycle):
         return replace(pol, max_in_flight=cap)
 
     async def _wait_if_paused(self) -> None:
-        import asyncio
-
-        while self._paused_until > time.monotonic():
-            await asyncio.sleep(min(0.05, self._paused_until - time.monotonic()))
+        while self._paused_until > clock.monotonic():
+            await clock.asleep(min(0.05, self._paused_until - clock.monotonic()))
         if self._paused_until:
             self._paused_until = 0.0
-            self._streak = 0
+            self._streak, _ = step("pace", self._streak, "resume", self.breaker_streak, 0)
             if self._effective <= 0:
                 self._effective = max(1, self.min_in_flight)
 
     def observe(self, *, refused: bool) -> None:
-        """Lower in-flight on a refusal; raise it while calls stay clean."""
+        """Lower in-flight on a refusal; raise it while calls stay clean (the table ``pace`` says which)."""
         pol = self.policy
         if pol is None or pol.max_in_flight <= 0:
             return
-        now = time.monotonic()
-        if now < self._paused_until:
+        now = clock.monotonic()
+        cooling = 1 if now < self._paused_until else 0
+        self._streak, out = step("pace", self._streak, "refused" if refused else "clean", self.breaker_streak, cooling)
+        if out == "ignore":
             return
-        if refused:
-            self._streak += 1
-            lowered = int(self._effective / self.decrease) if self.decrease else self.min_in_flight
-            self._effective = max(self.min_in_flight, lowered)
-            if self._streak >= self.breaker_streak:
-                self._paused_until = now + self.cooldown_s
-                self._effective = 0
+        if out == "raise":
+            current = self._effective if self._effective > 0 else max(1, self.min_in_flight)
+            self._effective = min(pol.max_in_flight, current + self.increase)
             return
-        self._streak = 0
-        current = self._effective if self._effective > 0 else max(1, self.min_in_flight)
-        self._effective = min(pol.max_in_flight, current + self.increase)
+        lowered = int(self._effective / self.decrease) if self.decrease else self.min_in_flight
+        self._effective = max(self.min_in_flight, lowered)
+        if out == "pause":
+            self._paused_until = now + self.cooldown_s
+            self._effective = 0
 
     async def aexchange_preview(self, op: str, *, correlation_id: int = 0) -> str:
         pol = self.policy

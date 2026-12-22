@@ -9,6 +9,7 @@ import time
 
 import pytest
 from mas.runtime.driver.driver import DriverTrace, KernelDriver
+from mas.runtime.driver.executors.calls import Tool
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
@@ -65,7 +66,7 @@ async def test_adispatch_engine_batch_runs_tool_calls_concurrently():
     for cid in (1, 2):  # the kernel registers a call's wait when it authorizes it
         q.apply("calls", "register", cid=cid, kind="TOOL", op="TOOL_CALL")
     started = time.monotonic()
-    results = await driver._adispatch_engine_batch(_batch(), DriverTrace())
+    results = await Tool().run(driver, DriverTrace(), _batch())
     elapsed = time.monotonic() - started
     assert [ret.text for ret in results] == ["tool-1", "tool-2"]
     assert engine.max_in_flight == 2

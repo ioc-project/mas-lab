@@ -8,14 +8,14 @@ from typing import Any
 
 import pytest
 from mas.library.standard.plugins.layers.circuit_breaker import CircuitBreakerLayer
-from mas.runtime.boundary.control.contract import ControlDenied
-from mas.runtime.engine.tool_dispatch import IN_FLIGHT_TOOL, InFlightTool
-from mas.runtime.engine.tools import disabled_tool_names
+from mas.runtime.contracts.control import ControlDenied
+from mas.runtime.layers.call import CALL, announce, tool_call_of
 from mas.runtime.layers.probe import ToolProber
 from mas.runtime.reliability.classes import CircuitOpenError, ClassifiedFailure, FailureClass
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
 from mas.runtime.session import SessionStatus, SpecConflict
+from mas.runtime.spec.tool_refs import disabled_tool_names
 from test_spec_revision import _manager_with_session
 
 
@@ -51,11 +51,11 @@ def _llm_call() -> InvokeEngineIo:
 
 
 async def _tool_call(layer: CircuitBreakerLayer, name: str) -> None:
-    token = IN_FLIGHT_TOOL.set(InFlightTool(owner=1, name=name, arguments={}))
+    token = announce(tool_call_of(name, {}, owner=1, cid=0))
     try:
         await layer.ainvoke(InvokeEngineIo(correlation_id=1, op="TOOL_CALL"))
     finally:
-        IN_FLIGHT_TOOL.reset(token)
+        CALL.reset(token)
 
 
 _SPEC_WITH_PROBE = {
@@ -66,7 +66,7 @@ _SPEC_WITH_PROBE = {
 
 def test_session_hands_layers_a_handle_that_can_only_edit_what_a_layer_needs() -> None:
     manager, sid = _manager_with_session()
-    handle = manager.get(sid).instance.driver.ctx.layer_control
+    handle = manager.get(sid).instance.driver.ctx.handles.layer_control
     assert handle is not None
     assert handle.layer_state(sid, layer="circuit_breaker") == {}
     rev = handle.swap_layer_state(
@@ -82,7 +82,7 @@ def test_session_hands_layers_a_handle_that_can_only_edit_what_a_layer_needs() -
 
 def test_a_stale_swap_is_refused_not_merged() -> None:
     manager, sid = _manager_with_session()
-    handle = manager.get(sid).instance.driver.ctx.layer_control
+    handle = manager.get(sid).instance.driver.ctx.handles.layer_control
     handle.swap_layer_state(sid, layer="l", target="t", expected={}, state={"n": 1}, reason="first")
     with pytest.raises(SpecConflict):
         handle.swap_layer_state(sid, layer="l", target="t", expected={}, state={"n": 2}, reason="second")
@@ -144,7 +144,7 @@ async def test_a_second_layer_instance_sees_the_state_the_first_recorded() -> No
 async def test_the_session_refuses_spec_changes_while_it_checkpoints_and_the_call_goes_on() -> None:
     manager, sid = _manager_with_session()
     session = manager.get(sid)
-    handle = session.instance.driver.ctx.layer_control
+    handle = session.instance.driver.ctx.handles.layer_control
     session.status = SessionStatus.CHECKPOINTING
     with pytest.raises(ControlDenied, match="checkpointing"):
         handle.swap_layer_state(sid, layer="l", target="t", expected={}, state={"n": 1}, reason="r")
@@ -202,7 +202,7 @@ async def test_the_breaker_does_not_put_back_a_tool_an_operator_disabled() -> No
     session = manager.get(sid)
     admin = manager.control()
     admin.disable_tool(sid, name="lookup", reason="governance")  # an operator's own disable
-    handle = session.instance.driver.ctx.layer_control
+    handle = session.instance.driver.ctx.handles.layer_control
     with pytest.raises(SpecConflict):
         handle.enable_tool(sid, name="lookup", reason="breaker closed", by="circuit_breaker")
     assert "lookup" in disabled_tool_names(manager.spec_log.current_spec(sid))

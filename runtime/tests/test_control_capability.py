@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """ControlCapability.intersect cannot grant methods or sessions the parent lacks."""
 
-from mas.runtime.boundary.control.contract import ControlCapability
+from mas.runtime.contracts.control import ControlCapability
 
 
 def test_intersect_drops_methods_and_sessions_the_parent_lacks() -> None:
@@ -77,12 +77,3 @@ def test_intersect_unrestricted_parent_keeps_child_methods() -> None:
     assert narrowed.allows("steer", "s1")
     assert not narrowed.allows("pause", "s1")
     assert not narrowed.allows("steer", "s2")
-
-
-def test_row_for_finds_the_declared_effects_of_a_plugin_class_without_importing_it_by_name() -> None:
-    from mas.library.standard.plugins.governance.budget import BudgetPlugin
-    from mas.library.standard.plugins.governance.sample import SampleGovernancePlugin
-    from mas.runtime.boundary.control.effects import row_for
-
-    assert row_for(BudgetPlugin) == {"reads": [".state.accounting", ".state.usage"], "writes": []}
-    assert row_for(SampleGovernancePlugin) is None

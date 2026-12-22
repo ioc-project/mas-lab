@@ -44,7 +44,7 @@ class TestSkillContract:
     """The skill ships a well-formed SKILL.md plus its referenced material."""
 
     def test_skill_md_starts_with_yaml_frontmatter(self):
-        from mas.library.skills.lib.frontmatter import parse_skill_frontmatter
+        from agentskills.parsing import parse_skill_frontmatter
 
         skill_md = T06 / "skills" / "answer-expert" / "SKILL.md"
         text = skill_md.read_text(encoding="utf-8")

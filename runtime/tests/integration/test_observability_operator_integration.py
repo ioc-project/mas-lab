@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Observability operator integration."""
 
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 from mas.runtime.schema.observability import ObsEventKind, ObsPhase
 
 

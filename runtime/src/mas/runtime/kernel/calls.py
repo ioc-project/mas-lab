@@ -8,15 +8,15 @@ is the data of the calls of one model reply: the tool being judged, the declared
 calls queued behind a hold, the batch a pattern sent. Every field is flow state: a turn that ends puts them back,
 except what a held call still needs.
 
-``QProduct`` keeps a property per old field name (``outbound_waits``, ``pending_tool_name``, ...) so a design pattern
-of the first plugin API reads and assigns them as before; the kernel names operations.
+``QProduct`` keeps a read-only property per checkpoint field name (``outbound_waits``, ``pending_tool_name``, ...); the
+kernel names operations.
 """
 
 from __future__ import annotations
 
 from typing import Any, NamedTuple
 
-from mas.runtime.kernel.store import EMPTY, FrozenDict, Op, Store, frozen
+from mas.runtime.kernel.store import EMPTY, FrozenDict, from_table, frozen
 from mas.runtime.kernel.types import InflightKind, OutboundWait, ScheduledEgress
 
 __all__ = ["CALLS", "SCOPES", "Calls"]
@@ -146,6 +146,13 @@ def _forget(calls: Calls, cid: int) -> tuple[Calls, None]:
     return calls._replace(by_cid=calls.by_cid.without(cid), slots=calls.slots.without(cid)), None
 
 
+def _forget_all(calls: Calls, cids: tuple[int, ...] | list[int]) -> tuple[Calls, None]:
+    """Every call of ``cids`` is answered by the kernel: none of their tool calls or slots is tracked."""
+    for cid in cids:
+        calls, _ = _forget(calls, cid)
+    return calls, None
+
+
 def _take_slot(calls: Calls, cid: int) -> tuple[Calls, str]:
     """A retried call keeps its declared slot: the slot of the id becomes the declared call about to be judged."""
     slot = calls.slots.get(cid, "")
@@ -190,27 +197,5 @@ def _ended(calls: Calls, held: tuple[tuple[int, str], ...] = ()) -> tuple[Calls,
     return Calls(waits=waits, by_cid=calls.by_cid, slots=calls.slots, queued=calls.queued), None
 
 
-_W = frozenset
-CALLS = Store(
-    "calls",
-    Calls,
-    {
-        "set": Op(_set, _W(Calls._fields), "assign one field (a design pattern of the first plugin API does)"),
-        "register": Op(_register, _W({"waits"}), "a call is in flight"),
-        "dismiss": Op(_dismiss, _W({"waits", "pending_cid"}), "a call is answered"),
-        "clear_waits": Op(_clear_waits, _W({"waits", "pending_cid"}), "no call is in flight"),
-        "sent": Op(_sent, _W({"waits", "slots", "pending_cid"}), "a call leaves"),
-        "bind": Op(_bind, _W({"by_cid"}), "the tool call an engine id runs"),
-        "unbind": Op(_unbind, _W({"by_cid"}), "forget it"),
-        "forget": Op(_forget, _W({"by_cid", "slots"}), "forget the tool call and the slot of an id"),
-        "take_slot": Op(_take_slot, _W({"slots", "call_id"}), "a retried call keeps its declared slot"),
-        "forget_batch": Op(_forget_batch, _W({"by_cid", "slots"}), "the calls of the reply are answered"),
-        "pending_tool": Op(_pending_tool, _W({"tool_name", "tool_args"}), "the tool call being judged"),
-        "take_call_id": Op(_take_call_id, _W({"call_id"}), "the chokepoint takes the declared call"),
-        "queue": Op(_queue, _W({"queued"}), "calls to run one at a time"),
-        "queue_pop": Op(_queue_pop, _W({"queued"}), "the next queued call"),
-        "queue_clear": Op(_queue_clear, _W({"queued"}), "the queue ends"),
-        "ended": Op(_ended, _W(Calls._fields), "a turn ended"),
-    },
-)
+CALLS = from_table("calls", globals())
 step = CALLS.step

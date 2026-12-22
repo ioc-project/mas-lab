@@ -36,7 +36,7 @@ The companion `inform_user` system tool sends a non-blocking progress update thr
 
 ### Control flow
 
-1. `RequestHumanInputTool.execute()` (`mas.library.standard.plugins.system_tools.request_human_input`) validates its arguments. It raises `RequestHitlSignal` (`mas.runtime.system_tools.signal`). The signal is control flow, not an error.
+1. `RequestHumanInputTool.execute()` (`mas.library.standard.plugins.system_tools.request_human_input`) validates its arguments. It raises `RequestHitlSignal` (`mas.runtime.system_plugins.signals`). The signal is control flow, not an error.
 2. The `request_human_input` system plugin (`mas.library.standard.plugins.system_tools.request_human_input`) wraps its tool in `SystemToolHitlWrapper` (`mas.library.standard.plugins.system_tools.wrappers`) when it binds. The wrapper catches the signal. It reads `session_id`, `agent_id`, and `correlation_id` from the tool context. It calls `HITLContract.request_approval(...)`.
 3. The contract returns `{"choice", "steering", ...}`. The wrapper returns that as the tool result. The agent's turn continues.
 
@@ -56,7 +56,7 @@ An agent manifest selects a contract with `spec.hitl_contract`. The value is a p
 
 ### Side channel: `HitlResolverRegistry`
 
-`HitlResolverRegistry` (`mas.runtime.boundary.hitl.registry`) is a thread-safe table of pending requests. It is process-wide through `get_hitl_resolver_registry()`. Entries are keyed by `(session_id, agent_id, correlation_id)`.
+`HitlResolverRegistry` (`mas.library.standard.lib.hitl.pending`) is a thread-safe table of pending requests. It is process-wide through `get_hitl_resolver_registry()`. Entries are keyed by `(session_id, agent_id, correlation_id)`.
 
 A host that talks to the user (a UI, a chat bridge, a control client) uses the registry to surface and answer questions from any agent, including delegates:
 
@@ -64,7 +64,7 @@ A host that talks to the user (a UI, a chat bridge, a control client) uses the r
 - `get_pending_for_session(session_id)`, `get_pending(...)`, and `has_pending(session_id, agent_id=None)`: poll pending requests.
 - `resolve(session_id, agent_id, correlation_id, choice=..., steering=...)`: wake the waiting tool call with the user's answer.
 - `clear_session(session_id)`.
-- `subscribe_user_update` and `get_pending_user_updates_for_session`: the `inform_user` channel.
+- `subscribe_user_update`, `unsubscribe_user_update` and `get_pending_user_updates_for_session`: the `inform_user` channel.
 
 The delegation contract is unchanged. A delegate still returns text. In multi-agent runs, the session turn (`make_workflow_send`) lists a turn that stops on a governance hold in the session's held turns (`ChainHandles.held`); `mas-ctl run-mas` asks the operator and sends the answer to that agent.
 

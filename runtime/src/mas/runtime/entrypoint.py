@@ -2,8 +2,8 @@
 #  SPDX-License-Identifier: Apache-2.0
 """What a console entry point calls first: the host environment, filtered, then a scrubbed process.
 
-Every entry point (``mas-ctl``, ``mas-lab``, the controller daemon and API, ``mas-mcp``, ``mas-slim``,
-``mas-a2a``, the ``python -m`` services) calls :func:`install_host_environment` before anything else:
+Every entry point (``mas-ctl``, ``mas-lab``, the controller daemon and API, the plugins' console scripts, the
+``python -m`` services) calls :func:`install_host_environment` before anything else:
 the declared host keys go into :mod:`mas.runtime.hostenv` and ``os.environ`` is reduced to
 ``child_env(lab=True)``, so a child spawned later, or a library that reads ``os.environ`` itself,
 finds no secret. This module and the test harness are the only runtime code that reads ``os.environ``.

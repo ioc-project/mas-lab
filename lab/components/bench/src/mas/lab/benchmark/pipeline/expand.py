@@ -33,29 +33,3 @@ def planned_nodes(keys: list[RunKey], output_dir: Path) -> dict[str, list]:
         "experiment": experiment,
         "application": experiment,
     }
-
-
-def expand_step_dicts(
-    specs: list,
-    *,
-    keys: list[RunKey],
-    output_dir: Path,
-    phase: str = "post",
-    scenario_ids: list[str] | None = None,
-    infra_name: str | None = None,
-    step_overrides: dict | None = None,
-    level_artifacts: dict | None = None,
-) -> list[dict]:
-    from mas.lab.benchmark.schedule.pipeline import materialize_step_dicts
-
-    nodes = planned_nodes(keys, output_dir)
-    return materialize_step_dicts(
-        specs,
-        phase=phase,
-        scenario_ids=list(scenario_ids or sorted({k.scenario for k in keys})),
-        infra_name=infra_name,
-        step_overrides=step_overrides,
-        template_vars={"output_dir": str(output_dir)},
-        level_artifacts=level_artifacts,
-        nodes=nodes,
-    )

@@ -102,9 +102,9 @@ def _leave_tracked_run_files_alone():
 def _restore_model_catalog_aliases() -> Any:
     """Setting up an infra teaches the process-wide model catalog its aliases: give the catalog back after each test, so
     no test sees an alias another one registered."""
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.contracts.model_catalog import current_catalog
 
-    catalog = default_model_catalog()
+    catalog = current_catalog()
     saved, models = dict(catalog._alias_index), dict(catalog.models)
     yield
     catalog._alias_index.clear()

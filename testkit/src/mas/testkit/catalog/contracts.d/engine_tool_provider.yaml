@@ -5,11 +5,11 @@ spec:
     engine_tool_provider:
       category: engine_tool_provider
       resource: the tools that run another agent (delegate to a peer, spawn a child), and the children they start
-      contract: mas.runtime.boundary.engine_tools:EngineToolContract
+      contract: mas.runtime.contracts.engine_tools:EngineToolContract
       machine: function
       slots: []
       checks: engine_tool_provider
-      kit: {module: engine_tool_provider, subject: EngineToolProviderSubject, kernel: [boundary/engine_tools.py, engine/tool_dispatch.py]}
+      kit: {module: engine_tool_provider, subject: EngineToolProviderSubject, kernel: [contracts/engine_tools.py, driver/executors/tool.py]}
       properties:
         - {id: claims_pure, class: determinism, tier: contract, severity: medium, composes: true, invariants: [ET-01, ET-02], statement: "Whether it claims a tool name is a plain boolean, the same every time, whatever calls were made; acall is awaitable."}
         - {id: always_text, class: safety, tier: sanity, severity: medium, composes: true, invariants: [ET-03, ET-04], statement: A call is answered with text for any arguments the model sends and for a name it does not claim; it never raises at the model's input.}

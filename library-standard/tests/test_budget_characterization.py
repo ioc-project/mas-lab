@@ -18,9 +18,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
+from mas.runtime.doors import engine_summary_call
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.llm_live import LiveLlmEngine
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.schema.ingress import HitlResolve
@@ -82,7 +83,10 @@ class _Run:
         self.tools = tools
         self.spec = {"budget": budget}
         manifest = {"metadata": {"name": "a"}, "spec": self.spec}
-        cfg = build_kernel_config(parse_gov_spec(None), agent_spec=self.spec)
+        binding = parse_gov_spec(None)
+        if config.get("hitl_on_tool"):
+            binding = replace(binding, hitl_on_tool=True)
+        cfg = build_kernel_config(binding, agent_spec=self.spec)
         if plugin is not None:
             cfg = replace(cfg, egress_governance_plugin=plugin)
         if not governance:
@@ -195,9 +199,9 @@ def test_a_call_judged_again_after_a_human_approval_counts_once() -> None:
 def test_the_summarizer_call_counts_against_the_llm_ceiling() -> None:
     run = _Run({"max_llm_calls": 2})
     assert run.turn() == ["ok"]
-    assert asyncio.run(run.engine.asummarize_messages([{"role": "user", "content": "x"}])) == "ok"
+    assert asyncio.run(engine_summary_call(run.engine)([{"role": "user", "content": "x"}])) == "ok"
     with pytest.raises(RuntimeError) as refused:
-        asyncio.run(run.engine.asummarize_messages([{"role": "user", "content": "y"}]))
+        asyncio.run(engine_summary_call(run.engine)([{"role": "user", "content": "y"}]))
     assert str(refused.value) == "history summarizer: LLM call budget exceeded (spec.budget.max_llm_calls)"
     assert run.llm.calls == 2
 

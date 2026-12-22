@@ -135,7 +135,7 @@ A tool is **async** when that one method is a coroutine, or when it still implem
 | Sync, `engine.tool_worker: inline` | On the event loop | Blocks everything on that loop until it returns, including the other tools of the batch |
 | `kernel_state = True` | Inline in the kernel, always | Blocks, by design. Reserved for tools that read or change session state (skills) |
 
-A blocking call (HTTP, MCP, a subprocess, a file read) is only a problem in a sync tool. Written as an async tool it overlaps with no thread, so `inline` costs nothing. Moving sync tools to async is the planned way to make `inline` the default. The runtime flags each sync tool class once in the log: a warning under `inline`, a note under `thread`.
+A blocking call (HTTP, an RPC, a subprocess, a file read) is only a problem in a sync tool. Written as an async tool it overlaps with no thread, so `inline` costs nothing. Moving sync tools to async is the planned way to make `inline` the default. The runtime flags each sync tool class once in the log: a warning under `inline`, a note under `thread`.
 
 Every tool gets the same frozen `ToolCallContext`, never the kernel ctx, so placement cannot change its result. `engine.tool_concurrency` bounds how many sync tools run at once. Delegation and other engine-tool contracts already expose `acall`.
 
@@ -202,7 +202,7 @@ The reference implementation is `NoUndeclaredToolPlugin` in
 `library-standard/src/mas/library/standard/plugins/governance/no_undeclared_tool.py`. A minimal plugin looks like this:
 
 ```python
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 
@@ -259,7 +259,7 @@ A field is rewound by an in-process `/backtrack` unless it is `cumulative=True`.
 
 ## 9. Packaging
 
-`mas-runtime` has a `dev` extra. A2A over gRPC is extra `a2a-grpc` of `mas-lab-library-ioa`, not of this package.
+`mas-runtime` has a `dev` extra. The transport extras belong to the plugin libraries, not to this package.
 
 Install from a repository checkout:
 

@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from typing import Callable
 
-from mas.library_catalog import discover_apps
+from mas.runtime.contracts.library_catalog import new_library_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -19,7 +19,7 @@ class AppNotFoundError(KeyError):
 
 
 def _discover_apps() -> dict[str, Path]:
-    apps = discover_apps()
+    apps = new_library_catalog().apps()
     for ep in importlib.metadata.entry_points(group="mas.apps"):
         try:
             fn: Callable[[], Path] = ep.load()
@@ -43,9 +43,7 @@ def get_app(name: str) -> Path:
     parsed = parse_library_ref(requested)
     if parsed is not None:
         scheme, app_id = parsed
-        from mas.library_catalog import resolve_library_app
-
-        path = resolve_library_app(scheme, app_id)
+        path = new_library_catalog().resolve(app_id, kind="app", library=scheme)
         if path is not None:
             return path
         raise AppNotFoundError(

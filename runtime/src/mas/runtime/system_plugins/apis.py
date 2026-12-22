@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""The host's doors for the APIs a system plugin may declare (``mas.runtime.boundary.apis``).
+"""The host's doors for the APIs a system plugin may declare (``mas.runtime.contracts.apis``).
 
 A system plugin never walks from the turn context to the inbox of its agent. It calls ``context.apis.timers.arm(...)``:
 the door below finds the inbox, sends the machine the input and answers with a plain word. A plugin that did not
@@ -10,9 +10,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from mas.runtime.boundary.apis import Api, build_api, declared_uses
+from mas.runtime.contracts.apis import Api, build_api, declared_uses
 
-ARMED, REPLACED_OR_NEW, NO_INBOX, NO_WAKE = "armed", "armed", "no_inbox", "no_wake"
+ARMED, NO_INBOX, NO_WAKE = "armed", "no_inbox", "no_wake"
 CANCELLED, NONE_ARMED = "cancelled", "none"
 
 

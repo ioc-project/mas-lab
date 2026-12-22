@@ -5,8 +5,8 @@
 from __future__ import annotations
 
 import pytest
+from mas.library.standard.lib.hitl.pending import HitlResolverRegistry, PendingHitlRequest, get_hitl_resolver_registry
 from mas.library.standard.plugins.hitl.contracts import AutoResolveHitlContract, RegistryHitlContract
-from mas.runtime.boundary.hitl.registry import HitlResolverRegistry, PendingHitlRequest, get_hitl_resolver_registry
 
 ASK = {
     "question": "go?",

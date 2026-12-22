@@ -41,9 +41,9 @@ from mas.library.standard.lib.stack import (
 )
 from mas.library.standard.lib.stack.agent_comm import inbound_envelope
 from mas.library.standard.lib.stack.exchange import CANCEL, DIRECTION, GET, IN, LIST, MANAGE, OPERATION, Reply
-from mas.library.standard.lib.stack.legacy import LinkLayer
+from mas.library.standard.lib.stack.link import LinkLayer
 from mas.runtime.aio import acall
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, bound_inbound
+from mas.runtime.contracts.agent_comm import AgentCommError, bound_inbound
 
 from library_ioa.plugins.a2a.agentcard import slimrpc_agent_card
 from library_ioa.plugins.a2a.carried_state import bag_from_metadata, offer_from_metadata
@@ -56,7 +56,6 @@ from library_ioa.plugins.slim.agent_comm import SlimAgentComm
 logger = logging.getLogger(__name__)
 
 BINDING = "slimrpc"
-PROTOCOL_VERSION = "1.0"
 _START_TIMEOUT_S = 10.0
 _CARD_KEYS = ("description", "version", "skills", "card", "manifest")
 _HEALTHY_S = 5.0

@@ -1,7 +1,7 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 # Standard Control — enable native JSONL observability (events.jsonl).
-# CLI equivalent: mas-ctl chat agent.yaml --events
+# CLI equivalent: mas-ctl chat agent.yaml --control native
 # See docs/cli/observability.md
 apiVersion: control/v1
 kind: Control

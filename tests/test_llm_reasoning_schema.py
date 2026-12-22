@@ -100,7 +100,9 @@ def test_catalog_yaml_matches_schema() -> None:
 
     root = Path(__file__).resolve().parents[1]
     schema = yaml.safe_load((root / "docs/schemas/runtime/llm-model-catalog.schema.yaml").read_text())
-    data = yaml.safe_load((root / "runtime/src/mas/runtime/spec/llm-model-catalog.yaml").read_text())
+    data = yaml.safe_load(
+        (root / "library-standard/src/mas/library/standard/lib/llm/data/llm-model-catalog.yaml").read_text()
+    )
     jsonschema.Draft7Validator(schema).validate(data)
 
 

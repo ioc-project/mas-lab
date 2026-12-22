@@ -21,19 +21,17 @@ sections:
     title: "Validate overlays"
     steps:
       - type: command
-        title: "Validate native overlay"
+        title: "Validate native Control"
         command: >-
-          mas-ctl validate docs/tutorials/01-building-an-agent/agent.yaml
-          -o pkg://mas.library.standard/controls/observability-native.yaml
+          mas-ctl validate library-standard/src/mas/library/standard/controls/observability-native.yaml
         allowed_modes: [offline]
         expected_exit_code: 0
         expected_output: "OK"
 
       - type: command
-        title: "Validate OTel JSON overlay"
+        title: "Validate OTel JSON Control"
         command: >-
-          mas-ctl validate docs/tutorials/01-building-an-agent/agent.yaml
-          -o library-telemetry/overlays/observability-otel-json.yaml
+          mas-ctl validate library-telemetry/overlays/observability-otel-json.yaml
         allowed_modes: [offline]
         expected_exit_code: 0
         expected_output: "OK"

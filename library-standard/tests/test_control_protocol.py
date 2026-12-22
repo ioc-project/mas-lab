@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from mas.ctl.session.controller import SessionController
 from mas.ctl.session.manager import SessionManager
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.library.standard.plugins.control.attach import (
     HostGone,
     attach,
@@ -17,8 +18,7 @@ from mas.library.standard.plugins.control.attach import (
 )
 from mas.library.standard.plugins.control.directory import FileSessionDirectory, SessionAdvertisement
 from mas.library.standard.plugins.control.rpc import ControlRpcClient, ControlRpcProtocol
-from mas.runtime.boundary.control.contract import ControlCapability, ControlDenied
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.runtime.contracts.control import ControlCapability, ControlDenied
 from mas.runtime.session.snapshot import SnapshotTree
 
 
@@ -53,9 +53,6 @@ def _manager() -> SessionManager:
 
 
 def test_control_protocol_is_a_library_plugin() -> None:
-    from mas.runtime.harness.catalog import classify_plugin_type
-
-    assert classify_plugin_type("control_protocol") == "library"
     assert ControlRpcProtocol().plugin_id == "rpc"
 
 
@@ -65,10 +62,7 @@ def test_checkpoint_store_is_a_library_plugin() -> None:
         InMemoryCheckpointStore,
         JsonCheckpointStore,
     )
-    from mas.runtime.harness.catalog import LIBRARY_TYPES, classify_plugin_type
 
-    assert "checkpoint_store" in LIBRARY_TYPES
-    assert classify_plugin_type("checkpoint_store") == "library"
     assert InMemoryCheckpointStore.plugin_id == "memory"
     assert JsonCheckpointStore.plugin_id == "disk"
     assert HybridCheckpointStore.plugin_id == "hybrid"
@@ -169,6 +163,32 @@ async def test_attach_by_session_id_can_snapshot_pause_and_steer(tmp_path: Path)
 
 
 @pytest.mark.asyncio
+async def test_navigate_and_inspect_context_and_archive_over_the_socket(tmp_path: Path) -> None:
+    manager = _manager()
+    session = manager.get("s1")
+    origin = session.take_snapshot(label="n0")
+    session.take_snapshot(label="n1")
+    control = manager.control(capability=ControlCapability(actor="rpc", surface="admin"))
+    directory = FileSessionDirectory(tmp_path)
+    server, hosted = await serve_and_advertise(control, directory, "s1", host="127.0.0.1")
+    client = await attach(directory, "s1")
+    try:
+        moved = await client.call("navigate", "s1", to=origin.ref.snapshot_id, reason="rpc-walk")
+        assert moved["snapshot_id"] == origin.ref.snapshot_id
+        view = await client.ainspect("s1")
+        assert view["cursor_snapshot_id"] == origin.ref.snapshot_id
+        context = await client.call("inspect_context", "s1")
+        assert context["available"] is False
+        archive = await client.call("inspect_archive", "s1")
+        assert archive.get("covers_archive") is True
+        assert archive.get("covering_ids") == []
+    finally:
+        await client.close()
+        hosted.unadvertise()
+        await server.close()
+
+
+@pytest.mark.asyncio
 async def test_persist_writes_checkpoint_file_for_resume(tmp_path: Path) -> None:
     from mas.ctl.adapters.checkpoint import JsonCheckpointStore
 
@@ -194,7 +214,7 @@ async def test_persist_writes_checkpoint_file_for_resume(tmp_path: Path) -> None
 
 @pytest.mark.asyncio
 async def test_subscribe_exchange_replays_then_streams(tmp_path: Path) -> None:
-    from mas.runtime.boundary.obs.exchange_hub import ExchangeHub
+    from mas.library.standard.lib.control.exchange_hub import ExchangeHub
 
     manager = _manager()
     control = manager.control(capability=ControlCapability(actor="rpc", surface="admin"))

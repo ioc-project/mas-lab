@@ -16,8 +16,8 @@ Compaction is **context assembly**, not a working-memory cache. `spec.working_me
 
 Each agent has one accumulating conversation buffer, not two. Think of it as two phases of one pipeline.
 
-1. **In-flight (uncommitted) phase.** `WorkingMemoryStore` (`runtime/src/mas/runtime/boundary/context/working_memory.py`) holds it. While a turn's ReAct loop runs, every tool call and tool result of THIS turn is appended here. The model needs to see its own uncommitted tool trajectory before the turn ends.
-2. **Committed phase.** `AutoCtxAssembler.committed_messages` and `turn_history` (`runtime/src/mas/runtime/driver/mocks.py`) hold it. At the end of each turn, `note_agent_response()` copies the in-flight buffer into `committed_messages`, then clears the in-flight buffer. It then applies the context manager's recency cap, so the stored log cannot grow without bound.
+1. **In-flight (uncommitted) phase.** `WorkingMemoryStore` (`library-standard/src/mas/library/standard/lib/context/working_memory_store.py`) holds it. While a turn's ReAct loop runs, every tool call and tool result of THIS turn is appended here. The model needs to see its own uncommitted tool trajectory before the turn ends.
+2. **Committed phase.** `AutoCtxAssembler.committed_messages` and `turn_history` (`library-standard/src/mas/library/standard/plugins/context/host.py`) hold it. At the end of each turn, `note_agent_response()` copies the in-flight buffer into `committed_messages`, then clears the in-flight buffer. It then applies the context manager's recency cap, so the stored log cannot grow without bound.
 
 A model request therefore has three pieces, in this order:
 
@@ -27,7 +27,7 @@ A model request therefore has three pieces, in this order:
 
 `assemble_llm_messages()` stitches these three pieces into the message list sent to the LLM.
 
-`spec.working_memory.persistent` governs the committed phase only. A delegated agent falls back on it across separate `delegate_to_<agent>` calls. `WorkingMemoryRegistry` keys it by `(session_id or context_id, agent_id)` (`runtime/src/mas/runtime/boundary/context/working_memory_registry.py`).
+`spec.working_memory.persistent` governs the committed phase only. A delegated agent falls back on it across separate `delegate_to_<agent>` calls. `WorkingMemoryRegistry` keys it by `(session_id or context_id, agent_id)` (`library-standard/src/mas/library/standard/lib/context/working_memory_registry.py`).
 
 `_finalize_turn` (`ctl/src/mas/ctl/session/controller.py`) folds the in-flight buffer into `committed_messages` whenever there is a response or working memory to fold. This includes a turn paused for HITL (human in the loop), for example an approval gate on a tool call. Already-executed tool calls are therefore not lost when the next turn's `note_user_input()` clears working memory. Checkpointing still happens only for a turn that completed. See `ctl/tests/test_session_controller_finalize_turn.py`.
 
@@ -82,7 +82,7 @@ Two surfaces claimed the same job, and only one worked. [flavour-boundary.md](fl
 
 Tests:
 
-- `library-standard/tests/test_working_memory_compaction.py`: facade translation, `build_llm_summarize_fn`, and real `CMFactory` instantiation.
+- `library-standard/tests/test_working_memory_compaction.py`: facade translation, the summary door (`engine_summary_call`), and real `CMFactory` instantiation.
 - `ctl/tests/test_working_memory_compaction_bootstrap.py`: end to end through `instantiate_runtime()`.
 
 ## Non-goals

@@ -11,7 +11,7 @@ import pytest
 from mas.library.standard.plugins.sandbox import confined
 from mas.library.standard.plugins.sandbox.confined import ConfinedSandbox, SandboxTimeout, SandboxUnavailable
 from mas.runtime import hostenv
-from mas.runtime.boundary.sandbox import sandbox_from_row
+from mas.runtime.contracts.sandbox import sandbox_from_row
 
 needs_backend = pytest.mark.skipif(confined._backend() is None, reason="no OS write-confinement backend here")
 

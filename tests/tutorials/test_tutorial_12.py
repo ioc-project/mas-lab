@@ -63,7 +63,7 @@ class TestTemplateLoading:
                 ]
             }
         }
-        from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+        from mas.runtime.contracts.tool_provider import ManifestToolLoadError
 
         with pytest.raises(ManifestToolLoadError, match="escapes allowed roots"):
             load_subagent_templates(manifest, tmp_path)
@@ -77,11 +77,12 @@ class TestSpawnDispatch:
         from mas.ctl.executor.subagent_spawner import wire_subagent_spawning
         from mas.ctl.placement.bus.inproc import InProcessCommBus
         from mas.ctl.session.controller import TurnResult
-        from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
+        from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
+        from mas.library.standard.plugins.system_tools.spawn_ledger import SpawnLedger
+        from mas.runtime.contracts.session_handles import SessionHandles
         from mas.runtime.driver.driver import DriverTrace
-        from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+        from mas.runtime.driver.executors.tool import aexecute_engine_tool
         from mas.runtime.schema.egress import EmitClientResponse
-        from mas.runtime.system_plugins.spawn_ledger import SpawnLedger
 
         manifest = load_yaml(T12 / "agent.yaml")
         bus = InProcessCommBus()
@@ -101,7 +102,7 @@ class TestSpawnDispatch:
                 )
 
         instance = SimpleNamespace(
-            driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(session_id="", agent_id="")),
+            driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(handles=SessionHandles())),
             obs_plugin_set=None,
         )
 

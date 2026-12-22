@@ -43,7 +43,7 @@ def test_changelog_has_no_conflict_markers() -> None:
 
 
 def _env(i: str, priority: str | None = None):
-    from mas.runtime.boundary.receive_api import Envelope
+    from mas.runtime.contracts.receive_api import Envelope
 
     fields = {} if priority is None else {"x.priority": priority}
     return Envelope(id=i, session="s", sender="a", recipient="b", sent_at=0.0, body=i, fields=fields)
@@ -51,7 +51,7 @@ def _env(i: str, priority: str | None = None):
 
 def test_priority_places_a_waiting_message_by_rank_and_keeps_arrival_order() -> None:
     from mas.library.standard.plugins.receive_api.priority import Priority
-    from mas.runtime.boundary.receive_api import InboxView
+    from mas.runtime.contracts.receive_api import InboxView
 
     plugin = Priority()
     view = InboxView(

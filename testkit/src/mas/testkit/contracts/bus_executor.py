@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """The bus executor conformance kit: what the kernel's bus asks of the code that answers one of its commands.
 
-(Not the benchmark ``executor`` kind, which runs a whole run: this one is about the commands of ``kernel/bus.py``.)
+(Not the benchmark ``executor`` kind, which runs a whole run: this one is about the commands of ``edge/bus.py``.)
 
 The kernel does not call a governance plugin, the accounting or a policy table: it asks the bus a command and takes
 the answer. An executor is conformant when, over a grid of commands:
@@ -28,13 +28,11 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
-from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
-from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision, IngressIntentView
-from mas.runtime.boundary.gov.policy import EgressIntentView
-from mas.runtime.kernel.bus import Failed, JudgeEgress, JudgeIngress, UndeclaredAnswer
+from mas.runtime.contracts.governance import EgressIntentView, IngressGovDecision, IngressIntentView
+from mas.runtime.edge.bus import Failed, JudgeEgress, JudgeIngress, UndeclaredAnswer
+from mas.runtime.edge.gov_chain import RegisteredIngressPlugin
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
-from mas.runtime.schema.governance import GovIngressProfile
 
 
 def egress_commands() -> list[JudgeEgress]:
@@ -68,7 +66,6 @@ def ingress_commands() -> list[JudgeIngress]:
                     error_text="boom" if kind == "ERROR" else "",
                     retry_count=retries,
                     max_retries=2,
-                    profile=GovIngressProfile.PERMISSIVE,
                     failure_class=failure,
                 ),
                 skip,

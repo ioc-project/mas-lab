@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from mas.runtime.transport.http_timeout import CONNECT_TIMEOUT_S, READ_TIMEOUT_S, http_timeout
+from mas.runtime.http_timeout import CONNECT_TIMEOUT_S, READ_TIMEOUT_S, http_timeout
 
 
 def test_unset_is_the_transport_budget_not_unbounded() -> None:

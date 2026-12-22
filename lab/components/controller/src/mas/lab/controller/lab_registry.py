@@ -333,7 +333,7 @@ class LabRegistry:
         return resolve_default_model(self._workspace)
 
     def agent_defaults(self) -> Dict[str, Any]:
-        return _agent_defaults(self._workspace)
+        return _agent_defaults()
 
     # ── Libraries ───────────────────────────────────────────────────────
 
@@ -833,9 +833,9 @@ class LabRegistry:
         # plus a scan of apps/<name>[/v*] recognised by _is_app_directory).
         # This is the primary source; passes below only add what it misses.
         try:
-            from mas.library_catalog import apps_in_library
+            from mas.runtime.contracts.library_catalog import new_library_catalog
 
-            for catalog_id, app_path in apps_in_library(lib_dir).items():
+            for catalog_id, app_path in new_library_catalog().apps_in(lib_dir).items():
                 if "/" in catalog_id:
                     continue
                 _add(catalog_id, app_path)

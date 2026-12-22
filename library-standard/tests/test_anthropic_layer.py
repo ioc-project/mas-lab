@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 from mas.library.standard.plugins.llm.anthropic import AnthropicLLMProvider
-from mas.runtime.engine.infra_pipeline import PROVIDER_CALL
+from mas.runtime.layers.call import CALL, Call, announce
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 
 _OK = {
@@ -195,13 +195,13 @@ def test_output_format_from_response_format(monkeypatch: pytest.MonkeyPatch) -> 
 def test_invoke_uses_provider_result_return(monkeypatch: pytest.MonkeyPatch) -> None:
     provider = _provider(_Transport(), monkeypatch)
     payload = {"model": "m", "messages": [{"role": "user", "content": "q"}]}
-    token = PROVIDER_CALL.set(payload)
+    token = announce(Call("llm", payload))
     try:
         ret = asyncio.run(provider.ainvoke(SimpleNamespace(correlation_id=1)))
         assert payload["_result"]["content"] == "ok"
         assert '"content": "ok"' in ret.text
     finally:
-        PROVIDER_CALL.reset(token)
+        CALL.reset(token)
 
 
 def test_tool_choice_none_and_named(monkeypatch: pytest.MonkeyPatch) -> None:

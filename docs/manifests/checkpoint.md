@@ -87,7 +87,7 @@ checkpoint does not copy every message. Two portability modes:
 | Mode | Aliases | What is stored | When |
 | --- | --- | --- | --- |
 | `self_contained` | `deep` | Hydrated payloads (resolve every pointer, like copying through symlinks) | A single snapshot, or when the archive is off |
-| `reference` | `shallow` | Covering ids + `archive_view_id` + `persist_dir` | Reverse debugging, every-checkpoint traces, `/backtrack` |
+| `reference` | `shallow` | Covering ids + `archive_view_id` + `persist_dir` + `payload_keys` | Reverse debugging, every-checkpoint traces, `/backtrack` |
 
 The archive must be **fully** on disk for shallow to work — not only
 folded overflow. It colocates with the run's events file:

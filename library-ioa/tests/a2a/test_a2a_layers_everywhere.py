@@ -71,7 +71,7 @@ async def test_a_listen_row_that_names_the_release_layer_judges_replies_and_stop
             assert "the weather is fine" in fine.text
             refused = await client.post("/", json=rpc("SendMessage", send_params("salary?", "m2")), headers=HEADERS)
             assert "error" in refused.json() and "120k" not in refused.text
-    assert exposure._stack is None or exposure._stack._stopped
+    assert exposure._stack is None or exposure._stack._life[1] == "yes"  # stopped
 
 
 def _grpc_app() -> Any:

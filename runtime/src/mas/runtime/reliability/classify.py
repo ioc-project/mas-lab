@@ -338,9 +338,9 @@ def _classify_status(exc: Any, *, operator: str) -> ClassifiedFailure:
 
 def classify_tool_exception(exc: BaseException) -> ClassifiedFailure:
     """Tool dispatch / implementation failure."""
-    from mas.runtime.boundary.control.contract import ControlDenied, SessionAborted, SessionPaused
-    from mas.runtime.engine.manifest_tool_provider import ManifestToolLoadError
-    from mas.runtime.engine.tool_routing import ExplicitToolUnavailableError, UnclaimedToolError
+    from mas.runtime.contracts.control import ControlDenied, SessionAborted, SessionPaused
+    from mas.runtime.registry.tool_routes import ExplicitToolUnavailableError, UnclaimedToolError
+    from mas.runtime.registry.tool_servers import ManifestToolLoadError
 
     if isinstance(exc, (ClassifiedFailure, CircuitOpenError)):
         return exc

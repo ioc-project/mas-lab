@@ -20,7 +20,7 @@ from mas.ctl.compile import (
 )
 from mas.ctl.paths import manifest_cwd
 from mas.ctl.session.flavour import FlavourError, flavour_argument, resolve_session_flavour
-from mas.ctl.session.flavour_control import ControlError, attach_overlay_controls
+from mas.ctl.session.flavour_control import ControlError, apply_session_overlays
 
 
 @click.command("compile", epilog=COMPILE_EPILOG)
@@ -94,7 +94,7 @@ def compile_cmd(
                 controls=controls,
                 search_dirs=search_dirs,
             )
-            attach_overlay_controls(flavour_spec, session.overlays)
+            apply_session_overlays(flavour_spec, session.overlays)
             compiled = compile_manifest(
                 session.manifest,
                 list(session.overlays),

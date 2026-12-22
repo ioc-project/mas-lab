@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 
-from mas.runtime.boundary.agentcomm.protocol import SendContext, current_session
+from mas.runtime.contracts.agent_comm import SendContext, current_session
 
 
 def merge_send_context(

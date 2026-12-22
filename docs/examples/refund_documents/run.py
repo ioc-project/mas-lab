@@ -26,7 +26,7 @@ from mas.library.standard.plugins.policy_import.bpmn import BpmnImporter
 from mas.library.standard.plugins.policy_import.hosting import attach, read_document, tables_of
 from mas.library.standard.plugins.policy_import.odrl import OdrlImporter
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.schema.ingress import EngineIoReturn, HitlResolve
 

@@ -8,15 +8,9 @@ from pathlib import Path
 
 import pytest
 from mas.apps import AppNotFoundError, get_app
-from mas.library_catalog import (
-    UnpinnedCatalogIdError,
-    apps_in_library,
-    parse_library_ref,
-    parse_versioned_id,
-    require_pinned_catalog_id,
-    versioned_id,
-)
+from mas.library_catalog import parse_library_ref, parse_versioned_id, versioned_id
 from mas.library_roots import resolve_named_library_root
+from mas.runtime.contracts.library_catalog import new_library_catalog
 from mas.runtime.package_refs import resolve_path_ref
 
 
@@ -100,20 +94,6 @@ def test_get_app_library_qualified_and_latest(tmp_path: Path, monkeypatch: pytes
     assert get_app("route-planner") == v2
 
 
-def test_require_pinned_catalog_id_for_versioned_family(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = _write_versioned_library(tmp_path)
-    monkeypatch.setenv("MAS_LIBRARY_PATHS", str(root))
-    require_pinned_catalog_id("example-library:route-planner@v1", kind="app")
-    require_pinned_catalog_id("example-library:apps/route-planner/v1/mas.yaml", kind="app")
-    with pytest.raises(UnpinnedCatalogIdError, match="@v1"):
-        require_pinned_catalog_id("example-library:route-planner", kind="app")
-    with pytest.raises(UnpinnedCatalogIdError):
-        require_pinned_catalog_id("route-planner", kind="app")
-    with pytest.raises(UnpinnedCatalogIdError):
-        require_pinned_catalog_id("route-planner-scenarios", kind="dataset")
-    require_pinned_catalog_id("route-planner-scenarios@v1", kind="dataset")
-
-
 def test_get_app_rejects_hyphen_and_slash_aliases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _write_versioned_library(tmp_path)
     monkeypatch.setenv("MAS_LIBRARY_PATHS", str(root))
@@ -182,7 +162,7 @@ def test_library_name_is_directory_stem_not_an_alias(tmp_path: Path, monkeypatch
 
 def test_apps_in_library_uses_at_version(tmp_path: Path) -> None:
     root = _write_versioned_library(tmp_path)
-    found = apps_in_library(root)
+    found = new_library_catalog().apps_in(root)
     assert "route-planner@v1" in found
     assert "route-planner@v2" in found
     assert "route-planner" not in found
@@ -193,25 +173,24 @@ def test_apps_in_library_uses_at_version(tmp_path: Path) -> None:
 def test_dataset_lives_under_app_version(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     import logging
 
-    from mas.library_catalog import ensure_dataset_supports_app, resolve_id_in_library
-
+    catalog = new_library_catalog()
     root = _write_versioned_library(tmp_path)
-    scenarios = resolve_id_in_library(root, "route-planner-scenarios@v1", kind="dataset")
-    queries = resolve_id_in_library(root, "route-planner-queries@v2", kind="dataset")
+    scenarios = catalog.resolve("route-planner-scenarios@v1", kind="dataset", root=root)
+    queries = catalog.resolve("route-planner-queries@v2", kind="dataset", root=root)
     assert scenarios is not None and queries is not None
     assert scenarios.name == "dataset.yaml"
     assert "v1" in scenarios.parts
     assert "v2" in queries.parts
-    latest = resolve_id_in_library(root, "route-planner-scenarios", kind="dataset")
+    latest = catalog.resolve("route-planner-scenarios", kind="dataset", root=root)
     assert latest == scenarios
     v1 = root / "apps" / "route-planner" / "v1"
     v2 = root / "apps" / "route-planner" / "v2"
-    ensure_dataset_supports_app(scenarios, v1)
-    with caplog.at_level(logging.WARNING, logger="mas.library_catalog"):
-        ensure_dataset_supports_app(scenarios, v2)
+    catalog.check_dataset(scenarios, v1)
+    with caplog.at_level(logging.WARNING, logger="mas.library.standard.plugins.catalog.standard"):
+        catalog.check_dataset(scenarios, v2)
     assert "does not include app" in caplog.text
     caplog.clear()
-    ensure_dataset_supports_app(queries, v2)
-    with caplog.at_level(logging.WARNING, logger="mas.library_catalog"):
-        ensure_dataset_supports_app(queries, v1)
+    catalog.check_dataset(queries, v2)
+    with caplog.at_level(logging.WARNING, logger="mas.library.standard.plugins.catalog.standard"):
+        catalog.check_dataset(queries, v1)
     assert "does not include app" in caplog.text

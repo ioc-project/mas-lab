@@ -45,10 +45,7 @@ mas-ctl tui agent.yaml --control docs/schemas/examples/controls/observability-na
 
 | Flag | Description |
 |------|-------------|
-| `--events` / `--no-events` | `--no-events` turns recording off. `--events` does not replace the plugin set. |
-| `--events-file PATH` | **`events.jsonl`** output path. Adds `native` to the plugin set when it is not in it; never replaces a plugin. |
-| `--events-stderr` | Also stream JSONL on stderr (`--events-stdout` is a legacy alias) |
-| `--events-format` | `native` · `otel` · `both` replace the plugin set; `boundary` is the transform chain |
+| `--run-dir DIR` | Keep the run in a folder; the event log is `DIR/traces/events.jsonl`. |
 | `--transport-observability` | Protocol capture overlay (`a2a=off`). Repeatable. |
 
 Full reference: [cli/observability.md](../cli/observability.md) ·
@@ -57,8 +54,8 @@ Full reference: [cli/observability.md](../cli/observability.md) ·
 `--trace` (human exchange log on stderr) is on **`chat`** / **`run-mas`**:
 
 ```bash
-mas-ctl chat agent.yaml -i --trace --events --events-file traces/events.jsonl
-mas-ctl tui agent.yaml --events --events-file traces/events.jsonl
+mas-ctl chat agent.yaml -i --trace --run-dir runs/first
+mas-ctl tui agent.yaml --run-dir runs/first
 ```
 
 ## HITL
@@ -77,7 +74,7 @@ Governance overlays that require human approval work in the TUI as they do in ch
 ## Related
 
 - [cli/index.md](../cli/index.md) — command-line index
-- [cli/mas-ctl.md](../cli/mas-ctl.md) — flags (`tui` has `--events*`, not `--trace`)
+- [cli/mas-ctl.md](../cli/mas-ctl.md) — flags (`tui` has `--run-dir`, not `--trace`)
 - [cli/observability.md](../cli/observability.md)
 - [Web UI](../ui/index.md) · [Live dashboard](../ui/live.md) · [Controller API](../cli/serve.md)
 - [Tutorial 1](../tutorials/01-building-an-agent/README.md)

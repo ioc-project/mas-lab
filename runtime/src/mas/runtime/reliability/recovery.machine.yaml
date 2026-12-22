@@ -1,0 +1,39 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# What governance does with a failed ingress: try again while tries are left, or give up (and, for a repeated error,
+# ask for a rollback).
+#
+# The host gives the numbers it read: ``left`` is the tries governance has left (``max_retries - retry_count``),
+# ``repeat`` how many times in a row this same error came and ``threshold`` how many ask for a rollback. ``policy_retry``
+# is an ``error_policy`` that says *retry* for the class of the failure: it retries while a try is left and otherwise
+# lets the failure through. ``repeated`` is the backtrack plugin's question: a repeated error is a ``backtrack``, a first
+# one is retried while a try is left, else it goes through.
+schema: machine/v1
+name: recovery
+doc: "What governance does with a failed ingress: try again while tries are left, or give up or roll back."
+params: ["left", "repeat", "threshold"]
+external:
+  "the retry_on_error and backtrack_on_error plugins": [policy_retry, repeated]
+vars:
+  phase: {domain: ["idle"], init: "idle"}
+observe: ["phase"]
+inputs:
+  policy_retry: {doc: "the error policy of the failure's class says retry"}
+  repeated: {doc: "the same error came again (or for the first time)"}
+rules:
+  - {input: policy_retry, guard: "left > 0", out: "'retry'"}
+  - {input: policy_retry, guard: "left <= 0", out: "'allow'"}
+  - {input: repeated, guard: "repeat >= threshold", out: "'backtrack'"}
+  - {input: repeated, guard: "repeat < threshold and left > 0", out: "'retry'"}
+  - {input: repeated, guard: "repeat < threshold and left <= 0", out: "'allow'"}
+properties:
+  a_retry_never_rolls_back:
+    kind: transition
+    expr: "out != 'backtrack'"
+    when: "input == 'policy_retry'"
+    doc: "only a repeated error asks for a rollback"
+  a_policy_gives_retry_or_allow:
+    kind: transition
+    expr: "out == 'retry' or out == 'allow'"
+    when: "input == 'policy_retry'"
+    doc: "an error policy that says retry ends in a retry or in letting the failure through"

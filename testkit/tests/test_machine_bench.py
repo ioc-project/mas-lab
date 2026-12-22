@@ -49,3 +49,14 @@ def test_a_whole_react_turn_through_the_kernel_with_no_model_costs_well_under_a_
     from mas.testkit.machines.bench import kernel_turn_cost
 
     assert kernel_turn_cost(turns=50)["react_turn_fake_model"] < 2000
+
+
+MAX_PIPELINE_CALL_US = 150  # route stage, retry and breaker over a leaf that answers (about 13 µs when written)
+MAX_FALLBACK_EXTRA_US = 25  # what the fallback layer adds to a success (about 4 µs when written)
+
+
+def test_a_call_through_the_routing_pipeline_and_what_the_fallback_layer_adds_are_gated() -> None:
+    """The cost a call pays on every success; ``react_turn_fake_model`` guards the kernel."""
+    cost = bench.pipeline_call_cost(calls=500)
+    assert cost["pipeline_call_fake"] < MAX_PIPELINE_CALL_US, cost
+    assert cost["pipeline_call_fallback_extra"] < MAX_FALLBACK_EXTRA_US, cost

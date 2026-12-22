@@ -4,10 +4,9 @@
 
 from dataclasses import dataclass, field
 
-from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.contracts.observability import ObservabilityPlugin, TransitionEvent
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimMode, SimulatedEngine
+from mas.runtime.driver.simulated import SimMode, SimulatedEngine
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
@@ -107,7 +106,7 @@ def test_driver_attaches_parent_call_id_to_tool_call_invocation():
     # an observability plugin set is attached — force it on for this test
     # without needing a full plugin wiring. call_id/parent_call_id resolution
     # itself (_resolve_transition_ids) is also gated on having at least one
-    # subscriber (see ObservabilityOperator._notify_subscribers).
+    # subscriber (see ObservabilityOperator._notify_sinks).
     inst.obs_plugin_set = object()
     inst.driver.observability.subscribe(_CapturePlugin())
     inst.capture_session_baseline()

@@ -60,8 +60,8 @@ from typing import Any
 from mas.lab.benchmark.codecs.base import Codec
 from mas.lab.infra.datastore import DatastoreSpec
 from mas.library.standard.lib.atomic_write import write_atomic
+from mas.library.standard.lib.observability.trace_io import open_trace
 from mas.runtime.registry import import_late
-from mas.runtime.trace_io import open_trace
 
 logger = logging.getLogger(__name__)
 

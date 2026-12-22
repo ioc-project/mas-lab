@@ -22,7 +22,7 @@ from library_ioa.utils.slim_identity import SlimIdentity
 from mas.library.standard.lib.identity.contract import IdentityError
 from mas.library.standard.lib.stack import StackHandle, admission_of
 from mas.library.standard.plugins.identity.layer import IdentityLayer
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from mas.runtime.secrets.ref import SecretRef
 from mas.testkit.mocks.identity import bound_secrets
 

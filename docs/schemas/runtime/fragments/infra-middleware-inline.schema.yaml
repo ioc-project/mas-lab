@@ -5,15 +5,12 @@ $id: "infra/v1#middleware-inline"
 title: InfraMiddlewareInline
 description: >
   Inline interceptor / pipeline step. ``params`` belongs to the plugin named
-  by ``middleware`` (or by the referenced InfraMiddleware leaf).
+  by ``layer`` (or by the referenced InfraMiddleware leaf).
 type: object
 additionalProperties: false
 properties:
   ref:
     type: string
-  middleware:
-    type: string
-    description: Deprecated spelling of layer.
   layer:
     type: string
     description: Registry name of the call layer.
@@ -31,7 +28,7 @@ properties:
       ``false`` keeps the step listed and does not wrap the call. For ``retry`` it also keeps the
       documented default retry of that call kind from being added.
   for:
-    description: Call kinds this step wraps (llm, tool, send). Alias of leftover applies_to.
+    description: Call kinds this step wraps (llm, tool, send).
     oneOf:
       - type: string
       - type: array
@@ -40,12 +37,6 @@ properties:
   per:
     type: string
     enum: [all, destination]
-  applies_to:
-    description: Read-only alias of for. Mixing for and applies_to is an error.
-    type: array
-    items:
-      type: string
-      enum: [LLM_CALL, TOOL_HTTP, OTEL_EXPORT, llm, tool]
   params:
     $ref: "./infra-middleware-params.schema.yaml"
 allOf:

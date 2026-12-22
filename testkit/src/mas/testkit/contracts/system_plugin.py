@@ -25,18 +25,16 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-import pytest
+from mas.library.standard.lib.system_plugin_host import Bound, BoundSystemPlugins, SystemPluginDispatcher
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
 from mas.runtime.system_plugins.apis import system_plugin_api
 from mas.runtime.system_plugins.contract import CallContext, SessionContext, UnknownSystemToolError
-from mas.runtime.system_plugins.dispatch import SystemPluginDispatcher
-from mas.runtime.system_plugins.load import BoundSystemPlugins, _Bound
-from mas.testkit.contracts.base import make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -275,7 +273,7 @@ def _judged_first(s: SystemPluginSubject) -> None:
             fresh = s.make()
             fresh_state = fresh.bind(s.session())
             bound = BoundSystemPlugins()
-            bound.add(_Bound(name=tool.name, urn=f"kit.{tool.name}", plugin=fresh, state=fresh_state, settings={}))
+            bound.add(Bound(name=tool.name, urn=f"kit.{tool.name}", plugin=fresh, state=fresh_state, settings={}))
             entered = _spy(fresh)
             before = json.dumps(dict(fresh.snapshot(fresh_state)), sort_keys=True, default=str)
             kernel: list[Any] = [None]
@@ -370,7 +368,6 @@ def _no_secret_out(s: SystemPluginSubject) -> None:
         user_io_contract=base.user_io_contract,
         skills_dir=base.skills_dir,
         skills_state_dir=base.skills_state_dir,
-        wrap_system_tool=base.wrap_system_tool,
     )
     with mock.patch.dict(os.environ, env):
         for tool_name in [t.name for t in _tools(s.make())]:
@@ -394,37 +391,16 @@ def _state_text(plugin: Any, state: object) -> str:
 
 @invariant(
     "SP-12",
-    "There is one door to its tools: the sync call and the async call run the same effect, and no call reaches the "
-    "engine through the handle the session gave it to wrap its tools.",
+    "There is one door to its tools: the sync call and the async call run the same effect.",
 )
 def _one_door(s: SystemPluginSubject) -> None:
     base = s.session()
     for tool in _tools(s.make()):
         for args in [{}, *s.calls.get(tool.name, [])]:
-            uses: list[str] = []
-
-            def wrap(tool_obj: Any, communication: str, uses: list[str] = uses) -> Any:
-                uses.append(communication)
-                return tool_obj
-
-            def session(wrap: Any = wrap) -> SessionContext:
-                return SessionContext(
-                    spec=dict(base.spec),
-                    session_id=base.session_id,
-                    agent_id=base.agent_id,
-                    bind_scope=base.bind_scope,
-                    hitl_contract=base.hitl_contract,
-                    user_io_contract=base.user_io_contract,
-                    skills_dir=base.skills_dir,
-                    skills_state_dir=base.skills_state_dir,
-                    wrap_system_tool=wrap,
-                )
-
             outcomes = []
             for door in ("acall", "call"):
                 plugin = s.make()
-                state = plugin.bind(session())
-                bound_uses = len(uses)
+                state = plugin.bind(base)
                 try:
                     if door == "acall":
                         result: Any = _call(plugin, tool.name, copy.deepcopy(args), state)
@@ -444,9 +420,6 @@ def _one_door(s: SystemPluginSubject) -> None:
                     raise
                 except Exception as exc:  # noqa: BLE001  (the same refusal is the same behaviour)
                     outcome = ("raised", type(exc).__name__)
-                assert len(uses) == bound_uses, (
-                    f"{tool.name}{args}: a call reached for the handle the session gave it to wrap its tools"
-                )
                 outcomes.append((*outcome, _state_text(plugin, state)))
             if len(outcomes) < 2:
                 continue
@@ -493,12 +466,14 @@ def _interrupt_atomic(s: SystemPluginSubject) -> None:
                 )
 
 
-def run_invariants(subject: SystemPluginSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+KIT = Kit(INVARIANTS)
+run_invariants = KIT.run
 
 
-class SystemPluginConformance:
+class SystemPluginConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -514,11 +489,3 @@ class SystemPluginConformance:
     def _subject(self) -> SystemPluginSubject:
         name = self.plugin_name or getattr(self.make_plugin(), "name", "") or type(self.make_plugin()).__name__
         return SystemPluginSubject(self.make_plugin, name, self.session, dict(self.calls or {}))
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

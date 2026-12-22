@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CI_REPLAY_YAML = REPO_ROOT / "tests" / "fixtures" / "llm-cache" / "ci-replay.yaml"

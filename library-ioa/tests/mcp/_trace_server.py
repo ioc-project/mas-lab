@@ -5,7 +5,7 @@ import json
 
 from library_ioa.plugins.mcp.server import _wrapped_tool_fn
 from mas.library.standard.lib.comm.headers import get_headers
-from mas.runtime.boundary.agentcomm.protocol import current_span, current_trace
+from mas.runtime.contracts.agent_comm import current_span, current_trace
 from mcp.server.mcpserver import MCPServer
 
 

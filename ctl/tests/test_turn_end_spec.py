@@ -11,7 +11,7 @@ import pytest
 from mas.ctl.manifest.agency_groups import expand_agency_groups
 from mas.ctl.manifest.mas_agent_merge import compile_agent_spec
 from mas.ctl.manifest.spec_bindings import SpecBindingError, validate_agent_spec_bindings
-from mas.runtime.boundary.turn_end import TurnEndError
+from mas.runtime.contracts.turn_end import TurnEndError
 
 IDS = ["a1", "a2", "a3"]
 RING = {"kind": "ring", "params": {"directed": True}}
@@ -79,17 +79,6 @@ def test_a_turn_end_that_does_not_fit_is_refused(binding: dict, needle: str) -> 
         validate_agent_spec_bindings({"turn_end": binding, **sends})
 
 
-def test_an_agent_with_a_turn_end_runs_its_turns_in_the_inbox_unless_it_names_a_receive_api() -> None:
-    from mas.ctl.session.receive_api import receive_binding
-
-    mas = expand_agency_groups(_mas(topology=RING))
-    spec = _compiled(mas, "a1", _te(max_turns=6))
-    assert receive_binding({"spec": spec}) == {"type": "inbox", "params": {"merge": "per_message"}}
-    spec["communication"]["receive_api"] = {"type": "inbox"}
-    assert receive_binding({"spec": spec}) == {"type": "inbox"}
-    assert receive_binding({"spec": {}}) is None
-
-
 def test_the_checked_view_counts_the_groups_the_run_offers() -> None:
     from mas.ctl.manifest.mas_agent_merge import mas_reach
 
@@ -103,7 +92,7 @@ def test_what_a_request_says_to_the_user_goes_back_by_the_endpoint_it_came_in_by
     from mas.ctl.executor.stacks import ChainHandles
     from mas.library.standard.lib.comm.headers import merge_headers
     from mas.library.standard.lib.comm.message import message_envelope
-    from mas.runtime.boundary.turn_end import build_turn_end
+    from mas.runtime.contracts.turn_end import build_turn_end
 
     handles = ChainHandles()
     a1 = handles.inbox_host("a1", lambda *args: "", "s1")

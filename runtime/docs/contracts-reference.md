@@ -15,7 +15,7 @@ hook dispatch or registry-driven composition.
 
 | Family | Meaning | Examples |
 | --- | --- | --- |
-| Capability | What the runtime can access or expose | `ToolContract`, `MemoryContract`, `RecorderContract` |
+| Capability | What the runtime can access or expose | `ToolContract`, `MemoryContract` |
 | Orchestration | How control flows across agents | `DelegationContract` |
 | Governance | What is permitted | `budget@v1`, governance plugins |
 
@@ -35,7 +35,7 @@ Runtime or planner
   -> ToolContract.list_tools()
   -> budget@v1 (accounting map)
   -> ToolContract.call_tool()
-  -> RecorderContract.emit()
+  -> observability event
 ```
 
 Model execution:
@@ -44,7 +44,7 @@ Model execution:
 Runtime
   -> budget@v1 (accounting map)
   -> EngineContract / LLMProvider
-  -> RecorderContract.emit()
+  -> observability event
 ```
 
 Delegation:

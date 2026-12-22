@@ -125,7 +125,7 @@ class TestMixedLocalAndMCPDispatch:
         import asyncio
 
         from library_ioa.plugins.mcp.client import MCPClient
-        from mas.runtime.engine.manifest_tool_provider import build_manifest_tool_provider
+        from mas.runtime.registry.tool_servers import build_manifest_tool_provider
 
         port = free_port()
         proc = subprocess.Popen(

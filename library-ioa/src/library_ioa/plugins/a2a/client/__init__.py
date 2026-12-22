@@ -14,8 +14,8 @@ from a2a.types import Role, SendMessageRequest, TaskState
 from google.protobuf.json_format import MessageToDict
 from mas.library.standard.lib.stack import SessionHook, Unauthenticated
 from mas.runtime.aio import LoopCache
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
-from mas.runtime.transport.http_timeout import http_timeout
+from mas.runtime.contracts.agent_comm import AgentCommError
+from mas.runtime.http_timeout import http_timeout
 
 from library_ioa.plugins.a2a.handshake import complete
 

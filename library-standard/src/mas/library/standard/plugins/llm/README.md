@@ -12,13 +12,12 @@ owns `LLMProvider`, the registry, model catalog, and payload mapping.
 | `openai` | OpenAI-compatible `/chat/completions` (OpenAI, Azure, Ollama, LiteLLM, vLLM) | `plugins/llm/openai.py` |
 | `anthropic` | Anthropic Messages API over `http` | `plugins/llm/anthropic.py` |
 | `gemini` | Gemini `generateContent` over `http` | `plugins/llm/gemini.py` |
-| `cache` | Disk-cache decorator around a routed protocol plugin | `plugins/llm/cache.py` |
 
 Register additional wire protocols the same way as tools: `type: llm_provider`
 in `library.yaml`, then claim models with `spec.models[].kind`. Infra
 `spec.protocol` (default `openai`) fills `kind` when the agent omits it.
 
-Do **not** put `kind: cache` on `spec.models[]`. The only LLM response cache
+Do **not** put `kind: llm_cache` on `spec.models[]`. The only LLM response cache
 is the `llm_cache` infra step (`--cache-read` / `--cache-write`,
 `MAS_LLM_CACHE_READ` / `_WRITE`, or `RuntimeEngine` `cache.read` / `write`).
 A future Bedrock plugin is a new class in this package, not a runtime

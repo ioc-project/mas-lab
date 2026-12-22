@@ -1,0 +1,15 @@
+spec:
+  kinds:
+    model_router:
+      category: model_router
+      resource: which served model gets each model call (the choice is a name; the call goes out as it always did)
+      contract: mas.runtime.contracts.model_router:ModelRouter
+      machine: function
+      slots: []
+      checks: model_router
+      kit: {module: model_router, subject: ModelRouterSubject, kernel: [contracts/model_router.py]}
+      properties:
+        - {id: declared_params, class: structure, tier: sanity, severity: medium, composes: true, invariants: [MR-01], statement: "It declares its parameters as a valid JSON Schema for an object, its examples fit and a parameter nothing reads is refused."}
+        - {id: names_served_model, class: safety, tier: contract, severity: high, composes: true, invariants: [MR-02, MR-03], statement: "route() names a model the infra serves or the one the call asked for, and the only error that leaves it is RoutingError."}
+        - {id: pure_choice, class: determinism, tier: contract, severity: high, composes: true, invariants: [MR-04, MR-05, MR-06], statement: "route() leaves the request and the candidates as they were, two routers built from the same params answer alike, and none reads an environment variable."}
+        - {id: ordered_routes, class: determinism, tier: contract, severity: high, composes: true, invariants: [MR-07, MR-08], statement: "order() keeps every route once, puts the routes of the model route() picks first and keeps the order of the rest, raises RoutingError as route() does and needs no candidates."}

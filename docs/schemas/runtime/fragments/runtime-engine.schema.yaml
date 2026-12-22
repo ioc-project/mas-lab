@@ -60,14 +60,7 @@ properties:
         default: false
         description: >
           Check the declaration of a plugin again on every API call and, after each refusal, that the state behind
-          the APIs did not change (the plugin API gate's debug mode). Replaces the environment variable
-          `MAS_API_DEBUG`, which still works for one release with a warning.
-      verify_machines:
-        type: boolean
-        default: false
-        description: >
-          Old name of `machine_events: true`. A run is no longer put to a spec while it runs: it writes its steps
-          and is judged offline (`mas-ctl trace judge`).
+          the APIs did not change (the plugin API gate's debug mode).
       require_proofs:
         type: string
         enum: [off, warn, refuse]

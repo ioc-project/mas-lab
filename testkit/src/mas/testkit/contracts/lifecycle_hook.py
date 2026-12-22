@@ -31,8 +31,7 @@ from typing import Any
 from unittest import mock
 
 import jsonschema
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Kit, PluginConformance, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -304,29 +303,13 @@ def declared(s: LifecycleHookSubject) -> set[str]:
         return set()
 
 
-def run_invariants(subject: LifecycleHookSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("lifecycle_hook", declared(subject)))
+KIT = Kit(INVARIANTS, "lifecycle_hook", declared)
+run_invariants = KIT.run
 
 
-class LifecycleHookConformance:
+class LifecycleHookConformance(PluginConformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
 
-    plugin_class: type | None = None
-    plugin_name: str | None = None
+    kit = KIT
 
-    def make_plugin(self):
-        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
-        return self.plugin_class()
-
-    def _subject(self) -> LifecycleHookSubject:
-        return LifecycleHookSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        if why := Applies("lifecycle_hook", declared(self._subject())).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+    subject_type = LifecycleHookSubject

@@ -82,8 +82,8 @@ def list_runtime_machines() -> list[RegistryEntry]:
         RegistryEntry(id="M_memory", layer="runtime.machine"),
         RegistryEntry(id="M_session", layer="runtime.machine"),
         RegistryEntry(id="M_transport", layer="runtime.machine"),
-        RegistryEntry(id="M_gov", layer="runtime.boundary"),
-        RegistryEntry(id="M_obs", layer="runtime.boundary"),
+        RegistryEntry(id="M_gov", layer="runtime.machine"),
+        RegistryEntry(id="M_obs", layer="runtime.machine"),
     ]
 
 

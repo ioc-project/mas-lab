@@ -7,10 +7,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from mas.library.skills.lib.registry import SkillRecord, SkillRegistry
+from agentskills.registry import SkillRecord, SkillRegistry
 from mas.library.skills.plugins.plugin_skills_native import NativeSkillPlugin
 from mas.library.skills.plugins.sk_shell import RunSkillScriptPlugin
 from mas.library.skills.plugins.system_tools import RunSkillScriptSystemPlugin
+from mas.runtime.contracts.session_handles import SessionHandles
 from mas.runtime.system_plugins import SessionContext
 
 
@@ -36,9 +37,7 @@ def _registry_with_scripts(tmp_path: Path, name: str = "my-skill") -> SkillRegis
 
 class _FakeCtx:
     def __init__(self, registry: SkillRegistry | None = None, session_id: str = "sess-1"):
-        self.session_id = session_id
-        if registry is not None:
-            self.skill_registry = registry
+        self.handles = SessionHandles(session_id=session_id, skill_registry=registry)
 
 
 # ---------------------------------------------------------------------------

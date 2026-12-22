@@ -6,9 +6,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.envelope import (
+from mas.runtime.driver.obs_tap import ObservabilityOperator
+from mas.runtime.edge.envelope import (
     EnvelopeContext,
     GuardedProductComposer,
     LlmCallRequest,
@@ -18,6 +17,7 @@ from mas.runtime.kernel.envelope import (
     run_egress_authorize_envelope,
     run_ingress_validate_envelope,
 )
+from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.state import QProduct
 from mas.runtime.schema.envelope import (
     EGRESS_ENVELOPE_SYMBOLS,
@@ -107,7 +107,7 @@ def test_llm_contract_execute_stamps_request_on_engine_io() -> None:
             temperature=0.3,
         ),
     )
-    from mas.runtime.kernel.envelope import run_contract_execute_obs
+    from mas.runtime.edge.envelope import run_contract_execute_obs
 
     run_contract_execute_obs(ctx)
     ios = [e for e in ctx.observability.events if e.kind == ObsEventKind.ENGINE_IO]  # type: ignore[union-attr]
@@ -142,7 +142,7 @@ def test_llm_post_execute_does_not_copy_request_onto_return() -> None:
         max_tokens=128,
         usage={"total_tokens": 9},
     )
-    from mas.runtime.kernel.envelope import run_ingress_validate_envelope
+    from mas.runtime.edge.envelope import run_ingress_validate_envelope
 
     run_ingress_validate_envelope(ctx)
     returns = [e for e in ctx.observability.events if e.kind == ObsEventKind.ENGINE_IO_RETURN]  # type: ignore[union-attr]
@@ -157,7 +157,7 @@ def test_llm_post_execute_does_not_copy_request_onto_return() -> None:
 
 
 def test_return_drops_the_cap_when_it_is_the_one_stamped_on_start() -> None:
-    from mas.runtime.kernel.envelope import run_ingress_validate_envelope
+    from mas.runtime.edge.envelope import run_ingress_validate_envelope
 
     obs = ObservabilityOperator()
     obs.record_engine_io(correlation_id=7, op="LLM_CALL", max_tokens=128)
@@ -198,7 +198,7 @@ def test_llm_post_execute_emits_parallel_tool_calls() -> None:
             ToolCallSpec(tool_name="beta", tool_arguments={}),
         ),
     )
-    from mas.runtime.kernel.envelope import run_ingress_validate_envelope
+    from mas.runtime.edge.envelope import run_ingress_validate_envelope
 
     run_ingress_validate_envelope(ctx)
     returns = [e for e in ctx.observability.events if e.kind == ObsEventKind.ENGINE_IO_RETURN]  # type: ignore[union-attr]
@@ -285,7 +285,7 @@ def test_egress_block_closes_contract_envelope() -> None:
     ctx_obs = ObservabilityOperator()
     q = QProduct()
     q.scheduled_egress = "TOOL_CALL"
-    q.pending_tool_name = "web-search"
+    q.assign("pending_tool_name", "web-search")
     run = RunLedger()
     config = KernelConfig(hitl_on_tool=False, egress_governance_plugin=_BlockPlugin())
     with runtime_binding(None, ctx_obs):
@@ -302,7 +302,7 @@ def test_egress_block_closes_contract_envelope() -> None:
 
 def test_envelope_works_without_governance_plugins() -> None:
     ctx = _ctx()
-    ctx.config = KernelConfig(hitl_on_tool=False, gov_block_destructive=False)
+    ctx.config = KernelConfig(hitl_on_tool=False)
     decision = run_egress_authorize_envelope(ctx)
     assert decision.value == "ALLOW"
     assert ctx.observability is not None
@@ -318,7 +318,7 @@ def test_contract_kind_memory_and_transport() -> None:
 def test_egress_without_gov_collapses_symbols_and_skips_policy() -> None:
     ctx = _ctx()
     ctx.config = replace(
-        KernelConfig(hitl_on_tool=True, gov_block_destructive=True),
+        KernelConfig(hitl_on_tool=True),
         enable_governance=False,
     )
     run_egress_authorize_envelope(ctx)

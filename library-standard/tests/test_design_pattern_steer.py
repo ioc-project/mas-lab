@@ -21,6 +21,7 @@ from mas.library.standard.plugins.design_patterns.supervised import Deterministi
 from mas.library.standard.plugins.design_patterns.tree_of_thoughts import TreeOfThoughtsPlugin
 from mas.library.standard.plugins.design_patterns.verifier import DeterministicVerifierPlugin
 from mas.library.standard.plugins.design_patterns.voting import DeterministicVotingPlugin
+from mas.runtime.kernel import pattern
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.kernel.state import DpState
 from mas.runtime.schema.egress import RequestCtxAssembly
@@ -61,5 +62,5 @@ def test_kernel_applies_steer_for_every_library_pattern() -> None:
         result = kernel.transition(event)
         assert kernel.q.dp is DpState.CTX_BUILD, plugin.plugin_id
         assert isinstance(result.egress[-1], RequestCtxAssembly), plugin.plugin_id
-        leftover = plugin.handle_event(kernel.q, kernel.run, event, config=kernel.config)
+        leftover = pattern.handle(plugin, kernel.q, kernel.run, event, kernel.config)
         assert not any(isinstance(item, RequestCtxAssembly) for item in leftover), plugin.plugin_id

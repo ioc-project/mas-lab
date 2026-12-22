@@ -1,0 +1,25 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The retry of one MCP request whose held session the server forgot: once, on a new session, and only for that signal.
+#
+# `gone` is the one failure that proves the server did not serve the request (a 404 on the session) when a session hook
+# (an identity scope) is below the client; the first is retried on a new session, a second is the caller's. Any other
+# failure is the caller's at once. What counts as `gone` (the error, the scope, the hooks) is read by the client.
+schema: machine/v1
+name: mcp_retry
+doc: "One MCP request: retried once on a new session when the server forgot the held one."
+external:
+  "the client": [gone, failed]
+vars:
+  retried: {domain: "nat", init: 0}
+observe: ["retried"]
+inputs:
+  gone: {doc: "the request failed because the server does not hold the session, and the client may replay it"}
+  failed: {doc: "the request failed in any other way"}
+rules:
+  - {input: "gone", guard: "retried == 0", set: {retried: "1"}, out: "'retire_retry'"}
+  - {input: "gone", guard: "retried > 0", out: "'raise'", accepted: false}
+  - {input: "failed", out: "'raise'", accepted: false}
+properties:
+  a_request_is_sent_at_most_twice: {kind: invariant, expr: "retried <= 1", doc: "one retry, never more"}
+  only_the_first_gone_is_retried: {kind: transition, expr: "out == 'raise'", when: "input == 'failed' or retried > 0", doc: "another failure, or a second one, is the caller's"}

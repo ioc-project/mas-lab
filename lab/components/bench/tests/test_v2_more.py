@@ -4,59 +4,19 @@ from __future__ import annotations
 
 import time
 
-from mas.lab.benchmark.pipeline.artifact import ArtifactType, plan_time_check
+from mas.lab.benchmark.pipeline.artifact import ArtifactType
 from mas.lab.benchmark.pipeline.channel import InprocChannel, set_channel
 from mas.lab.benchmark.pipeline.keys import RunKey
-from mas.runtime.boundary.obs.event_stream import emit_to_channel, set_channel_emitter
-
-
-def test_artifact_plan_time_check() -> None:
-    prod = ArtifactType(name="data", shape="records", version=1)
-    cons = ArtifactType(name="data", shape="records", version=1)
-    assert plan_time_check([(prod, cons)]) == []
-    warn = plan_time_check(
-        [
-            (
-                ArtifactType(name="data", shape="records", version=1),
-                ArtifactType(name="metrics", shape="value", version=2),
-            )
-        ]
-    )
-    assert warn
+from mas.runtime.contracts.events import emit_to_channel, set_channel_emitter
 
 
 def test_emit_to_channel_noop_without_emitter() -> None:
     emit_to_channel({"kind": "llm_call_end"})
 
 
-def test_live_channel_sink_publishes_native_not_metric() -> None:
-    from mas.lab.benchmark.pipeline.live_sink import LiveChannelSink
-
-    ch = InprocChannel()
-    set_channel(ch)
-    from mas.lab.benchmark.pipeline.channel import set_stream_id
-
-    key = RunKey("e", "s", "i", "r1")
-    sid = key.stream_id()
-    set_stream_id(sid)
-    ch.publish_sync(sid, {"kind": "llm_call_end"})
-    kinds = [f.body.get("kind") for f in ch.replay(sid)]
-    assert kinds == ["llm_call_end"]
-
-    sink = LiveChannelSink()
-    sink.emit({"kind": "tool_call_end"})
-    kinds = [f.body.get("kind") for f in ch.replay(sid)]
-    assert kinds[-1] == "tool_call_end"
-
-
 def test_event_stream_forwards_native_not_mealy_to_channel() -> None:
     from mas.lab.benchmark.pipeline.ui_bridge import forward_native_to_channel
-    from mas.runtime.boundary.obs.event_stream import (
-        EventStream,
-        publish_event,
-        reset_event_stream,
-        set_event_stream,
-    )
+    from mas.runtime.contracts.events import EventStream, publish_event, reset_event_stream, set_event_stream
 
     ch = InprocChannel()
     set_channel(ch)

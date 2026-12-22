@@ -6,15 +6,15 @@ from __future__ import annotations
 
 import json
 
-from mas.runtime.boundary.context.working_memory import WorkingMemoryStore
-from mas.runtime.boundary.gov.transition import build_gov_transition
-from mas.runtime.driver.driver import _engine_payload_json
-from mas.runtime.engine.infra_pipeline import _completion_from_cached_text, provider_result_return
-from mas.runtime.engine.llm_cache import middleware_cache_deserialize, middleware_cache_serialize
-from mas.runtime.engine.llm_live import LiveLlmEngine
+from mas.library.standard.lib.context.working_memory_store import WorkingMemoryStore
+from mas.library.standard.lib.llm.cache import middleware_cache_deserialize, middleware_cache_serialize
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
+from mas.runtime.contracts.governance import build_gov_transition
+from mas.runtime.driver.executors.engine import payload_json as _engine_payload_json
+from mas.runtime.edge.state_serialize import run_from_dict, run_to_dict
 from mas.runtime.kernel.run_event import from_engine_return
 from mas.runtime.kernel.state import RunEvent, RunLedger
-from mas.runtime.kernel.state_serialize import run_from_dict, run_to_dict
+from mas.runtime.layers.pipeline import completion_from_cached_text, provider_result_return
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn, ToolCallSpec
 
@@ -73,7 +73,7 @@ def test_llm_live_propagates_provider_state_single_and_parallel() -> None:
 def test_pipeline_text_round_trip_keeps_provider_state() -> None:
     io = InvokeEngineIo(correlation_id=1, op="LLM_CALL")
     ret = provider_result_return(io, {}, _call_message(1))
-    assert _completion_from_cached_text(ret.text)["provider_state"] == STATE
+    assert completion_from_cached_text(ret.text)["provider_state"] == STATE
 
 
 def test_cache_hit_replays_provider_state() -> None:
@@ -82,7 +82,7 @@ def test_cache_hit_replays_provider_state() -> None:
     leaf = provider_result_return(io, {}, _call_message(2))
     stored = middleware_cache_serialize(leaf)
     hit = middleware_cache_deserialize(stored, 5)
-    replayed = _completion_from_cached_text(hit.text)
+    replayed = completion_from_cached_text(hit.text)
     assert replayed["provider_state"] == STATE
     assert _convert(replayed).provider_state == STATE
 
@@ -146,7 +146,7 @@ def test_observability_payloads_exclude_provider_state() -> None:
 
 
 def test_event_log_drops_provider_state_from_any_payload_with_messages() -> None:
-    from mas.runtime.boundary.obs.operator import ObservabilityOperator
+    from mas.runtime.driver.obs_tap import ObservabilityOperator
 
     operator = ObservabilityOperator()
     messages = [

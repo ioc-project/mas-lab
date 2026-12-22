@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 
 import click
 from mas.ctl.overrides.bind import combine_overrides
@@ -66,8 +67,7 @@ events_sink_option = click.option(
     help=(
         "Send events to this infra Application row (adds it to the Flavour's bind.events). "
         "Adds that sink; native events.jsonl still records unless a Control named the "
-        "observability list (including []) or leftover agent observability named plugins, "
-        "or --no-events / --events-format replaced the set."
+        "observability list (including []) or leftover agent observability named plugins."
     ),
 )
 
@@ -86,7 +86,7 @@ middleware_option = click.option(
     "--middleware",
     "middleware_refs",
     multiple=True,
-    help=("Infra middleware ref (repeatable). Merged after workspace middleware / infra_interceptors."),
+    help=("Infra middleware ref (repeatable). Merged after the workspace middleware refs."),
 )
 
 
@@ -101,6 +101,15 @@ listen_option = click.option(
         "remote peer). Expands to --override infra:…; same merge path as "
         "--infra-ref YAML."
     ),
+)
+
+replay_run_option = click.option(
+    "--replay-run",
+    "replay_run",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=None,
+    help="Route as a recorded run did: restore the models its endpoints reported from its run folder, asking no "
+    "endpoint (use with --cache-read-only). Refused when the route table now builds another version.",
 )
 
 

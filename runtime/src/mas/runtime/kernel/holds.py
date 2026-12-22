@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any, NamedTuple
 
-from mas.runtime.kernel.store import EMPTY, FrozenDict, Op, Store
+from mas.runtime.kernel.store import EMPTY, FrozenDict, from_table
 from mas.runtime.kernel.types import HitlHold
 
 __all__ = ["HOLDS", "SCOPES", "Holds"]
@@ -75,17 +75,5 @@ def _ended(holds: Holds, keep: bool = False) -> tuple[Holds, None]:
     return (holds if keep or not holds.by_id else Holds()), None
 
 
-_W = frozenset
-HOLDS = Store(
-    "holds",
-    Holds,
-    {
-        "set": Op(_set, _W({"by_id"}), "assign the holds (a design pattern of the first plugin API does)"),
-        "open": Op(_open, _W({"by_id"}), "a human answer is asked for"),
-        "release": Op(_release, _W({"by_id"}), "a hold is answered, or every hold ends"),
-        "defer": Op(_defer, _W({"by_id"}), "an answer came while paused"),
-        "undefer": Op(_undefer, _W({"by_id"}), "the deferred answer is released"),
-        "ended": Op(_ended, _W({"by_id"}), "a turn ended"),
-    },
-)
+HOLDS = from_table("holds", globals())
 step = HOLDS.step

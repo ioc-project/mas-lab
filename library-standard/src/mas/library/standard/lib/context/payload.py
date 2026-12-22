@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from mas.runtime.boundary.context.chunk_meta import strip_chunk_meta
-from mas.runtime.boundary.context.provider_invariant import tool_call_pairs
+from mas.runtime.contracts.chunk_meta import strip_chunk_meta
+from mas.runtime.contracts.context_assembly import tool_call_pairs
 
 
 def start_of_tool_group(messages: list[dict[str, Any]], index: int) -> int:

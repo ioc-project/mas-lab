@@ -4,8 +4,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from mas.ctl.executor.mas_session import make_workflow_send
@@ -13,7 +14,7 @@ from mas.ctl.executor.stacks import ChainHandles
 from mas.ctl.session.controller import ConversationConfig, SessionController
 from mas.library.standard.plugins.receive_api.inbox import Inbox
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.kernel.state import DpState, LifecycleState, ScheduledEgress
+from mas.runtime.machines.design_pattern.decision import Answer, Decision, Turn
 from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin
 from mas.runtime.schema.egress import EmitClientResponse
 from mas.runtime.schema.ingress import UserInputReceived
@@ -34,24 +35,15 @@ class _WaitsForPeers(DesignPatternPlugin):
     """Opens a vote on a user task; when a message from itself arrives (a timer) with the vote open, it gives up."""
 
     plugin_id = "waits-for-peers@test"
+    SENDS_TOOL_CALLS = False
 
-    def handle_event(self, q, run, event, *, config):
-        if q.ctrl != LifecycleState.RUNNING or not isinstance(event, UserInputReceived):
-            return []
-        if event.sender == "opener" and q.dp_data.get("open"):  # a message from itself: the timer
-            q.dp_data["open"] = False
-            return [EmitClientResponse(content=f"ABORTED: {event.text}")]
-        q.dp_data["open"] = True
-        return [EmitClientResponse(content="vote in progress")]
+    def start(self, turn: Turn, event: UserInputReceived) -> Mapping[str, Any]:
+        if event.sender == "opener" and turn.data.get("open"):  # a message from itself: the timer
+            return {"open": False, "say": f"ABORTED: {event.text}"}
+        return {"open": True, "say": "vote in progress"}
 
-    def on_user_input(self, ctx, event) -> DpState:
-        return DpState.IDLE
-
-    def on_context_complete(self, ctx) -> tuple[DpState, ScheduledEgress | None]:
-        return DpState.IDLE, None
-
-    def on_evaluate(self, ctx) -> tuple[DpState, ScheduledEgress | None]:
-        return DpState.IDLE, None
+    def decide(self, turn: Turn) -> tuple[Mapping[str, Any], Decision]:
+        return turn.data, Answer(EmitClientResponse(content=turn.data["say"]))
 
 
 def _timer_call(host: object, tool: str, **args: object) -> str:

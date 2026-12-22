@@ -1,0 +1,64 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# One call that may go to another route: how many routes it tries, when it moves on and when it gives up.
+#
+# The table does not call, route or read a clock. It says what to do (``try``, ``return``, ``exhausted``, ``refused``)
+# and takes what happened as its next input: ``ok`` or one of the failures. The layer that classifies a failure says
+# which: ``eligible_fail`` when the failure is of a class the layer moves on from and trying another route cannot run
+# the call twice (the call may repeat, or the request never left), ``final_fail`` when it is not, ``none_left`` when
+# the route stage has no route the call has not tried, or the call's deadline is spent. Each route is one try: the
+# routes a name has, bounded by ``routes``, are what the call is given; what a route does with its own failures
+# (retry, breaker) happened before the failure got here.
+#
+# A final failure ends the call as ``refused``: the failure itself goes on untouched. A call that ran out of routes
+# after at least one failure is ``exhausted``: every route it tried failed. A name with no route at all, never tried,
+# is ``refused`` too.
+schema: machine/v1
+name: fallback
+doc: "One call that may go to another route: how many routes it tries, when it moves on and when it gives up."
+params: ["routes"]
+check_bound: 3
+external:
+  "the fallback layer": [start, ok, eligible_fail, final_fail, none_left]
+vars:
+  phase: {domain: ["ready", "trying", "done", "failed"], init: "ready"}
+  tried: {domain: "nat", init: 0}
+  failed: {domain: "nat", init: 0}
+  cap: {domain: "nat", init: 0}
+observe: ["phase", "tried", "failed", "cap"]
+inputs:
+  start: {where: "phase == 'ready'", doc: "the call is about to go to its first route"}
+  ok: {where: "phase == 'trying'", doc: "the route answered"}
+  eligible_fail: {where: "phase == 'trying'", doc: "the route failed in a way the call may go on from"}
+  final_fail: {where: "phase == 'trying'", doc: "the route failed in a way the call must not go on from"}
+  none_left: {where: "phase == 'trying'", doc: "no route is left to try, or the deadline of the call is spent"}
+rules:
+  - {input: start, set: {phase: "'trying'", tried: "1", cap: "routes"}, out: "'try'"}
+  - {input: ok, set: {phase: "'done'"}, out: "'return'"}
+  - {input: eligible_fail, guard: "tried < cap", set: {tried: "tried + 1", failed: "failed + 1"}, out: "'try'"}
+  - {input: eligible_fail, guard: "tried >= cap", set: {phase: "'failed'", failed: "failed + 1"}, out: "'exhausted'"}
+  - {input: final_fail, set: {phase: "'failed'"}, out: "'refused'"}
+  - {input: none_left, set: {phase: "'failed'"}, out: "'exhausted' if failed > 0 else 'refused'"}
+properties:
+  a_call_ends:
+    kind: reaches
+    expr: "phase == 'done' or phase == 'failed'"
+    doc: "from every state the call can end"
+  routes_are_bounded:
+    kind: invariant
+    expr: "tried <= cap or cap == 0"
+    doc: "a call goes to at most as many routes as it was given: tried <= max_routes"
+  every_failure_is_a_route_tried:
+    kind: invariant
+    expr: "failed <= tried"
+    doc: "a route fails only after it was tried"
+  an_ended_call_is_not_tried_again:
+    kind: transition
+    expr: "out != 'try'"
+    when: "phase == 'done' or phase == 'failed'"
+    doc: "a call that returned or failed never goes to another route"
+  a_final_failure_goes_on_untouched:
+    kind: transition
+    expr: "out == 'refused'"
+    when: "input == 'final_fail'"
+    doc: "a failure the call must not go on from ends it as the failure itself, never as a route failure"

@@ -16,12 +16,12 @@ from mas.library.standard.lib.comm.payload import (
     peer_steer_control,
 )
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.library.standard.plugins.design_patterns.linear import DeterministicLinearPlugin
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
-from mas.runtime.boundary.control.contract import ControlCapability, ControlDenied, SessionPaused
+from mas.runtime.contracts.agent_comm import AgentCommError, SendContext
+from mas.runtime.contracts.control import ControlCapability, ControlDenied, SessionPaused
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.driver.mocks import AutoCtxAssembler
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.schema.egress import RequestCtxAssembly
 from mas.runtime.schema.ingress import UserInputReceived

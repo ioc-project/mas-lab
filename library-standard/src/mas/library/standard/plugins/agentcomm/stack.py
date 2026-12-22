@@ -17,9 +17,9 @@ from mas.library.standard.lib.comm.send_context import merge_send_context
 from mas.library.standard.lib.stack import Envelope, Handler, Layer, Stack, StackError, StackSendError
 from mas.library.standard.lib.stack.agent_comm import to_envelope
 from mas.library.standard.lib.stack.layer import LinkIdentity
-from mas.library.standard.lib.stack.legacy import LinkLayer, adapt_legacy
-from mas.runtime.boundary.agentcomm.carried import UNSUPPORTED, CarriedRefusal, Negotiates, Offer, Profile
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
+from mas.library.standard.lib.stack.link import LinkLayer, adapt_bottom
+from mas.runtime.contracts.agent_comm import AgentCommError, SendContext
+from mas.runtime.contracts.carried import UNSUPPORTED, CarriedRefusal, Negotiates, Offer, Profile
 from mas.runtime.machines.carry import require_carry
 from mas.runtime.state.registry import DeclaresState
 
@@ -47,9 +47,8 @@ class StackAgentComm(LinkIdentity):
     """Compose ``layers`` bottom to top; calls enter at the top.
 
     The first layer is a link: a ``Layer`` that sends, or any object with
-    ``send(target, task, ...)``. The layers above are generic ``Layer`` objects
-    (for example the ``a2a-rpc`` layer) or ``BoundLayer`` decorators, a
-    deprecated form; ``adapt_legacy`` turns a link or decorator into a ``Layer``.
+    ``send(target, task, ...)`` (``adapt_bottom`` turns it into a ``Layer``). The layers above are generic
+    ``Layer`` objects (for example the ``a2a-rpc`` layer).
     The generic ``Stack`` underneath starts the layers bottom first, merges
     their capabilities, and stamps a child ``traceparent`` on every send. The
     link at the bottom supplies ``SendContext.sender`` from its ``agent_id``.
@@ -86,9 +85,7 @@ class StackAgentComm(LinkIdentity):
         if not raw:
             raise ValueError("agent_comm/stack requires at least one layer")
         built = instantiate_layers("agent_comm", raw, extra)
-        self._stack = Stack(
-            [adapt_legacy(item, bottom=index == 0) for index, item in enumerate(built)], untraced=untraced
-        )
+        self._stack = Stack([adapt_bottom(built[0]), *built[1:]], untraced=untraced)
 
     def inbox(self, agent_id: str) -> Any:
         """The inbox ``agent_id`` owns, or None when the stack has no inbox directory."""

@@ -17,8 +17,8 @@ FIRST = (
     "mas.runtime.kernel.peers",
     "mas.runtime.machines.gov",
     "mas.runtime.machines.gov_envelope",
-    "mas.runtime.boundary.gov.filter",
-    "mas.runtime.boundary.gov.plugin",
+    "mas.runtime.contracts.governance",
+    "mas.runtime.driver.executors.gov",
 )
 
 

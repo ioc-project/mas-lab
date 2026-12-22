@@ -15,17 +15,17 @@ from typing import Any, Callable, Mapping
 
 from mas.library.telemetry.transport.registry import ClassifierSet
 from mas.library.telemetry.transport.warnings import warn_once
-from mas.runtime.schema.transport import (
-    INTERNAL,
-    SOURCE_SDK_SPAN,
-    TransportEvent,
-)
-from mas.runtime.transport.classifier import (
+from mas.runtime.contracts.transport_classifier import (
     Drop,
     Emit,
     Passthrough,
     SpanView,
     TransportClassifier,
+)
+from mas.runtime.schema.transport import (
+    INTERNAL,
+    SOURCE_SDK_SPAN,
+    TransportEvent,
 )
 from mas.runtime.transport.emit import emit_transport, protocol_config
 

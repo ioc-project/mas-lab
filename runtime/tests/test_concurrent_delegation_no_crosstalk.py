@@ -7,13 +7,11 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
-from mas.library.standard.plugins.delegation.llm_delegator import LlmDelegator
-from mas.runtime.boundary.context.working_memory_registry import (
-    WorkingMemoryRegistry,
-    WorkingMemorySnapshot,
-)
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
+from mas.library.standard.plugins.system_tools.send import SendTool as LlmDelegator
+from mas.runtime.contracts.context_host import WorkingMemorySnapshot
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 
 
 @pytest.mark.asyncio

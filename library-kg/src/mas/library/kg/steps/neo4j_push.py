@@ -21,12 +21,6 @@ _ENV_USER = "NEO4J_USER"
 _ENV_DATABASE = "NEO4J_DB_AGENT"
 
 
-def _as_artifact(inp: "KGArtifact | str | Path") -> KGArtifact:
-    if isinstance(inp, KGArtifact):
-        return inp
-    return KGArtifact.from_file(inp)
-
-
 def _resolve_conn(
     uri: Optional[str],
     username: Optional[str],
@@ -92,7 +86,7 @@ def run_neo4j_push(
     input_was_path = not isinstance(artifact, KGArtifact)
     input_path_obj = Path(artifact).expanduser().resolve() if input_was_path else None
 
-    kg = _as_artifact(artifact)
+    kg = KGArtifact.coerce(artifact)
 
     conn = _resolve_conn(uri, username, password, database, reveal=not dry_run)
     logger.info(

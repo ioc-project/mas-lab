@@ -142,9 +142,10 @@ LLM_CALL
   LiveLlmEngine
     → llm_cache          (common step on this engine)
       → assemble
-        → router         (model name → LLMProxy leaf)
-          → that leaf's pipeline   (llm_scheduler, fault_inject, typed entry.pipeline)
-            → that leaf's provider
+        → shared layers that react to a failure (per: all: retry, breaker, fallback)
+          → route stage    (model name → routes → LLMProxy leaf; the model router orders them)
+            → that leaf's pipeline   (llm_scheduler, fault_inject, typed entry.pipeline)
+              → that leaf's provider
 
 TOOL_CALL
   LiveLlmEngine
@@ -170,9 +171,8 @@ How steps land there:
 
 | `kind` | Purpose | Main `spec` fields |
 | -------- | --------- | --------- |
-| `InfraBundle` | Compose other infra files; recursive merge | `entries[]` (typed slots) or `includes[]` + `interceptors[]` |
-| `InfraMiddleware` | Pipeline middleware (`llm_cache`, `fault_inject`) wrapped around LLM or tool calls | `middleware`, `for`, `per`, `params` |
-| `InfraInterceptor` | Same shape as `InfraMiddleware`; listed under workspace `middleware` | `middleware`, `for`, `per`, `params` |
+| `InfraBundle` | Compose other infra files; recursive merge | `entries[]` (typed slots) or `includes[]` + `pipeline[]` |
+| `InfraMiddleware` | Pipeline middleware (`llm_cache`, `fault_inject`) wrapped around LLM or tool calls | `layer`, `for`, `per`, `params` |
 | `LLMProxy` | LLM endpoint (`protocol: openai` / `anthropic` / `gemini` / `azure` / `bedrock` / `vertex` / `openresponses` / `groq` / …), model allow-list, mappings, defaults | `protocol`, `proxy`, `models` |
 | `LLMLocal` | Local inference (e.g. Ollama); `server` and `models.available` are aliases of `proxy` / `models.allowed` | `server`, `models` |
 | `ToolServerRegistry` | MCP endpoint to consume or deploy, or local tool/skill paths (`protocol: local`) | `tool_servers[]` |
@@ -189,7 +189,6 @@ How steps land there:
 | `Sandbox` | Where an agent's tool bodies run and what they may touch: an `execute_sandbox` plugin, its root and options, or a policy file in a standard format. A Flavour's `bind.sandbox` links agents to it. See [Choose or write a sandbox](sandbox.md) | `plugin`, `root`, `params`, `policy` |
 | `Authorization` | Named policies: who may call, apart from who they are. A chain row names one with `authorize`. See [Authorization](../references/authorization.md) | `policies[]` |
 | `LifecycleHook` | `lifecycle_hook` plugins `mas-ctl` calls when an exposure or a run opens or closes, each with its `params`. See [Lifecycle hooks](../references/lifecycle-hooks.md) | `hooks[]` |
-| `Infrastructure` | Legacy alias of `LLMProxy` | as `LLMProxy` |
 
 ### Service bundles
 
@@ -297,7 +296,7 @@ Each entry has these fields:
 - `ref`: the leaf reference.
 - `pipeline`: optional, a serial list of middleware steps. On an `llm_provider` / `llm_local` entry this wraps **that** leaf only. On an `infra_middleware` entry it stays in the shared merge (cache still hoists to the common wrap).
 
-When `entries` is present, the loader ignores `includes` and `interceptors`.
+When `entries` is present, the loader ignores `includes` and `pipeline`.
 This is `standard:llm-proxy-cached`:
 
 ```yaml
@@ -320,7 +319,6 @@ spec:
 
 `InfraMiddleware.spec.for` is `llm` or `tool` (or a list). The plugin default is used when the field is omitted: cache, scheduler, and fault injection wrap `llm`.
 `per` is `all` or `destination`. Cache is `all`; scheduler and fault injection are `destination`.
-`applies_to` is a read-only alias of `for` on middleware and of `wraps` on bundle entries. Mixing the old name with the new name in one mapping is an error.
 
 `mas-ctl infra list` prints installed refs (`--type llm` / `tool` / `bundle` / `middleware` / `runtime`, or a YAML kind). `mas-ctl infra show REF` prints one of those refs: connection fields and its pipeline, with params (`max_attempts`). A middleware ref prints its listed steps (no destinations, and no injected default retry). A RuntimeEngine ref prints the kernel fields it applies (`queue_depth`, `stream`), not a call pipeline. Missing destinations are omitted, not invented. `--connections` or `--pipeline` prints only that part. A `retry` step the runtime inserts when the pipeline omits one is marked `(default)`; an explicit retry is listed without that mark.
 
@@ -403,6 +401,33 @@ One router per stack: leaves that declare one must declare the same. A router wi
 error. A router plugin is a `model_router` plugin of a library (contract: `mas.runtime.contracts.model_router`,
 `ModelRouter.route(request, candidates)`). It is synchronous and may block: the runtime runs it on a worker thread.
 Wrapping an open-source router is a plugin that calls the project's own library or service.
+
+The binding, from the schema:
+
+<!-- schema-fields: runtime/infra.schema.yaml#/properties/spec/properties/models/properties/router -->
+| Field | Type | Required | Default | Description |
+|-------|------|----------|---------|-------------|
+| `type` | `string` | yes |  | Name of the `model_router` plugin (`rules` ships with library-standard). |
+| `params` | `object` | no |  | Parameters of that plugin, checked against its `PARAMS_SCHEMA` when the infra loads. |
+| `failover` | `boolean` \| list of `string` | no | `false` | Off by default. When the model the router picked fails with a transient or unavailable failure, the call runs again on another served model: `true` takes them in the order of `models.served`, a list names the order (served names or aliases). A model that failed is not tried again for that call; the last failure propagates when none is left. The failed attempts are listed in `cache_events` of the call's record (`layer: fallback`). It is the `fallback` layer: a `fallback` step `per: all` on the infra pipeline does the same without this key. |
+<!-- /schema-fields -->
+
+Failover is the `fallback` layer over the served models as routes; it is off unless `models.router.failover` is set: `true` (the order of `models.served`) or a list of served
+names (that order). When the picked model fails with a transient or unavailable failure, the call runs again on the
+next model that has not failed; a refusal of the request (a 4xx, a policy) is never failed over. The last failure
+propagates when none is left. The failed attempts are listed in `cache_events` of the call's record
+(`layer: fallback`, one stamp per failed route).
+
+The same layer works on the infra pipeline without a router. A `fallback` step with `per: all` (and `for: [llm]`) sends
+an LLM call to the next route of its model when a route fails: the routes of a model are the plugins that serve it,
+explicit claims before discovered ones before the catch-all (`route_table`). The shared layers that react to a failure
+(`retry`, `circuit_breaker`, `fallback`) wrap the provider exchange of the call, not the assembly of its messages; the
+response cache above them wraps the whole call. A shared breaker (`circuit_breaker` with `per: all`) counts the call, under the logical name
+`llm:<model>`: a breaker placed `per: all` has the priority 95 when it sets none, above the fallback's 90, and a
+pipeline that gives it a priority under the fallback is refused (when it is built, and by `mas-ctl validate`), because
+under the fallback it would count each route the call tries and, once open, end the call before another route runs.
+A breaker on a leaf (`per: destination`)
+marks that route unavailable: the next calls skip it without asking the endpoint, until its probe.
 
 ### LLM retry
 
@@ -501,7 +526,7 @@ A short name an agent writes (`claude-haiku-4-5`, `gpt-4o`) that no `models.mapp
 3. One match is the model. Several matches are an error that lists them: add a `models.mappings` line for the name.
 4. No match leaves the name unchanged, and the endpoint answers for it.
 
-A mapping always wins over discovery. If discovery fails (network error, a non-200 status, a reply that is not the list), the run logs one warning naming the endpoint and continues with the explicit mappings only. A leaf with `"*"` and no `api_base` is not discovered. Mixing `"*"` with model names is an error.
+A mapping always wins over discovery, and a model a leaf lists, maps or serves wins over a model another leaf discovered (two leaves that list the same name are still an error). If discovery fails (network error, a non-200 status, a reply that is not the list), the run logs one warning naming the endpoint and continues with the explicit mappings only. A leaf with `"*"` and no `api_base` is not discovered. Mixing `"*"` with model names is an error.
 
 An empty `models.allowed` is unchanged: that leaf is the default owner of every model name.
 
@@ -524,7 +549,7 @@ spec:
 Reference a bundle from workspace `config.yaml` or CLI `--infra-ref`, not from Agent or MAS manifests.
 `includes` entries are paths (relative to the bundle file) or library refs such as `standard:openai`.
 A bundle that includes itself, directly or indirectly, is an error.
-`spec.pipeline[]` lists middleware refs, or inline `{layer, params}` objects, that wrap the merged result, outermost first. `interceptors` is a read-only alias.
+`spec.pipeline[]` lists middleware refs, or inline `{layer, params}` objects, that wrap the merged result, outermost first.
 
 ## Relative refs and anchor
 
@@ -571,11 +596,10 @@ Each agent-keyed endpoint needs `url` and `protocol`.
 A Flavour can also link an agent to an endpoint row instead; see [Rows a Flavour binds](#rows-a-flavour-binds).
 Optional fields:
 
-- `usage`: `connect` (default), `listen`, or `[connect, listen]`. `use`, `deploy` and `use-and-deploy` are deprecated aliases of `connect`, `listen` and `[connect, listen]`: still read, and `mas-ctl validate` and compose warn about them.
+- `usage`: `connect` (default), `listen`, or `[connect, listen]`.
 - `headers`.
 - `timeout` (seconds).
 
-The legacy `expose: true` is read as `usage: [connect, listen]`.
 Canonical sample: [`library-samples/infra/a2a-agents.yaml`](https://github.com/ioc-project/mas-lab/blob/main/library-samples/infra/a2a-agents.yaml).
 
 Reference the endpoint from an agency entry in the **MAS** manifest:
@@ -625,7 +649,7 @@ spec:
 ```
 
 `protocol` is the layer plugin (`slim`, `local-group`, `http`, `a2a`, `a2a-rpc`); every other
-field but `usage` and the legacy `expose` is a param of that layer, checked by the plugin.
+field but `usage` is a param of that layer, checked by the plugin.
 A row may name a stack in one word: `protocol: a2a+slim` reads top first, *A2A over SLIM*, and is the chain
 `[slim, a2a-rpc]`; the row's node fields are the bottom layer's params, and card fields (`description`,
 `version`, `skills`, `card`, `manifest`) go on `a2a-rpc`, so `desk` above is the same as the two
@@ -688,11 +712,11 @@ Attach it with `--infra-ref` or workspace `infra_refs`.
 The guide is [llm-cache.md](llm-cache.md) (record and replay walkthrough, manifests, pipeline order).
 The reference is [llm-cache.md](../references/llm-cache.md).
 
-Only `InfraMiddleware` and `InfraInterceptor` refs add pipeline steps.
+Only `InfraMiddleware` refs add pipeline steps.
 Provider refs (`LLMProxy`, `standard:openai`, `standard:ollama`) do not.
 With one cache middleware, the order of provider and cache `--infra-ref` is equivalent.
 With several middleware refs, the **first merged ref is outermost**.
-Refs listed under workspace `middleware` (alias `infra_interceptors`) append after the `infra_refs` steps.
+Refs listed under workspace `middleware` append after the `infra_refs` steps.
 See [llm-cache.md: Pipeline order](llm-cache.md#pipeline-order).
 
 ## LLM scheduler middleware
@@ -860,7 +884,7 @@ It sets only the required connection fields, and runtime defaults supply the opt
 | `id` | required | Stable infra key for the remote tool server |
 | `protocol` | required | `mcp` for an MCP server, `local` for app-local tool/skill directories |
 | `name` / `description` | `id` / none | Display name and free text |
-| `usage` | `connect` | `connect`, `listen`, or `[connect, listen]` (`use`, `deploy`, `use-and-deploy`: deprecated aliases) |
+| `usage` | `connect` | `connect`, `listen`, or `[connect, listen]` |
 | `transport` | `streamable-http` | `stdio` \| `streamable-http` \| `sse` \| `http`; `slim` when the url is `slim://` |
 | `url` / `endpoint` | none | HTTP/SSE URL (manifest), or `slim://<org>/<ns>/<name>` for a server on a SLIM node. A plain overlay value |
 | `slim` | none | With a `slim://` url: the node `url`, this client's `identity` and a `secret` reference (the params of the `slim` layer) |
@@ -883,8 +907,6 @@ The `usage` values behave as follows:
 - `listen` starts the local server (CLI `--listen`).
 - `[connect, listen]` does both.
 
-`use`, `deploy` and `use-and-deploy` are deprecated aliases of `connect`, `listen` and `[connect, listen]`: still read, and `mas-ctl validate` and compose warn about them.
-
 The runtime discovers the names that MCP advertises unless `tools` is set.
 
 A `url` picks the layers under MCP: `http://` or `https://` is `[http, mcp]`, and `slim://<org>/<ns>/<name>` is `[slim, mcp]`
@@ -905,14 +927,8 @@ Each old spelling still works and warns once; the list of them, with the release
 deprecated each and the release that removes it, is [Deprecations](../references/deprecations.md).
 What to know while they work:
 
-- When `middleware` and `layer` are both on a step, `layer` wins. Mixing `applies_to` and `for` in one mapping is an error.
-- `spec.interceptors` (infra) and `infra_interceptors` (workspace) are read-only aliases of `spec.pipeline` and the
-  workspace `middleware` key.
 - `spec.control.retry` and `spec.control.circuit_breaker` are applied as pipeline steps, with one warning. Fields keep
   their names; see [reliability.md](../references/reliability.md#spec-knobs).
-- An `--override` address `spec.interceptors[middleware=X]` is read as `spec.pipeline[layer=X]`.
-- A lookup under the plugin type `infra_middleware` or `circuit_breaker` resolves to the `layer` row. A library row that
-  still registers under an old type keeps loading.
 - A layer class that does not derive from `LayerBase` loads and warns once.
 
 **Moving a library row.** Register the plugin as `layer` and let the class (or the
@@ -934,7 +950,6 @@ row's `attributes`) say where it sits:
     per: destination
     call_kinds: [llm]
     priority: 50
-    deprecated_types: [infra_middleware]   # optional: old lookups keep resolving while users move
 ```
 
 A layer row can also tell the runtime what the layer is for, so the runtime
@@ -943,6 +958,7 @@ names no layer. These are `attributes` of the `layer` row:
 | Attribute | Meaning |
 | --- | --- |
 | `per`, `call_kinds`, `priority` | Where the layer sits (see above). |
+| `shared_priority`, `shared_above` | Class attributes of a layer that counts a whole call when placed `per: all`: the priority its shared copy gets when it sets none, and the layers (by name) it must wrap whatever priority it is given. The circuit breaker declares 95 and `fallback`; a pipeline that puts it under the fallback is refused. See [Routing](../references/routing.md). |
 | `default_steps` | Steps a run gets when its pipeline names none of them. `retry` declares its LLM and tool defaults this way. |
 | `control_key` | The deprecated `spec.control.<key>` this layer answers to (`retry`, `circuit_breaker`). |
 | `retry_overlay` | The layer takes the LLM retry overrides (`MAS_LLM_HTTP_*`). |
@@ -970,8 +986,8 @@ are its own, so ctl names no protocol:
 | `row_issue` | `true`: the plugin class has `row_issue(row) -> str \| None`, one line saying what is wrong with an Application row of its protocol (a missing extra). ctl asks it when it validates or plans a run, and names no protocol. |
 
 Rename the type in the row, derive the class from `LayerBase`, and write
-`layer:` in the manifests that name it. `deprecated_types` inside the row's
-`attributes` keeps lookups under the old type working while users move.
+`layer:` in the manifests that name it. A row registered under an old type (`infra_middleware`,
+`circuit_breaker`) is not found as a layer.
 
 ## See also
 

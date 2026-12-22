@@ -16,9 +16,9 @@ from mas.ctl.session.live_change import (
     manifest_findings,
     registered_readers,
 )
-from mas.runtime.boundary.control.contract import ControlContract
-from mas.runtime.boundary.control.effects import EFFECTS, covers, parse_path
+from mas.runtime.contracts.control import ControlContract
 from mas.runtime.session.spec_revision import SpecDelta
+from mas.runtime.spec.effects import EFFECTS, covers, parse_path
 
 SPEC = {"models": [{"id": "main", "model": "gpt-5", "temperature": 0.7, "reasoning": {"effort": "low"}}]}
 

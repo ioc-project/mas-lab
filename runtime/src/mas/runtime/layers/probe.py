@@ -25,7 +25,7 @@ class PeerProber:
 
 def peer_prober_for(inner: Any) -> PeerProber | None:
     """The :class:`PeerProber` at the bottom of the call chain *inner*, or ``None``."""
-    from mas.runtime.engine.infra_pipeline import innermost_call
+    from mas.runtime.layers.pipeline import innermost_call
 
     source = innermost_call(inner)
     return source if isinstance(source, PeerProber) else None
@@ -33,7 +33,25 @@ def peer_prober_for(inner: Any) -> PeerProber | None:
 
 def tool_prober_for(inner: Any) -> ToolProber | None:
     """The :class:`ToolProber` at the bottom of the call chain *inner*, or ``None``."""
-    from mas.runtime.engine.infra_pipeline import innermost_call
+    from mas.runtime.layers.pipeline import innermost_call
 
     source = innermost_call(inner)
     return source if isinstance(source, ToolProber) else None
+
+
+def provider_prober_for(inner: Any) -> Any | None:
+    """The first object down the call chain *inner* that can ``probe()`` itself (a provider, or the leaf holding one
+    as ``provider``), or ``None``. Its probe is one cheap request that says whether the endpoint answers."""
+    from mas.runtime.contracts.tool_semantics import existing_attr
+    from mas.runtime.reliability.provider_caps import can_probe
+
+    current, seen = inner, set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if can_probe(current):
+            return current
+        held = existing_attr(current, "provider")
+        if can_probe(held):
+            return held
+        current = existing_attr(current, "inner")
+    return None

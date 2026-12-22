@@ -23,10 +23,10 @@ from mas.ctl.executor.subagent_spawner import close_subagents
 from mas.ctl.hooks import HookError
 from mas.ctl.manifest.agency_groups import group_members
 from mas.ctl.run_record import record_run_start
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 if TYPE_CHECKING:
-    from mas.runtime.boundary.obs.plugins import ObsPluginSet
+    from mas.runtime.driver.obs_sinks import ObsPluginSet
 
 logger = logging.getLogger(__name__)
 
@@ -149,10 +149,6 @@ def execute_run_mas(
     verbose: int = 0,
     manifest_dir: Path | None = None,
     obs_config=None,
-    events: bool | None = None,
-    events_file: str | None = None,
-    events_stdout: bool = False,
-    events_format: str | None = None,
     transport_observability: tuple[str, ...] = (),
     trace: bool = False,
     trace_timestamps: bool = False,
@@ -188,7 +184,7 @@ def execute_run_mas(
     result = compose_run(req)
     from mas.ctl.infra.bind import BindError, bind_session
     from mas.ctl.infra.identities import agency_ids, declared_entry_id
-    from mas.ctl.session.flavour_control import ControlError, attach_overlay_controls
+    from mas.ctl.session.flavour_control import ControlError, apply_session_overlays
 
     ids = agency_ids(result.mas_config)
     declared = declared_entry_id(result.mas_config)
@@ -196,7 +192,7 @@ def execute_run_mas(
     if not isinstance(flavour_spec, dict):
         flavour_spec = {}
     try:
-        attach_overlay_controls(flavour_spec, overlay_paths or [])
+        apply_session_overlays(flavour_spec, overlay_paths or [])
         result.resolved_infra = bind_session(result.resolved_infra, flavour_spec, agent_ids=ids, groups=groups)
         result.bind.flavour_spec = flavour_spec
     except (BindError, ControlError) as exc:
@@ -219,10 +215,6 @@ def execute_run_mas(
 
             deployment_doc = load_checked_document(Path(deployment_path))
         obs_config = resolve_observability_config(
-            events=events,
-            events_file=events_file,
-            events_stdout=events_stdout,
-            events_format=events_format,
             transport_observability=transport_observability,
             manifest=result.mas_config,
             deployment=deployment_doc,
@@ -322,7 +314,7 @@ def execute_run_mas(
             live = opened.instance
             if conversation_plugin_set is not None and live.driver.observability is not None:
                 from mas.ctl.session.observability import _release_plugin_set
-                from mas.runtime.boundary.obs.plugins import attach_observability_plugin_set
+                from mas.runtime.driver.obs_sinks import attach_observability_plugin_set
 
                 if live.obs_plugin_set is not None and live.obs_plugin_set is not conversation_plugin_set:
                     _release_plugin_set(live)

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from mas.runtime.engine.manifest_tool_provider import ManifestToolLoadError, build_manifest_tool_provider
+from mas.runtime.registry.tool_servers import ManifestToolLoadError, build_manifest_tool_provider
 
 
 def test_application_tool_named_like_a_system_plugin_tool_is_refused(tmp_path: Path) -> None:
@@ -90,8 +90,8 @@ async def test_user_tool_named_send_runs_when_send_plugin_is_loaded(tmp_path: Pa
     """``send`` is not an advertised tool name; a user tool with that name is not hijacked."""
     from types import SimpleNamespace
 
-    from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
-    from mas.runtime.system_plugins.dispatch import SystemPluginDispatcher
+    from mas.library.standard.lib.system_plugin_host import SystemPluginDispatcher
+    from mas.runtime.driver.executors.tool import aexecute_engine_tool
 
     _write_named_tool(tmp_path, module="send_clone", class_name="SendClone", tool_name="send", result="user-send")
     provider = build_manifest_tool_provider(
@@ -117,8 +117,8 @@ async def test_user_tool_named_delegate_to_peer_runs_when_send_does_not_advertis
     """``send`` claims only advertised ``delegate_to_<id>`` names, not every such spelling."""
     from types import SimpleNamespace
 
-    from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
-    from mas.runtime.system_plugins.dispatch import SystemPluginDispatcher
+    from mas.library.standard.lib.system_plugin_host import SystemPluginDispatcher
+    from mas.runtime.driver.executors.tool import aexecute_engine_tool
 
     _write_named_tool(
         tmp_path,

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from mas.library.standard.plugins.engine_tools.subagent_spawner import SubagentSpawner
 from mas.library.standard.plugins.send_api.builtin import DelegateTo, Roster, Send, SendTo
-from mas.runtime.boundary.send_api import AddressView, Call, SendApiError, build_send_api
+from mas.runtime.contracts.send_api import AddressView, Call, SendApiError, build_send_api
 
 VIEW = AddressView(("b", "c", "d"), {"team": ("b", "c")}, {"b": "the b agent"})
 MANIFEST = {"metadata": {"name": "a"}, "spec": {"communication": {"peers": [{"id": "b"}, {"id": "c"}]}}}
@@ -219,7 +219,7 @@ def _hub(workers: int, **communication) -> dict:
 
 
 def _offered(manifest: dict) -> tuple[list[dict], list]:
-    from mas.runtime.boundary.send_api import neighbors
+    from mas.runtime.contracts.send_api import neighbors
 
     apis = build_send_api(manifest["spec"])
     view = neighbors(manifest)
@@ -230,7 +230,7 @@ def test_the_schema_default_is_the_value_the_code_uses() -> None:
     from pathlib import Path
 
     import yaml
-    from mas.runtime.boundary.send_api import DEFAULT_ROSTER_INLINE_MAX
+    from mas.runtime.contracts.send_api import DEFAULT_ROSTER_INLINE_MAX
 
     schema = Path(__file__).resolve().parents[2] / "docs/schemas/runtime/agent.schema.yaml"
     communication = yaml.safe_load(schema.read_text(encoding="utf-8"))["properties"]["spec"]["properties"][
@@ -250,7 +250,7 @@ def test_a_small_agent_keeps_one_delegate_tool_per_peer_and_an_inline_roster() -
 
 
 def _view_of(manifest: dict) -> AddressView:
-    from mas.runtime.boundary.send_api import neighbors
+    from mas.runtime.contracts.send_api import neighbors
 
     return neighbors(manifest)
 

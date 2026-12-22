@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+from mas.runtime.contracts.tool_provider import ManifestToolLoadError
 
 
 def containment_roots(

@@ -15,7 +15,7 @@ from mas.library.standard.lib.comm.payload import (
     STEER_INTENT,
     steer_peer_sessions,
 )
-from mas.runtime.boundary.control.contract import ControlContract
+from mas.runtime.contracts.control import ControlContract
 
 
 class LocalLinkBase:

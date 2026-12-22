@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import List
 
 import pandas as pd
-from mas.runtime.trace_io import open_trace
+from mas.library.standard.lib.observability.trace_io import open_trace
 
 from .normalized import (
     NormalizedEvent,

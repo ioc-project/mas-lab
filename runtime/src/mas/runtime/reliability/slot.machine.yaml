@@ -1,0 +1,42 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# A caller waiting for a slot of the scheduler: it asks, is told to wait or is given the slot, and may run out of time.
+#
+# The table does not read a clock or sleep. It says what to do (``hold`` the slot, ``sleep``, ``poll`` again,
+# ``timeout``) and takes what happened as its next input: the store gave the slot (``granted``), or did not and the
+# deadline is not yet past (``busy``) or is past (``expired``); the ``tick`` ends a sleep. Whether the deadline is past
+# is the clock's answer (E-CLOCK), the seconds to sleep are the store's. A caller with no deadline never takes
+# ``expired``.
+schema: machine/v1
+name: slot
+doc: "A caller waiting for a slot of the scheduler: it asks, waits, is given the slot or runs out of time."
+external:
+  "the scheduler executor": [granted, busy, expired, tick]
+vars:
+  phase: {domain: ["poll", "sleeping", "held", "timed_out"], init: "poll"}
+observe: ["phase"]
+inputs:
+  granted: {where: "phase == 'poll'", doc: "the store gave the slot"}
+  busy: {where: "phase == 'poll'", doc: "the store has none and the deadline is not past"}
+  expired: {where: "phase == 'poll'", doc: "the store has none and the deadline is past"}
+  tick: {where: "phase == 'sleeping'", doc: "the sleep is over"}
+rules:
+  - {input: granted, set: {phase: "'held'"}, out: "'hold'"}
+  - {input: busy, set: {phase: "'sleeping'"}, out: "'sleep'"}
+  - {input: expired, set: {phase: "'timed_out'"}, out: "'timeout'"}
+  - {input: tick, set: {phase: "'poll'"}, out: "'poll'"}
+properties:
+  a_wait_ends:
+    kind: reaches
+    expr: "phase == 'held' or phase == 'timed_out'"
+    doc: "from every state the caller is given the slot or told it timed out"
+  only_a_grant_holds_a_slot:
+    kind: transition
+    expr: "input == 'granted'"
+    when: "next_phase == 'held'"
+    doc: "a slot is held only when the store gave it"
+  only_the_deadline_times_out:
+    kind: transition
+    expr: "input == 'expired'"
+    when: "next_phase == 'timed_out'"
+    doc: "a caller times out only when the clock said the deadline is past"

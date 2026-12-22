@@ -9,21 +9,17 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from mas.runtime.agent_defaults import default_pattern_plugin_id
-from mas.runtime.schema.governance import GovIngressProfile, GovPolicyProfile
 from mas.runtime.spec.defaults import DEFAULT_ENGINE_QUEUE_DEPTH, DEFAULT_MAX_AUTO_STEPS
 from mas.runtime.state.registry import StateRegistry
 
 if TYPE_CHECKING:
-    from mas.runtime.boundary.gov.policy_engine import GovernancePolicyEngine
-    from mas.runtime.kernel.bus import Bus
+    from mas.runtime.contracts.governance_judge import GovernanceJudge
+    from mas.runtime.edge.bus import Bus
 
 
 @dataclass(frozen=True)
 class KernelConfig:
     pattern_plugin_id: str = field(default_factory=default_pattern_plugin_id)
-    gov_policy_profile: GovPolicyProfile = GovPolicyProfile.BLOCK_DESTRUCTIVE
-    gov_ingress_profile: GovIngressProfile = GovIngressProfile.PERMISSIVE
-    gov_block_destructive: bool = False
     gov_trigger_destructive: bool = False
     max_gov_retries: int = 2
     hitl_on_tool: bool = False
@@ -59,7 +55,6 @@ class KernelConfig:
     require_proofs: str = "off"
     engine_queue_depth: int = DEFAULT_ENGINE_QUEUE_DEPTH
     max_auto_steps: int | None = DEFAULT_MAX_AUTO_STEPS
-    policy_engine: GovernancePolicyEngine | None = field(default=None, compare=False)
     ingress_governance_plugins: tuple = field(default=(), compare=False)
     enable_governance: bool = True
     enable_envelope_observability: bool = True
@@ -84,13 +79,20 @@ class KernelConfig:
 
     @cached_property
     def bus(self) -> Bus:
-        """The inner edge of a kernel running under this configuration (see :mod:`mas.runtime.kernel.bus`)."""
-        from mas.runtime.kernel.bus import Bus
+        """The inner edge of a kernel running under this configuration (see :mod:`mas.runtime.edge.bus`)."""
+        from mas.runtime.edge.bus import Bus
 
         return Bus(self)
 
+    @cached_property
+    def judge(self) -> GovernanceJudge:
+        """What the kernel asks about governance: the chains of this configuration."""
+        from mas.runtime.driver.executors.gov import PluginChainJudge
+
+        return PluginChainJudge(self)
+
     def __post_init__(self) -> None:
-        from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
+        from mas.runtime.edge.gov_chain import RegisteredIngressPlugin
         from mas.runtime.state.kernel_maps import ensure_kernel_maps
         from mas.runtime.state.permits import ensure_permits
 
@@ -103,7 +105,7 @@ class KernelConfig:
 
     def _bind_governance(self, plugin: object | None) -> None:
         """Declare the map of each Stateful governance plugin; a second instance of a plugin gets a numbered name."""
-        from mas.runtime.boundary.gov.plugin import GovernancePluginChain
+        from mas.runtime.edge.gov_chain import GovernancePluginChain
         from mas.runtime.state.fields import Stateful
         from mas.runtime.state.registry import plugin_map_name
 

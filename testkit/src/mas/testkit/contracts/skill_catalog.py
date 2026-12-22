@@ -23,9 +23,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-import pytest
 from mas.testkit.contracts import skill_world as w
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -227,12 +226,14 @@ def declared(subject: SkillCatalogSubject) -> set[str]:
     return {"backends"} if subject.variants else set()
 
 
-def run_invariants(subject: SkillCatalogSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("skill_catalog", declared(subject)))
+KIT = Kit(INVARIANTS, "skill_catalog", declared)
+run_invariants = KIT.run
 
 
-class SkillCatalogConformance:
+class SkillCatalogConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -245,14 +246,3 @@ class SkillCatalogConformance:
         return SkillCatalogSubject(
             self.make_plugin, self.plugin_name or getattr(self.plugin_class, "__name__", "catalog")
         )
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("skill_catalog", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

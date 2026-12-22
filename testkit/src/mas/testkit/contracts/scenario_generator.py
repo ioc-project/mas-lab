@@ -25,10 +25,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-import pytest
 from mas.lab.benchmark.execution.roles import DesignContext, PlannedRun
 from mas.runtime.registry import get_registry
-from mas.testkit.contracts.base import make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -257,12 +256,14 @@ def _size_bounded(s: ScenarioGeneratorSubject) -> None:
             host.resolve_scenario_generator = real
 
 
-def run_invariants(subject: ScenarioGeneratorSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+KIT = Kit(INVARIANTS)
+run_invariants = KIT.run
 
 
-class ScenarioGeneratorConformance:
+class ScenarioGeneratorConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class`` (and ``design`` if it needs params), and every invariant runs."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -281,14 +282,6 @@ class ScenarioGeneratorConformance:
             list(self.bad_designs),
             type(self).__dict__.get("expected"),
         )
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
 
 
 # ---- the registered generators, each with the design that makes it generate -----------------------------------------

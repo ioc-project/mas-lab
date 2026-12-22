@@ -8,7 +8,7 @@ import threading
 import time
 
 import pytest
-from mas.runtime.boundary.hitl.registry import HitlResolverRegistry
+from mas.library.standard.lib.hitl.pending import HitlResolverRegistry
 from mas.runtime.schema.hitl import HitlQuestionType
 from mas.testkit.contracts.hitl_contract import (
     INVARIANTS,

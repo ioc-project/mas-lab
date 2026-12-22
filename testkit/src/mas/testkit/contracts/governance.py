@@ -35,20 +35,17 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
-import pytest
-from mas.runtime.boundary.gov.ingress_plugin import IngressIntentView
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain, admission_refusal, evaluate_egress_at_chokepoint
-from mas.runtime.boundary.gov.policy import EgressIntentView
-from mas.runtime.boundary.gov.transition import GovTransition
+from mas.runtime.contracts.governance import EgressIntentView, GovTransition, IngressIntentView
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
+from mas.runtime.edge.gov_chain import GovernancePluginChain, admission_refusal, evaluate_egress_at_chokepoint
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.schema.egress import InvokeEngineIo
-from mas.runtime.schema.governance import GovernanceAction, GovIngressProfile
+from mas.runtime.schema.governance import GovernanceAction
 from mas.runtime.schema.ingress import EngineIoReturn
 from mas.runtime.state.accounting import record_usage, rewind_accounting
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -151,13 +148,11 @@ def _ingress_intents() -> list[IngressIntentView]:
             error_text="boom" if kind == "ERROR" else "",
             retry_count=retries,
             max_retries=limit,
-            profile=profile,
             failure_class=failure,
         )
-        for kind, (retries, limit), profile, failure in itertools.product(
+        for kind, (retries, limit), failure in itertools.product(
             ("TOOL_RESULT", "MODEL_TEXT", "ERROR"),
             ((0, 0), (0, 2), (1, 2), (2, 2), (5, 2)),
-            tuple(GovIngressProfile),
             ("", "transient", "permanent"),
         )
     ]
@@ -619,8 +614,6 @@ def _clock(plugin: Any, over_by: float):
 @contextlib.contextmanager
 def _os_reading(plugin: Any, rss_mb: float, cpu_s_past_start: float):
     """The operating system reports this peak memory and this much CPU time since the plugin was made."""
-    from mas.runtime import resource_usage
-
     start = getattr(plugin, "_cpu_start", 0.0)
     reading = {
         "rss_peak_mb": rss_mb,
@@ -628,12 +621,13 @@ def _os_reading(plugin: Any, rss_mb: float, cpu_s_past_start: float):
         "children_rss_peak_mb": 0.0,
         "children_cpu_s": 0.0,
     }
-    real = resource_usage.usage
-    resource_usage.usage = lambda: dict(reading)
+    probe_cls = type(plugin._probe)
+    real = probe_cls.usage
+    probe_cls.usage = lambda self: dict(reading)  # type: ignore[method-assign]
     try:
         yield
     finally:
-        resource_usage.usage = real
+        probe_cls.usage = real  # type: ignore[method-assign]
 
 
 def _lever_makers(make: Callable[..., Any]) -> dict[str, Lever]:
@@ -726,12 +720,14 @@ def _unset_limit_is_free(s: GovernanceSubject) -> None:
                 assert went, f"{lever.name}: with no limit set, call {k} of {op} is refused: {verdict[2]!r}"
 
 
-def run_invariants(subject: GovernanceSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("governance", declared(subject)))
+KIT = Kit(INVARIANTS, "governance", declared)
+run_invariants = KIT.run
 
 
-class GovernanceConformance:
+class GovernanceConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -756,13 +752,3 @@ class GovernanceConformance:
             self.make_limited if probe is not None else None,
             (lambda: self.make_levers()) if self.make_levers() is not None else None,
         )
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        if why := Applies("governance", declared(self._subject())).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

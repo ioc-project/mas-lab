@@ -68,9 +68,9 @@ async def test_a_scheme_that_declared_neither_is_refused_with_the_typed_error() 
         await caller.api.identity.sign(REQ)
 
 
-def test_a_send_api_with_no_declaration_keeps_the_delegation_apis_its_contract_allowed() -> None:
+def test_a_send_api_with_no_declaration_may_send_nothing() -> None:
     class Old:
         pass
 
-    assert send_api_uses(Old())
-    assert class_link_uses(Old)
+    assert send_api_uses(Old()) == frozenset()
+    assert class_link_uses(Old) == frozenset()

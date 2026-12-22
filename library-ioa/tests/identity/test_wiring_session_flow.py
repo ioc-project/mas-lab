@@ -13,7 +13,7 @@ from library_ioa.plugins.mcp.client import MCPClient
 from library_ioa.plugins.mcp.layer import MCP_CARRIER
 from mas.library.standard.lib.identity.principal import bind
 from mas.library.standard.plugins.identity.layer import IdentityLayer
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from wiring_builders import close, identity_step, mcp_provider
 from wiring_schemes import SingleUse
 from wiring_servers import FakeMcp

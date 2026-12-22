@@ -17,7 +17,7 @@ from typing import Any, ClassVar
 
 from mas.library.standard.lib.stack import Envelope, Layer
 from mas.library.standard.lib.stack.errors import StackSendError
-from mas.runtime.engine.ainvoke import ainvoke_call
+from mas.runtime.contracts.engine import ainvoke_call
 from mas.runtime.layers.base import LayerBase
 from mas.runtime.layers.lifecycle import Lifecycle, call_start, call_stop
 from mas.runtime.schema.egress import InvokeEngineIo
@@ -126,7 +126,7 @@ class ImpairLayer(Layer, LayerBase):
         return result
 
     async def ainvoke(self, io: InvokeEngineIo) -> EngineIoReturn:
-        from mas.runtime.engine.call_kinds import call_kind_matches
+        from mas.runtime.layers.call_kinds import call_kind_matches
 
         if not call_kind_matches(io.op, self.call_kinds):
             return await ainvoke_call(self.inner, io)

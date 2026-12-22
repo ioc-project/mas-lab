@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import copy
 from dataclasses import MISSING, dataclass, field, fields
 from operator import attrgetter
 from typing import Any
@@ -101,11 +100,6 @@ class RunLedger:
         """Highest correlation id handed out so far (0 if none)."""
         return self.state.allocated_high
 
-    @property
-    def records(self) -> tuple[RunEvent, ...]:
-        """Alias for tests and trace replay."""
-        return self.state.rows
-
     def allocate_correlation_id(self) -> int:
         self.state, cid = ledger_step(self.state, "alloc")
         return cid
@@ -174,7 +168,7 @@ _PATTERN = {"scope": "pattern"}
 _STORE = {"scope": "store"}
 
 #: The name of every store field of the product state, and where it lives: (store field of ``QProduct``, field of the
-#: store value). The names are the ones a design pattern of the first plugin API and a checkpoint know.
+#: store value). The names are the ones a checkpoint knows.
 STORE_FIELDS: dict[str, tuple[str, str]] = {
     **{name: ("calls", at) for name, at in calls_store.FIELDS.items()},
     **{name: ("holds", at) for name, at in holds_store.FIELDS.items()},
@@ -197,18 +191,10 @@ def _peer_property(name: str) -> property:
 
 
 def _store_property(name: str) -> property:
-    """Read and write one field of a store under its old name (for a design pattern of the first plugin API).
-
-    What is read cannot be changed in place (a tuple, a FrozenDict): a write goes through an operation of the store,
-    here as ``set``; the kernel itself names the operation it means.
-    """
+    """Read one field of a store under its checkpoint name. What is read cannot be changed in place (a tuple, a
+    FrozenDict): it moves by an operation of the store, or by :meth:`QProduct.assign`."""
     store, at = STORE_FIELDS[name]
-    op = _STORES[store].step
-
-    def write(self: Any, value: Any) -> None:
-        setattr(self, store, op(getattr(self, store), "set", field=at, value=value)[0])
-
-    return property(attrgetter(f"{store}.{at}"), write, doc=f"The {name} of the {store} store.")
+    return property(attrgetter(f"{store}.{at}"), doc=f"The {name} of the {store} store.")
 
 
 @dataclass
@@ -244,16 +230,11 @@ class QProduct:
     obs_state = _peer_property("obs_state")
     gov_state = _peer_property("gov_state")
 
-    def mark(self, *, deep: bool = False) -> QProduct:
-        """The state as it is now. Every field is a value that nothing changes, so a mark shares them.
-
-        ``deep`` also copies the data of the pattern (the running spec is shared: it is large and read-only): a
-        pattern of the first plugin API changes it in place, one that ``decide`` returns a new value.
-        """
+    def mark(self) -> QProduct:
+        """The state as it is now. Every field is a value that nothing changes (the data of a pattern too: ``decide``
+        returns a new one), so a mark shares them."""
         new = object.__new__(QProduct)
         new.__dict__.update(self.__dict__)
-        if deep and self.dp_data:
-            new.dp_data = copy.deepcopy(self.dp_data, memo={id(self.running_spec): self.running_spec})
         return new
 
     def rewind(self, mark: QProduct) -> None:
@@ -263,6 +244,12 @@ class QProduct:
     def peer(self, event: str, **args: Any) -> None:
         """Move the peer states by an event of the table ``peers.yaml`` (the one way the kernel changes them)."""
         self.peers = peers_step(self.peers, event, **args)
+
+    def assign(self, name: str, value: Any, /) -> None:
+        """Set one store field by its checkpoint name (``pending_call_id``): the ``set`` operation of its store. The
+        ``set:`` action of a table and a state built by hand use it; the kernel names the operation it means."""
+        store, at = STORE_FIELDS[name]
+        self.apply(store, "set", field=at, value=value)
 
     def apply(self, store: str, op: str, /, **args: Any) -> Any:
         """Move a store by an operation of its table (the one way the kernel changes it); returns its answer."""

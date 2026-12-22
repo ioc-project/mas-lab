@@ -20,11 +20,16 @@ Every file under `docs/schemas/` is **hand-written**. It is the single source of
 
 | Generated file | Generator | Inputs |
 | --- | --- | --- |
-| `runtime/src/mas/runtime/spec/schema_bindings_generated.py` (binding key sets) | `python scripts/gen_schema_artifacts.py` (`--check` fails when stale) | `runtime/fragments/*-binding`, `context-manager-*-params`, `infra-*-params` |
+| `runtime/src/mas/runtime/spec/schema_bindings_generated.py` (binding key sets) | `python scripts/gen_schema_artifacts.py` (`--check` fails when stale) | `runtime/fragments/*-binding`, `context-manager-*-params`, `infra-*-params`, `infra-sandbox`, `transport-protocol-config`, `otel-transport-config`, the `receive_api` params of `agent.schema.yaml` |
 | `runtime/src/mas/runtime/spec/schema_defaults_generated.py` (default constants) | same | `execution-binding`, `context-manager-*-params`, `agent.schema.yaml` |
+| `lab/components/bench/src/mas/lab/benchmark/pipeline/schema_keys_generated.py` (pipeline and step keys) | same | `lab/pipeline.schema.yaml` |
 | `ui/src/types/agent-types.ts`, `ui/src/types/mas-types.ts` | `yarn generate:types` in `ui/` | Resolved `agent` / `mas` schemas from `mas-lab serve` `GET /api/schemas/{id}?resolved=1` |
 
 Two hand-written runtime package schemas live outside this folder: `runtime/src/mas/runtime/defaults.schema.yaml` (built-in `defaults.yaml`) and `runtime/src/mas/runtime/aliases.schema.yaml` (plugin alias table).
+
+## Which schema a manifest uses
+
+There is no table of kind to schema file. `mas-ctl` reads the schemas under `runtime/`, `lab/` and the top of this folder and indexes them by the kinds each states: `properties.kind` is a `const` (or an `enum`, for `infra`, which several kinds share). A schema with no `kind` property names itself with a top-level `x-kind` (`experiment`, `pipeline`, `lab-config`, `lab`, `checkpoint`, `effective-bind`, `config`, `infra`); a document of those is told apart by its shape. `tool_bundle`, `tool-bundle` and `ToolBundle` are one kind. `mas-ctl schemas` lists them. Add a schema with a `kind` and it is found; a test pins the list so the addition is a conscious one.
 
 ## Overlay and CLI merge metadata
 
@@ -109,7 +114,6 @@ Shared lab fragments live under [`lab/fragments/`](https://github.com/ioc-projec
 
 | Schema | Purpose |
 | --- | --- |
-| [`contracts-registry.yaml`](../schemas/contracts-registry.yaml) | Plugin contract registry. See [Contracts](contracts.md). |
 | [`component-registry.yaml`](../schemas/component-registry.yaml) | Embedder-chosen component ids (runtimes, placement backends, framework adapters); manifest plugins resolve through `PluginRegistry` instead. See [Thin waist](thin-waist.md). |
 | [`evaluation-envelope.schema.yaml`](../schemas/evaluation-envelope.schema.yaml) | Evaluation result envelope |
 | [`plugins/comm-layer.schema.yaml`](../schemas/plugins/comm-layer.schema.yaml) | Comm-layer capability flags. See [Communication stack](comm-stack.md). |

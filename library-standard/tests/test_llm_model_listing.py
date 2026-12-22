@@ -10,8 +10,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from mas.runtime.registry.llm_model_discovery import clear_discovered_models, discovered_models
-from mas.runtime.registry.llm_provider_registry import discover_wildcard_leaves
+from mas.library.standard.lib.llm.discovery import clear_discovered_models, discovered_models
+from mas.library.standard.lib.llm.served import discover_wildcard_leaves
 
 OPENAI_LIST = {"data": [{"id": "gpt-x"}, {"id": "gpt-y"}]}
 ANTHROPIC_LIST = {"data": [{"type": "model", "id": "claude-a", "display_name": "A"}], "has_more": False}
@@ -97,7 +97,7 @@ def test_gemini_lists_chat_models_without_the_models_prefix(endpoint):
 @pytest.mark.parametrize("protocol", ["vertex", "bedrock"])
 def test_a_protocol_that_cannot_list_says_so_and_asks_nothing(endpoint, protocol, caplog):
     base, seen, _reply = endpoint
-    with caplog.at_level(logging.WARNING, logger="mas.runtime.registry.llm_provider_registry"):
+    with caplog.at_level(logging.WARNING, logger="mas.library.standard.lib.llm.served"):
         discover_wildcard_leaves({"leaf": _leaf(base, protocol)})
     assert seen == []
     assert "model discovery skipped" in caplog.text and "map the model names" in caplog.text
@@ -111,20 +111,20 @@ def test_azure_lists_only_on_a_v1_endpoint_with_its_api_key_header(endpoint, cap
     clear_discovered_models()
     seen.clear()
     classic = base.removesuffix("/v1")
-    with caplog.at_level(logging.WARNING, logger="mas.runtime.registry.llm_provider_registry"):
+    with caplog.at_level(logging.WARNING, logger="mas.library.standard.lib.llm.served"):
         discover_wildcard_leaves({"leaf": _leaf(classic, "azure")})
     assert seen == [] and "deployments" in caplog.text
 
 
 def test_a_provider_kind_without_a_listing_is_skipped_with_a_warning(endpoint, caplog, monkeypatch):
     base, seen, _reply = endpoint
-    from mas.runtime.registry import llm_provider_registry as reg
+    from mas.library.standard.lib.llm import served as reg
 
     class _Bare:
         kind = "bare"
         default_secret = None
 
     monkeypatch.setattr(reg, "llm_provider_class", lambda kind: _Bare)
-    with caplog.at_level(logging.WARNING, logger="mas.runtime.registry.llm_provider_registry"):
+    with caplog.at_level(logging.WARNING, logger="mas.library.standard.lib.llm.served"):
         discover_wildcard_leaves({"leaf": _leaf(base, "bare")})
     assert seen == [] and "has no model listing" in caplog.text

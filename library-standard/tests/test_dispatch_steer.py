@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 from mas.library.standard.lib.comm.payload import dispatch_steer
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
-from mas.runtime.boundary.control.contract import ControlCapability
+from mas.runtime.contracts.agent_comm import AgentCommError
+from mas.runtime.contracts.control import ControlCapability
 
 
 class _SteerHandle:

@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Runtime session state and checkpoint metadata."""
 
-from mas.runtime.boundary.control.contract import SessionPaused
+from mas.runtime.contracts.control import SessionPaused
 from mas.runtime.session.snapshot import Snapshot, SnapshotRef, SnapshotTree
 from mas.runtime.session.spec_machine import SpecConflict, SpecRejected, SpecVerdict, spec_on_delta
 from mas.runtime.session.spec_revision import SpecDelta, SpecRevision, SpecRevisionLog

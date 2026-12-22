@@ -1,0 +1,10 @@
+features:
+  ttl_s: "a ttl_s setting (a scanned listing goes stale)"
+  timeout_s: "a timeout_s setting (a scan is cut)"
+  refresh_s: "a refresh_s setting (a timer for the host)"
+  probe: "the probe capability (it health-checks its providers)"
+requires:
+  PD-04: ttl_s
+  PD-05: timeout_s
+  PD-09: refresh_s
+  PD-10: probe

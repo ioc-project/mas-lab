@@ -11,7 +11,7 @@ from mas.runtime.schema.envelope import EnvelopeSymbol
 from mas.runtime.schema.observability import ObsPhase
 
 if TYPE_CHECKING:
-    from mas.runtime.kernel.envelope import EnvelopeContext
+    from mas.runtime.edge.envelope import EnvelopeContext
 
 
 _SYMBOL_ACTIVITY: dict[EnvelopeSymbol, str] = {

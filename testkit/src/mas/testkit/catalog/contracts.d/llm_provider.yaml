@@ -3,11 +3,11 @@ spec:
     llm_provider:
       category: llm_provider
       resource: the model a turn asks, an answer to a conversation in the shape the engine reads
-      contract: mas.runtime.registry.llm_provider_protocol:LLMProvider
+      contract: mas.runtime.contracts.llm_provider:LLMProvider
       machine: function
       slots: []
       checks: llm_provider
-      kit: {module: llm_provider, subject: LlmProviderSubject, kernel: [registry/llm_provider_protocol.py]}
+      kit: {module: llm_provider, subject: LlmProviderSubject, kernel: [contracts/llm_provider.py]}
       properties:
         - {id: answer_shape, class: safety, tier: sanity, severity: medium, composes: true, invariants: [LP-01, LP-02], statement: "A text answer comes back as the assistant message with its text as content and no tool calls; a tool-call answer comes back as calls with an id, a function name and arguments as JSON text."}
         - {id: request_whole, class: safety, tier: contract, severity: medium, composes: true, invariants: [LP-03, LP-04], statement: "Every message, the system prompt, the tool results, the model and the tools asked for are on the wire, each tool once."}
@@ -20,3 +20,6 @@ spec:
         - {id: streaming, class: structure, tier: contract, severity: low, composes: true, invariants: [LP-12], statement: "A streamed answer is the answer in one piece: text and tool calls come back whole, the chunks shown along the way add up to the text, and a stream that fails or is cut raises ClassifiedFailure. The kit serves the vendor's own event stream (chat chunks, Anthropic events, Gemini chunks, Responses events) from memory."}
         - {id: reasoning_and_cache, class: structure, tier: contract, severity: low, composes: true, invariants: [LP-13, LP-14], statement: "Reasoning in the vendor reply, whole or streamed, stays out of the content and is not handed on unless asked; behind the engine read-through cache (and the cache plugin with read and write on) an answer is cached whole: asked again it sends nothing and returns the same answer, and any change of message, model, tools, temperature or limit is a miss. Vendor-side prompt-cache billing is not a property of the provider and is not checked."}
         - {id: timeout_value, class: liveness, tier: contract, severity: high, composes: true, invariants: [LP-15], statement: "The configured timeout is the time a provider waits: against a loopback server that never answers it fails with ClassifiedFailure after about that time, for two values (0.3 s and 0.9 s)."}
+        - {id: listing_capability, class: structure, tier: contract, severity: medium, composes: true, invariants: [LP-16], statement: "listing() asks the endpoint for its models each time with the key in a header only and answers their names; a protocol that cannot list says ScanUnsupported and sends nothing; a failure is a ClassifiedFailure."}
+        - {id: probe_capability, class: resilience, tier: contract, severity: medium, composes: true, invariants: [LP-17], statement: "probe() is one cheap request with no prompt: ok when the endpoint answers, not ok when it is down or answers 5xx, and it never raises."}
+        - {id: request_sent_flag, class: resilience, tier: contract, severity: high, composes: true, invariants: [LP-18], statement: "A failed call says whether its request left: a refused connection, a failed lookup or a key refused on plain http is sent=False; a timeout waiting for the answer or an HTTP status is sent=True."}

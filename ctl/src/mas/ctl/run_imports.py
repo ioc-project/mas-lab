@@ -29,7 +29,6 @@ ENTRY_MODULES = (
     "mas.ctl.compose.runner",
     "mas.ctl.session.bootstrap",
     "mas.ctl.benchmark.runner",
-    "mas.ctl.adapters.obs.factory",
     "mas.ctl.overlay.canvas",
     "mas.ctl.cli.obs_flags",
 )

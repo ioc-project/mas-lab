@@ -31,7 +31,6 @@ const SLOT_HEIGHT: Record<string, number> = {
   design_pattern: 200,
   tools: 260,
   promptSkills: 260,
-  contextSkills: 260,
   memory: 200,
   role: 220,
 };
@@ -118,14 +117,6 @@ function detectInputSlots(spec: Record<string, unknown>): string[] {
       : null);
   if (Array.isArray(promptSkills) && promptSkills.length > 0)
     slots.push("promptSkills");
-
-  const ctxSkills =
-    (spec.context_manager as Record<string, unknown> | undefined)?.skills ??
-    (spec["x-context-skills-enabled"] === false
-      ? spec["x-disabled-context-skills"]
-      : null);
-  if (Array.isArray(ctxSkills) && ctxSkills.length > 0)
-    slots.push("contextSkills");
 
   const mem =
     spec.memory ??

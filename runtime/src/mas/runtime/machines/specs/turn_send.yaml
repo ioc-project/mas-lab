@@ -1,0 +1,45 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# A turn has at most one termination. A send with the end marker in a delegated turn is refused (the answer to the
+# caller is the termination). Before the turn has ended every send is fine. After it, the only send allowed is the
+# repeat of a termination a checkpoint saw (a resumed turn makes it again, and the sender drops it); any other is
+# refused.
+schema: machine/v1
+name: turn_send
+doc: "What a send may do inside a turn: end it, repeat the end a checkpoint saw, or be refused."
+external:
+  "the turn's sends": [send, see_ends_no, see_ends_yes, see_delegated_no, see_delegated_yes, see_ended_no, see_ended_yes, see_again_no, see_again_yes]
+brought_by: [receive_api]
+vars:
+  ends: {domain: ["no", "yes"], init: "no"}
+  delegated: {domain: ["no", "yes"], init: "no"}
+  ended: {domain: ["no", "yes"], init: "no"}
+  again: {domain: ["no", "yes"], init: "no"}
+observe: ["ends"]
+inputs:
+  send: {doc: "a send is made in a turn"}
+  see_ends_no: {doc: "the send has the end marker: no"}
+  see_ends_yes: {doc: "the send has the end marker: yes"}
+  see_delegated_no: {doc: "the turn answers its caller: no"}
+  see_delegated_yes: {doc: "the turn answers its caller: yes"}
+  see_ended_no: {doc: "the turn passed its token: no"}
+  see_ended_yes: {doc: "the turn passed its token: yes"}
+  see_again_no: {doc: "a termination to this recipient was seen by a checkpoint: no"}
+  see_again_yes: {doc: "a termination to this recipient was seen by a checkpoint: yes"}
+rules:
+  - {input: "send", guard: "ends == 'yes' and delegated == 'yes'", out: "'refuse_delegated'", accepted: false}
+  - {input: "send", guard: "not (ends == 'yes' and delegated == 'yes') and ended == 'no'", out: "'ok'"}
+  - {input: "send", guard: "not (ends == 'yes' and delegated == 'yes') and ended == 'yes' and ends == 'yes' and again == 'yes'", out: "'repeat'"}
+  - {input: "send", guard: "not (ends == 'yes' and delegated == 'yes') and ended == 'yes' and not (ends == 'yes' and again == 'yes')", out: "'refuse_ended'", accepted: false}
+  - {input: "see_ends_no", set: {ends: "'no'"}, out: "'noted'"}
+  - {input: "see_ends_yes", set: {ends: "'yes'"}, out: "'noted'"}
+  - {input: "see_delegated_no", set: {delegated: "'no'"}, out: "'noted'"}
+  - {input: "see_delegated_yes", set: {delegated: "'yes'"}, out: "'noted'"}
+  - {input: "see_ended_no", set: {ended: "'no'"}, out: "'noted'"}
+  - {input: "see_ended_yes", set: {ended: "'yes'"}, out: "'noted'"}
+  - {input: "see_again_no", set: {again: "'no'"}, out: "'noted'"}
+  - {input: "see_again_yes", set: {again: "'yes'"}, out: "'noted'"}
+properties:
+  a_delegated_turn_never_ends_by_a_send: {kind: transition, expr: "out == 'refuse_delegated'", when: "input == 'send' and ends == 'yes' and delegated == 'yes'", doc: "the answer to the caller is the termination"}
+  nothing_follows_the_end: {kind: transition, expr: "out == 'refuse_ended' or out == 'repeat' or out == 'refuse_delegated'", when: "input == 'send' and ended == 'yes'", doc: "after the turn ended a send is refused or is the repeat of a termination"}
+  only_an_end_repeats: {kind: transition, expr: "ends == 'yes'", when: "out == 'repeat'", doc: "a send without the end marker is never the repeat of a termination"}

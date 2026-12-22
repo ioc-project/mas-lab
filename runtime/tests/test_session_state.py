@@ -1,15 +1,12 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from mas.runtime.boundary.context.working_memory_registry import (
-    WorkingMemoryRegistry,
-    WorkingMemorySnapshot,
-)
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
+from mas.runtime.contracts.context_host import WorkingMemorySnapshot
 from mas.runtime.session import ManifestRef, Session, SessionLineage, SessionStatus
 
 
@@ -74,8 +71,8 @@ def test_self_contained_checkpoint_requires_manifest_content() -> None:
 
 
 def test_session_checkpoint_captures_and_backtrack_restores_system_plugins() -> None:
-    from mas.runtime.system_plugins import BoundSystemPlugins, SessionContext, SystemPluginBase, ToolDefinition
-    from mas.runtime.system_plugins.load import _Bound
+    from mas.library.standard.lib.system_plugin_host import Bound, BoundSystemPlugins
+    from mas.runtime.system_plugins import SessionContext, SystemPluginBase, ToolDefinition
 
     class _Probe(SystemPluginBase):
         name = "probe"
@@ -98,7 +95,7 @@ def test_session_checkpoint_captures_and_backtrack_restores_system_plugins() -> 
     plugin = _Probe()
     bound = BoundSystemPlugins()
     bound.add(
-        _Bound(
+        Bound(
             name="probe",
             urn="mas.system_plugin.probe",
             plugin=plugin,
@@ -142,8 +139,8 @@ def test_session_checkpoint_captures_and_backtrack_restores_system_plugins() -> 
 
 
 def test_session_take_snapshot_and_restore_restores_system_plugins() -> None:
-    from mas.runtime.system_plugins import BoundSystemPlugins, SessionContext, SystemPluginBase, ToolDefinition
-    from mas.runtime.system_plugins.load import _Bound
+    from mas.library.standard.lib.system_plugin_host import Bound, BoundSystemPlugins
+    from mas.runtime.system_plugins import SessionContext, SystemPluginBase, ToolDefinition
 
     class _Probe(SystemPluginBase):
         name = "probe"
@@ -166,7 +163,7 @@ def test_session_take_snapshot_and_restore_restores_system_plugins() -> None:
     plugin = _Probe()
     bound = BoundSystemPlugins()
     bound.add(
-        _Bound(
+        Bound(
             name="probe",
             urn="mas.system_plugin.probe",
             plugin=plugin,
@@ -200,7 +197,7 @@ def test_backtrack_restores_state_truncates_history_and_steers() -> None:
     instance = SimpleNamespace(load_checkpoint=lambda snapshot: restored.update(snapshot))
     controller = SimpleNamespace(
         _turn=9,
-        run_turn=lambda text, *, auto_hitl: asyncio.sleep(0, steering.append((text, auto_hitl))),
+        run_turn=lambda text, *, auto_hitl: steering.append((text, auto_hitl)),
     )
     controller.restore_turn = lambda n: setattr(controller, "_turn", int(n))
     registry = WorkingMemoryRegistry()

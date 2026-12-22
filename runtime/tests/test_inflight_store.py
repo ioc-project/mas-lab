@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from mas.runtime.engine.inflight_llm import InflightStore
+from mas.runtime.driver.inflight import InflightStore
 
 
 def test_request_replace_discards_a_pending_preempt() -> None:
@@ -46,14 +46,14 @@ def test_request_replace_discards_partial_text() -> None:
 
 
 def test_module_wrappers_use_the_same_store() -> None:
-    from mas.runtime.engine import inflight_llm
+    from mas.runtime.driver import inflight
 
-    inflight_llm.store.request_preempt("s-wrap", "keep going")
+    inflight.store.request_preempt("s-wrap", "keep going")
     try:
-        assert inflight_llm.peek_preempt("s-wrap") == "keep going"
+        assert inflight.peek_preempt("s-wrap") == "keep going"
     finally:
-        inflight_llm.store.clear("s-wrap")
-        inflight_llm.store.pop_preempt("s-wrap")
+        inflight.store.clear("s-wrap")
+        inflight.store.pop_preempt("s-wrap")
 
 
 def test_cancel_of_a_finished_task_returns_false() -> None:

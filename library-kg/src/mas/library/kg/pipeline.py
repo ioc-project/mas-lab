@@ -9,8 +9,8 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Sequence
 
+from mas.library.standard.lib.observability.trace_io import load_events, read_trace_text
 from mas.runtime.registry import import_late
-from mas.runtime.trace_io import load_events, read_trace_text
 
 from mas.library.kg.artifact import KGArtifact
 from mas.library.kg.core.event_mappings import parse_categories

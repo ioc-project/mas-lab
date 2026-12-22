@@ -317,7 +317,7 @@ def serve_a2a(
             return Recorder(build_app(card, executor, inbound=self.inbound), seen, gate)
 
     exposure = Exposure(
-        endpoint={"protocol": "a2a", "usage": "deploy", "url": url}, webserver=UvicornWebServer(), inbound=inbound
+        endpoint={"protocol": "a2a", "usage": "listen", "url": url}, webserver=UvicornWebServer(), inbound=inbound
     )
     handle = exposure.serve_background({"metadata": {"name": "peer"}, "spec": {"description": "peer"}}, handler)
     try:

@@ -1,0 +1,16 @@
+spec:
+  kinds:
+    sink_dispatcher:
+      category: sink_dispatcher
+      resource: how the operator hands each transition to the observability sinks of a run, one bounded queue and one worker per sink
+      contract: mas.runtime.contracts.sink_dispatcher:SinkDispatcher
+      machine: function
+      slots: []
+      checks: sink_dispatcher
+      kit: {module: sink_dispatcher, subject: SinkDispatcherSubject, kernel: [contracts/sink_dispatcher.py, driver/obs_sinks.py, driver/obs_tap.py]}
+      properties:
+        - {id: isolated_sinks, class: isolation, tier: composition, severity: high, composes: true, invariants: [OB-18], statement: "A sink that raises, or hangs past timeout_s, is counted and isolated: the other sinks still get every transition in order and nothing is raised into the run."}
+        - {id: bounded_queues, class: safety, tier: contract, severity: high, composes: true, invariants: [OB-19], statement: "Each sink's queue is bounded by capacity: behind a sink that waits, drop_oldest keeps the newest capacity items, fail raises SinkOverflow and block holds the producer."}
+        - {id: drops_counted, class: safety, tier: contract, severity: high, composes: true, invariants: [OB-20], statement: "What a sink did not get is counted, never silent: delivered plus dropped is what was submitted."}
+        - {id: order_per_sink, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [OB-21], statement: "Each sink gets what was submitted in the order it was submitted, whatever the other sinks do."}
+        - {id: close_flushes, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [OB-22], statement: "close() returns only when every sink has everything submitted and can be repeated; remove() first gives the sink what it is owed."}

@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 from mas.library.standard.lib.comm.capabilities import capability_set
+from mas.library.standard.lib.comm.delegation_api import LINK_USES
 from mas.library.standard.lib.stack import Envelope, Layer, StackError
 
 
@@ -14,6 +15,7 @@ class MockLower(Layer):
     """A bottom layer that records what it received and answers ``"ok"``."""
 
     needs_lower = False
+    USES = LINK_USES  # it carries every intent, the caller's headers included
 
     def __init__(self, answer: Any = "ok", **flags: bool) -> None:
         super().__init__()

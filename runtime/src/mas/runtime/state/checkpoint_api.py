@@ -5,7 +5,7 @@
 A store declares ``state.save`` (it takes a snapshot to keep) and ``state.restore`` (it gives one back) in ``USES``. The
 host never calls ``store.save`` or ``store.load_payload`` itself: it calls :func:`save` and :func:`restore`, which go
 through a door built once per store from that declaration. A store that did not declare the API is refused (a read-only
-store takes no save), with a typed :class:`~mas.runtime.boundary.apis.ApiNotDeclared` and one ``api_refused`` event,
+store takes no save), with a typed :class:`~mas.runtime.contracts.apis.ApiNotDeclared` and one ``api_refused`` event,
 and the store is never reached.
 """
 
@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from mas.runtime.boundary.apis import Api, build_api, declared_uses
+from mas.runtime.contracts.apis import Api, build_api, declared_uses
 
 _APIS: dict[int, tuple[weakref.ref[Any], Api]] = {}
 
@@ -42,7 +42,7 @@ def store_api(store: Any) -> Api:
     )
     key = id(store)
     try:
-        _APIS[key] = (weakref.ref(store, lambda _r, key=key: _APIS.pop(key, None)), api)
+        _APIS[key] = (weakref.ref(store, lambda _r, key=key, apis=_APIS: apis.pop(key, None)), api)
     except TypeError:  # an object that cannot be weakly referenced is not remembered: its API is built on each call
         pass
     return api

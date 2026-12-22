@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip("metrics_computation_engine")
 
 from mas.library.eval.mce.registry_api import build_session_from_trace  # noqa: E402
-from mas.runtime.trace_io import TraceWriter  # noqa: E402
+from mas.library.standard.lib.observability.trace_io import TraceWriter  # noqa: E402
 
 
 def test_missing_trace_file_is_reported(tmp_path: Path) -> None:

@@ -94,11 +94,6 @@ def resolve_ref_path(ref: str, base_path: Optional[Path]) -> Path:
     return path
 
 
-def load_binary_ref(ref: str, base_path: Optional[Path]) -> bytes:
-    """Read a part ref as bytes (images, PDFs). Never YAML-decode."""
-    return resolve_ref_path(ref, base_path).read_bytes()
-
-
 def load_ref(ref: str, base_path: Optional[Path]) -> Any:
     path = resolve_ref_path(ref, base_path)
     _path_text, frag = _split_ref(ref)

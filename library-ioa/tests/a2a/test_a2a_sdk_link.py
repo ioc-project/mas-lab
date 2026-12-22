@@ -18,9 +18,9 @@ from library_ioa.plugins.a2a.exposure import A2AExposure
 from library_ioa.plugins.webserver import UvicornWebServer
 from mas.library.standard.lib.comm.headers import bound_headers
 from mas.library.standard.plugins.system_tools.send import SendTool
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
-from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
-from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+from mas.runtime.contracts.agent_comm import AgentCommError, SendContext
+from mas.runtime.driver.executors.tool import aexecute_engine_tool
+from mas.runtime.registry.agent_comm_routes import AgentCommRoute
 
 
 async def test_a2a_refuses_inform_and_ask() -> None:
@@ -202,7 +202,7 @@ def peer() -> Any:
     port = _free_port()
     url = f"http://127.0.0.1:{port}"
     exposure = _RecordingExposure(
-        endpoint={"protocol": "a2a", "usage": "deploy", "url": url}, webserver=UvicornWebServer()
+        endpoint={"protocol": "a2a", "usage": "listen", "url": url}, webserver=UvicornWebServer()
     )
     exposure.seen = []
 

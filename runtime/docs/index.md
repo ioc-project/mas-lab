@@ -45,7 +45,7 @@ Register governance plugins on the envelope chokepoints (sigma 2 and sigma 6), o
 See [production-path.md](production-path.md) and [governance-policy-engine.md](governance-policy-engine.md).
 
 **What is the difference between the remote agent transport and the kernel?**
-The remote agent transport (A2A) coordinates agents across processes.
+The remote agent transport (a plugin) coordinates agents across processes.
 `RuntimeKernel` plus `SessionController` execute one agent as a Mealy product with contracts and plugins.
 
 **Can I use several frameworks side by side?**

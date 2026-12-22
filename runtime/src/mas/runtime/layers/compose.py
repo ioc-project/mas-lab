@@ -9,33 +9,24 @@ from collections.abc import Callable
 from typing import Any
 
 from mas.runtime.deprecation import warn_deprecated_once, warn_once
-from mas.runtime.engine.call_kinds import (
+from mas.runtime.layers.base import LayerBase
+from mas.runtime.layers.call_kinds import (
     normalize_call_kind,
     normalize_call_kinds,
-    read_aliased_field,
-    warn_legacy_key,
 )
-from mas.runtime.layers.base import LayerBase
 
 logger = logging.getLogger(__name__)
 
 LAYER_TYPE = "layer"
-LEGACY_LAYER_TYPES = ("infra_middleware", "circuit_breaker")
 
 _SHARED_PER = "all"
 _DESTINATION_PER = "destination"
 
 
 def layer_id(spec: dict[str, Any] | None) -> str:
-    """Registry name of a pipeline step. ``middleware`` / ``id`` / ``type`` still resolve."""
+    """Registry name of a pipeline step: ``layer``, else ``id`` / ``type``."""
     raw = spec or {}
     new = str(raw.get("layer") or "").strip()
-    old = str(raw.get("middleware") or "").strip()
-    if new and old and new.lower() != old.lower():
-        raise ValueError("mix of 'layer' and 'middleware' is an error")
-    if old and not new:
-        warn_legacy_key("middleware", "layer", where=old)
-        return old.lower()
     if new:
         return new.lower()
     token = str(raw.get("id") or raw.get("type") or "").strip().lower()
@@ -54,11 +45,6 @@ def _registered_layer(name: str) -> tuple[Any, str] | tuple[None, str]:
     variant = registry.resolve_by_type(LAYER_TYPE, name)
     if variant is not None:
         return variant, LAYER_TYPE
-    for legacy in LEGACY_LAYER_TYPES:
-        variant = registry.resolve_by_type(legacy, name)
-        if variant is not None:
-            warn_deprecated_once("plugin.type-layer", f"Plugin {name!r} is registered as type {legacy}.")
-            return variant, legacy
     return None, ""
 
 
@@ -107,11 +93,8 @@ def _layer_entry_attributes(name: str) -> dict[str, Any]:
     from mas.runtime.registry import get_registry
 
     registry = get_registry()
-    for plugin_type in (LAYER_TYPE, *LEGACY_LAYER_TYPES):
-        hits = registry.entries_named(name, plugin_type)
-        if hits:
-            return dict(hits[0].attributes or {})
-    return {}
+    hits = registry.entries_named(name, LAYER_TYPE)
+    return dict(hits[0].attributes or {}) if hits else {}
 
 
 def layers_declaring(attr: str) -> list[tuple[str, Any]]:
@@ -177,6 +160,10 @@ def layer_priority(spec: dict[str, Any] | None) -> int:
         if isinstance(value, bool) or not isinstance(value, int):
             raise ValueError(f"layer priority must be an integer, got {value!r}")
         return value
+    if layer_per(spec) == _SHARED_PER:
+        shared = _declared(layer_id(spec), "shared_priority", lambda c: c.shared_priority)
+        if isinstance(shared, int) and not isinstance(shared, bool):
+            return shared
     declared = _declared(layer_id(spec), "priority", lambda c: c.priority)
     return declared if isinstance(declared, int) and not isinstance(declared, bool) else 0
 
@@ -201,6 +188,11 @@ def layer_recommends_below(spec: dict[str, Any] | None) -> tuple[str, ...]:
     return _names(_declared(layer_id(spec), "recommends_below", lambda c: c.recommends_below))
 
 
+def layer_shared_above(spec: dict[str, Any] | None) -> tuple[str, ...]:
+    """Layers a ``per: all`` copy of this layer must wrap (class ``shared_above``, else the row's)."""
+    return _names(_declared(layer_id(spec), "shared_above", lambda c: c.shared_above))
+
+
 def _why(spec: dict[str, Any] | None) -> str:
     return str(_declared(layer_id(spec), "why", lambda c: c.why) or "").strip()
 
@@ -218,6 +210,15 @@ def require_order(outer_first: list[dict[str, Any]] | None) -> None:
     """
     steps = list(outer_first or [])
     for index, spec in enumerate(steps):
+        if layer_per(spec) == _SHARED_PER:
+            for outer in steps[:index]:
+                if layer_id(outer) in layer_shared_above(spec) and layer_per(outer) == _SHARED_PER:
+                    raise LayerOrderError(
+                        f"layer {layer_id(spec)!r} placed per: all must sit above {layer_id(outer)!r} (give it a "
+                        f"priority above {layer_priority(outer)}, or none): under it, it would count each route "
+                        f"the call tries and, once open, end the call before another route runs; the chain, "
+                        f"outermost first, is {[layer_id(s) for s in steps]}"
+                    )
         below = {name for inner in steps[index + 1 :] for name in layer_provides(inner)}
         for need in layer_requires_below(spec):
             if need not in below:
@@ -263,7 +264,7 @@ def step_id(spec: dict[str, Any] | None) -> str:
     """Name of a pipeline step, so an overlay or an experiment can address it: ``id``, else ``<layer>-<for>``."""
     raw = spec or {}
     named = str(raw.get("id") or "").strip()
-    if named and (raw.get("layer") or raw.get("middleware")):
+    if named and raw.get("layer"):
         return named
     return f"{layer_id(raw)}-{'-'.join(layer_call_kinds(raw))}"
 
@@ -273,21 +274,14 @@ def step_enabled(spec: dict[str, Any] | None) -> bool:
     return (spec or {}).get("enabled") is not False
 
 
-def stamp_layer_step(spec: dict[str, Any] | None, *, where: str = "") -> dict[str, Any]:
-    """Copy a step, resolve leftover keys, and fill ``for`` / ``per`` / ``priority``."""
+def stamp_layer_step(spec: dict[str, Any] | None) -> dict[str, Any]:
+    """Copy a step and fill ``for`` / ``per`` / ``priority``."""
     step = dict(spec or {})
-    mid = layer_id(step) or "layer"
-    label = where or mid
-    raw_for = read_aliased_field(step, "for", "applies_to", where=label)
-    step.pop("applies_to", None)
+    raw_for = step.get("for")
     if raw_for is not None:
         step["for"] = list(normalize_call_kinds(raw_for))
-    if "middleware" in step and "layer" not in step:
-        warn_legacy_key("middleware", "layer", where=label)
-        step["layer"] = str(step.get("middleware") or "").strip()
-    elif "layer" not in step and layer_id(step):
+    if "layer" not in step and layer_id(step):
         step["layer"] = layer_id(step)
-    step.pop("middleware", None)
     step["for"] = list(layer_call_kinds(step))
     step["per"] = layer_per(step)
     step["priority"] = layer_priority(step)
@@ -354,6 +348,11 @@ def is_scheduler_layer(spec: dict[str, Any] | None) -> bool:
 def observes_failures(spec: dict[str, Any] | None) -> bool:
     """True for a layer that must see the inner call raise (retry, circuit breaker)."""
     return bool(_declared(layer_id(spec), "observes_failures", lambda c: c.observes_failures))
+
+
+def falls_back(spec: dict[str, Any] | None) -> bool:
+    """True for a layer that sends a failed call on to the next route of its name (the ``fallback`` layer)."""
+    return bool(_declared(layer_id(spec), "falls_back", lambda c: c.falls_back))
 
 
 def layer_role(spec: dict[str, Any] | None) -> str:
@@ -447,7 +446,7 @@ def compose(body: Any, pipeline: list[dict[str, Any]] | None, *, kind: str = "")
 
 def wrap_call_stack(body: Any, pipeline: list[dict[str, Any]]) -> Any:
     """Run *pipeline* around one invoke body. Highest priority is outermost."""
-    from mas.runtime.engine.infra_pipeline import BidirectionalPipelineEngine
+    from mas.runtime.layers.pipeline import BidirectionalPipelineEngine
 
     if not pipeline:
         return body
@@ -468,6 +467,6 @@ def wrap_call_stack(body: Any, pipeline: list[dict[str, Any]]) -> Any:
     require_order(ordered)
     for spec in reversed(ordered):
         wrapped = apply_layer(wrapped, spec)
-    engine = BidirectionalPipelineEngine(inner=wrapped, pipeline_steps=list(steps))
+    engine = BidirectionalPipelineEngine(inner=wrapped)
     call_start(engine)
     return engine

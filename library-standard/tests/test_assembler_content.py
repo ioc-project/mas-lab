@@ -47,7 +47,7 @@ def test_inject_user_prepends_and_appends_text_parts():
 def test_rows_the_context_manager_dropped_are_reported_on_every_assembly_of_the_session():
     import asyncio
 
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
 
     history = []
     for n in range(1, 8):

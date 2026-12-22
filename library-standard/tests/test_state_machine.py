@@ -25,7 +25,7 @@ from mas.library.standard.plugins.design_patterns.state_machine import (
     reply_format,
     validate_definition,
 )
-from mas.runtime.boundary.context.assemble import assemble_llm_messages
+from mas.runtime.contracts.context_assembly import assemble_llm_messages
 from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.kernel import pattern as pattern_glue
 from mas.runtime.kernel.config import KernelConfig
@@ -1358,7 +1358,7 @@ def test_an_end_with_fail_fails_its_region() -> None:
 
 
 def test_a_turn_a_message_started_reads_who_sent_it_and_its_fields() -> None:
-    from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+    from mas.runtime.contracts.agent_comm import bound_inbound
 
     table = {
         "start": "note",
@@ -1383,7 +1383,7 @@ def test_a_turn_a_message_started_reads_who_sent_it_and_its_fields() -> None:
 
 def test_a_turn_with_several_waiting_messages_reads_each_without_its_label() -> None:
     from mas.library.standard.lib.comm.payload import label_untrusted_peer
-    from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+    from mas.runtime.contracts.agent_comm import bound_inbound
 
     table = {
         "start": "z",

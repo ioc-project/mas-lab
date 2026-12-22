@@ -217,11 +217,20 @@ class ValidateKgStep(PipelineStep):
         # and only re-raises (aborting the pipeline) if its own
         # `fail_on_error` config says to.
         step_fail_on_error = bool(config.get("fail_on_error", False))
+        # `completeness: true` (or an `events_path`) also checks each event of the run is a node
+        events_path = config.get("events_path")
+        if events_path is None and config.get("completeness"):
+            events_path = _run_file(ctx, config, config.get("filename") or "events.jsonl")
+            if events_path is None:
+                raise ValueError(
+                    f"Step '{self.name}': completeness is on and the run has no events.jsonl"
+                )
         try:
             report = run_validate_kg(
                 kg_path,
                 ontology_path=config.get("ontology_path"),
                 strict=bool(config.get("strict", False)),
+                events_path=events_path,
             )
         except KGValidationError as exc:
             report = exc.report

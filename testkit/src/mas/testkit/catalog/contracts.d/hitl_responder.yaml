@@ -3,11 +3,11 @@ spec:
     hitl_responder:
       category: hitl_responder
       resource: the answer to a question the kernel asked a human
-      contract: mas.runtime.boundary.hitl.responders:HitlResponder
+      contract: mas.runtime.contracts.hitl_responder:HitlResponder
       machine: mealy
       slots: []
       checks: hitl_responder
-      kit: {module: hitl_responder, subject: HitlResponderSubject, kernel: [boundary/hitl, driver]}
+      kit: {module: hitl_responder, subject: HitlResponderSubject, kernel: [contracts/hitl_responder.py, driver]}
       properties:
         - {id: answers_the_request, class: safety, tier: contract, severity: medium, composes: true, invariants: [HR-01], statement: "Every request gets a HitlResolve that names that request, whatever the request holds; a non-interactive responder always answers."}
         - {id: from_the_offer, class: safety, tier: contract, severity: medium, composes: true, invariants: [HR-02], statement: "Each question gets one answer, one of the actions offered when any is offered."}

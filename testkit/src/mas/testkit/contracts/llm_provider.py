@@ -29,8 +29,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -461,7 +460,12 @@ def declared(s: LlmProviderSubject) -> set[str]:
 
     info = get_registry().resolve_by_type("llm_provider", s.name)
     assert info is not None, f"no llm_provider plugin named {s.name!r}"
-    return {"timeout"} if "http_timeout" in inspect.signature(info.load_class().__init__).parameters else set()
+    cls = info.load_class()
+    found = {"timeout"} if "http_timeout" in inspect.signature(cls.__init__).parameters else set()
+    found |= {name for name in ("listing", "probe") if callable(getattr(cls, name, None))}
+    if callable(getattr(cls, "listing", None)):
+        found.add("typed_sent")  # a provider that serves its endpoint over http says whether a failed request left
+    return found
 
 
 def _ok(subject: LlmProviderSubject, status: int = 200, body: dict | None = None) -> FakeTransport:
@@ -834,7 +838,7 @@ def _cached(s: LlmProviderSubject, t: FakeTransport, path: Any) -> Any:
     """The provider behind the engine's read-through cache, on a file of its own."""
     if s.name == "cache":
         return s.provider(t, cache_on=True)
-    from mas.runtime.registry.llm_provider_registry import wrap_llm_provider_cache
+    from mas.library.standard.lib.llm.providers import wrap_llm_provider_cache
 
     return wrap_llm_provider_cache(s.provider(t), cache_path=path)
 
@@ -956,25 +960,130 @@ def _timeout_value(s: LlmProviderSubject) -> None:
         server.stop()
 
 
-def run_invariants(subject: LlmProviderSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("llm_provider", declared(subject)))
+_MODELS = {"data": [{"id": "kit-a"}, {"id": "kit-b"}], "models": [{"name": "models/kit-a"}, {"name": "models/kit-b"}]}
 
 
-class LlmProviderConformance:
+def _refuse(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("refused", request=request)
+
+
+def _no_answer(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("no answer", request=request)
+
+
+@invariant(
+    "LP-16",
+    "listing() asks the endpoint for its models each time, with the key in a header only, and answers their names; a "
+    "protocol that cannot list says ScanUnsupported and sends nothing; a failure is a ClassifiedFailure.",
+)
+def _listing(s: LlmProviderSubject) -> None:
+    from mas.runtime.contracts.provider_directory import ScanUnsupported
+    from mas.runtime.reliability.classes import ClassifiedFailure
+
+    t = FakeTransport(lambda r: httpx.Response(200, json=_MODELS, request=r))
+    provider = s.provider(t)
+    try:
+        names = asyncio.run(asyncio.wait_for(provider.listing(), 20))
+    except ScanUnsupported:
+        assert not t.requests, "a provider that cannot list sent a request"
+        return
+    assert sorted(names) == ["kit-a", "kit-b"], f"it listed {list(names)!r}, the endpoint serves kit-a and kit-b"
+    asyncio.run(asyncio.wait_for(provider.listing(), 20))
+    assert len(t.requests) == 2, f"two listings sent {len(t.requests)} request(s): it must ask each time"
+    for request in t.requests:
+        assert request.method == "GET", f"it listed with {request.method}"
+        assert KEY not in str(request.url) and KEY.encode() not in (request.content or b""), (
+            "the key is in the url or the body of the listing request"
+        )
+        assert b"messages" not in (request.content or b""), "the listing request carries a prompt"
+    for label, respond in (
+        ("500", lambda r: httpx.Response(500, text="boom", request=r)),
+        ("timeout", _no_answer),
+        ("refused", _refuse),
+        ("not a list", lambda r: httpx.Response(200, json={"unexpected": True}, request=r)),
+    ):
+        try:
+            asyncio.run(asyncio.wait_for(s.provider(FakeTransport(respond)).listing(), 20))
+        except ClassifiedFailure:
+            continue
+        except Exception as exc:
+            raise AssertionError(f"{label}: raised {type(exc).__name__}, not ClassifiedFailure") from exc
+        raise AssertionError(f"{label}: a listing that failed returned names")
+
+
+@invariant(
+    "LP-17",
+    "probe() is one cheap request that carries no prompt and no key outside a header: ok when the endpoint answers, "
+    "not ok when it is down or answers 5xx, and it never raises.",
+)
+def _probe(s: LlmProviderSubject) -> None:
+    from mas.runtime.reliability.provider_caps import Probe
+
+    t = FakeTransport(lambda r: httpx.Response(200, json=_MODELS, request=r))
+    got = asyncio.run(asyncio.wait_for(s.provider(t).probe(), 20))
+    assert isinstance(got, Probe) and got.ok is True, f"a live endpoint probed as {got!r}"
+    assert len(t.requests) == 1, f"a probe sent {len(t.requests)} requests"
+    request = t.requests[0]
+    assert request.method == "GET" and not request.content, "a probe is a bare GET"
+    assert KEY not in str(request.url), "the key is in the url of the probe"
+    for label, respond in (
+        ("refused", _refuse),
+        ("timeout", _no_answer),
+        ("502", lambda r: httpx.Response(502, text="bad gateway", request=r)),
+    ):
+        try:
+            got = asyncio.run(asyncio.wait_for(s.provider(FakeTransport(respond)).probe(), 20))
+        except Exception as exc:
+            raise AssertionError(f"{label}: probe() raised {type(exc).__name__}") from exc
+        assert got.ok is False and got.error, f"{label}: a down endpoint probed as {got!r}"
+
+
+@invariant(
+    "LP-18",
+    "A failed call says whether its request left: a refused connection, a failed lookup and a key refused on plain "
+    "http are sent=False, a timeout waiting for the answer and a 5xx are sent=True.",
+)
+def _sent(s: LlmProviderSubject) -> None:
+    from mas.runtime.reliability.classes import ClassifiedFailure
+
+    def connect_timeout(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectTimeout("slow connect", request=request)
+
+    def unresolved(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("[Errno 8] nodename nor servname provided", request=request)
+
+    for label, respond, sent in (
+        ("refused", _refuse, False),
+        ("connect timeout", connect_timeout, False),
+        ("no such host", unresolved, False),
+        ("read timeout", _no_answer, True),
+        ("500", lambda r: httpx.Response(500, text="boom", request=r), True),
+        ("400", lambda r: httpx.Response(400, json={"error": {"message": "bad"}}, request=r), True),
+    ):
+        exc, _t = _failing(s, respond)
+        assert isinstance(exc, ClassifiedFailure), f"{label}: raised {type(exc).__name__}"
+        assert exc.sent is sent, f"{label}: sent is {exc.sent}, the request {'left' if sent else 'never left'}"
+    t = _ok(s)
+    try:
+        _chat(s.provider(t, api_base="http://llm.example.com/v1"))
+    except ClassifiedFailure as exc:
+        assert exc.sent is False, "a key refused on plain http says the request left"
+    else:
+        raise AssertionError("a key went over plain http")
+    assert not t.requests
+
+
+KIT = Kit(INVARIANTS, "llm_provider", declared)
+run_invariants = KIT.run
+
+
+class LlmProviderConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_name`` (a registered ``llm_provider``), and every invariant runs."""
+
+    kit = KIT
 
     plugin_name: str = "openai"
     build: Callable[[FakeTransport, dict], Any] | None = None
 
     def _subject(self) -> LlmProviderSubject:
         return LlmProviderSubject(lambda: None, self.plugin_name, type(self).__dict__.get("build") or self.build)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        if why := Applies("llm_provider", declared(self._subject())).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

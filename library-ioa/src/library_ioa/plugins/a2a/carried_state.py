@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Carried state over A2A: the binding of the contract to the protocol's own places, and nothing else.
 
-The contract (``mas.runtime.boundary.agentcomm.carried``) knows no protocol. This module only says where its pieces go
+The contract (``mas.runtime.contracts.carried``) knows no protocol. This module only says where its pieces go
 in A2A: the extension is declared in the Agent Card (``capabilities.extensions``) and activated by the
 ``A2A-Extensions`` header; an offer, an accept, the fields and the proof travel in message metadata under
 ``<URI>/offer``, ``<URI>/accept``, ``<URI>/fields`` and ``<URI>/signature``. Everything here is a pure function of
@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from mas.runtime.boundary.agentcomm.carried import (
+from mas.runtime.contracts.carried import (
     PROFILE,
     PROOF_KEY,
     UNNEGOTIATED,

@@ -19,8 +19,8 @@ def test_first_execution_keeps_the_plain_id() -> None:
 
 def test_repeated_turn_id_gets_a_distinct_id_per_execution() -> None:
     inst = _instance()
-    ids = [inst._execution_id("a2a-agent", "msg-1") for _ in range(3)]
-    assert ids == ["a2a-agent-msg-1-exec", "a2a-agent-msg-1-2-exec", "a2a-agent-msg-1-3-exec"]
+    ids = [inst._execution_id("peer-agent", "msg-1") for _ in range(3)]
+    assert ids == ["peer-agent-msg-1-exec", "peer-agent-msg-1-2-exec", "peer-agent-msg-1-3-exec"]
     assert all(i.endswith("-exec") for i in ids)
 
 

@@ -13,12 +13,6 @@ from mas.library.kg.artifact import KGArtifact
 logger = logging.getLogger(__name__)
 
 
-def _as_artifact(inp: "KGArtifact | str | Path") -> KGArtifact:
-    if isinstance(inp, KGArtifact):
-        return inp
-    return KGArtifact.from_file(inp)
-
-
 def run_annotate(
     artifact: Union[KGArtifact, str, Path],
     value_fn: Callable[[Dict[str, Any]], Optional[Dict[str, Any]]],
@@ -53,7 +47,7 @@ def run_annotate(
     input_was_path = not isinstance(artifact, KGArtifact)
     input_path_obj = Path(artifact).expanduser().resolve() if input_was_path else None
 
-    kg = _as_artifact(artifact)
+    kg = KGArtifact.coerce(artifact)
     doc = kg.to_doc()
     before_count = len(doc.get("nodes") or [])
 

@@ -35,7 +35,7 @@ Each card below describes one plugin: its identity, what it implements and which
 
 | ID | Alias | Implementation |
 |----|-------|----------------|
-| `memory-semantic@v1` | memory | SQLite FTS5 (`boundary/memory/semantic.py`) |
+| `memory-semantic@v1` | memory | SQLite FTS5 (`plugins/memory/memory_semantic.py`) |
 | memory seeds | — | — | YAML overlay + `MemorySeedLoader` |
 
 ## Workflow (`mas.ctl.orchestration`)
@@ -67,11 +67,9 @@ Infra `spec.protocol` / agent `spec.models[].kind` select the wire protocol (def
 | `local` | In-process turn bus | `LocalAgentComm` |
 | `local-group` | Unicast, anycast, rooms | `LocalGroupAgentComm` |
 | `stack` | Bottom-up layer bind | `StackAgentComm` |
-| `trace_context` | Child `traceparent` | `TraceContextLayer` |
 
 - Card: [agentcomm/local-group.md](agentcomm/local-group.md)
 - Card: [agentcomm/stack.md](agentcomm/stack.md)
-- Card: [agentcomm/trace-context.md](agentcomm/trace-context.md)
 - Docs: [comm-stack.md](../../../../../../docs/references/comm-stack.md)
 
 ## System plugins (`spec.system_plugins`)

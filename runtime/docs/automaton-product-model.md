@@ -202,7 +202,7 @@ M_{\text{agent}} = \mu\,\text{turn}.\;
 |-------|---------|----------|------|
 | Infrastructure | Transport | `TransportContract` | Deliver inter-agent messages |
 | Infrastructure | Session | `SessionContract`, `ExecutionSessionContract` | Durable turns, checkpoint |
-| Infrastructure | Observability (×m) | `RecorderContract`, OTel plugins | Observe everything (§8) |
+| Infrastructure | Observability (×m) | `ObservabilitySink`, OTel plugins | Observe everything (§8) |
 | Orchestration | DP (one of ⊔) | `DesignPatternContract` | Schedule iterations; emit THINK/ACT/FINALIZE |
 | Orchestration | Coordination (optional) | `CoordinationContract` | Multi-agent topology |
 | Capability | Model | `ModelAccessContract` | `complete()`, embeddings |
@@ -560,7 +560,7 @@ Plan-Execute runs through the same product formula as ReAct. Parity checks: `run
 |-----------|-------|---------|
 | `DPPhaseMachine` | L1 formal graph | Declarative phase FSM (`DPPhase` edges); liveness check at `DPFactory.register`; `to_mealy_machine()` for model checking |
 | `DesignPatternContract` | L3 plugin API | `start`, `next_action`, `on_action_result`, `should_continue`, `finalize`, `collect_context` |
-| `DesignPatternPlugin` | Shipped plugin API | `handle_event`, `on_user_input`, `on_context_complete`, `on_evaluate`, `evaluate_next`; phase kept in `QProduct.dp_data` |
+| `DesignPatternPlugin` | Shipped plugin API | `decide`, `start`, `steer`, `sent`; phase kept in `QProduct.dp_data` |
 | `DPMachine` (stub) | L1 product slot | Product-integrated scheduler emitting `THINK` / `ACT` / `FINALIZE` |
 
 \(M_{\text{DP}}^{(p)} = \text{realize}(\text{DPPhaseMachine}_p, \text{DPContract impl}_p)\). The phase machine is the spec (reachable phases, legal edges). `next_action()` is the implementation and must respect the spec (`ValidatedDP` enforces it at runtime). `DPMachine` is the adapter that reads plugin outputs and emits kernel commands. Built-in phase machines in `dp_phase_machine.py`: `react_phase_machine`, `event_loop_phase_machine`, `accumulator_phase_machine`, plus `get_phase_machine()` on each plugin class.
@@ -625,7 +625,6 @@ Every contract exported from `mas.runtime.contracts` (and adjacent factories) fi
 | `prompt` | `PromptContract` | \(\mathcal{E}_{\text{prompt}}\) or ctx collect | Template fetch; maps to `pre_prompt_build` hooks today |
 | `session` | `SessionContract` | \(M_{\text{session}}\) | Turn log, `windowed_history`, contact metadata |
 | `execution` | `ExecutionSessionContract` | \(M_{\text{session}}\) checkpoint sub-state | Mealy-layer `ExecutionSession` persistence |
-| `recorder` | `RecorderContract` | One summand of \(M_{\text{obs}}^{\otimes m}\) | Low-level event sink |
 | `sensor` | `SensorContract` | Transport / session ingress | `SensorEvent` to `USER_MESSAGE` / `sensor_event` |
 | `control` | `ControlContract` | \(M_{\text{model}}\) and \(M_{\text{dp}}\) | See the steering modes below |
 | `message` | `MessageContract` | \(\mathcal{E}_{\text{transport}}\) | Simple send; subset of transport |
@@ -691,7 +690,7 @@ Adding an observability plugin registers another \(M_{\text{obs}_j}\) and needs 
 | `OpenAIModelAccess` | `execute_fn` behind \(\mathcal{E}_{\text{llm}}\) |
 | `ToolProviderPlugin`, `LocalToolProvider`, `system_tools` | tool envelope and tool directory facet; target `ToolCatalogContextProvider` (§6.4) |
 | `PlanExecutePlugin`, `ReactPlugin`, other DPs | ctx collect `SYSTEM_PATTERN` and DP scheduler (§9) |
-| `LocalTransportPlugin`, `GRPCTransportPlugin` | \(M_{\text{transport}}\) |
+| `LocalTransportPlugin`, an RPC transport plugin | \(M_{\text{transport}}\) |
 | `DynamicWorkflow`, `GraphWorkflow`, ... | \(M_{\text{coord}}\) ⊔ |
 | `CLISurfaceAdapter`, `WebSocketSurfaceAdapter` | Surface boundary to kernel events |
 
@@ -702,7 +701,7 @@ Adding an observability plugin registers another \(M_{\text{obs}_j}\) and needs 
 | Mechanism | Contracts | Envelope |
 |-----------|-----------|----------|
 | In-process delegate | `DelegationContract` | `tool.execute` and sub-agent `handle_task` |
-| Bus / gRPC | `TransportContract` | `transport_send`, `transport_receive` |
+| Bus / RPC | `TransportContract` | `transport_send`, `transport_receive` |
 | Persistent channels | `GatewayContract` | Gateway lifecycle and transport |
 | `SendToCallerTool` | Tool and surface | Returns through the parent session |
 
@@ -848,7 +847,6 @@ mas/runtime/
   driver/            RuntimeInstance, run_turn, checkpoints
   factory/builder.py RuntimeBuilder embed entry
   contracts/         plugin contracts and factories
-  boundary/          context assembly, skills injection
 ```
 
 | Retired concept | Shipped replacement |
@@ -869,7 +867,7 @@ Plugin classes, manifests, `DPFactory`, `CMFactory`, lab pipeline YAML, and over
 | Observability family ⊗ᵐ | Separate Mealy per channel | Partial: `ObsEnvelopeMachine` and `ObservabilityOperator` |
 | \(M_{\text{ctx}}\) unified | Single context machine | Shipped: context assembly before LLM egress; CM plugins |
 | Sources unified | `collect_context` and tool path | Shipped: same `ContextPart` model |
-| DP scheduler | `evaluate_next` / `handle_event` drives egress | Shipped: `RuntimeKernel` and DP plugins (`react`, `plan_execute`, ...) |
+| DP scheduler | `decide` drives egress | Shipped: `RuntimeKernel` and DP plugins (`react`, `plan_execute`, ...) |
 | Plan-Execute | Text-only plan, runtime tool execution | Shipped: `PlanExecutePlugin`; kernel integration tests |
 | Context assembler | Collect, filter, assemble, provenance | Shipped: hot path before each `LLM_CALL` |
 | Tool catalog facet | `collect_tools` to prompt facet | Partial: manifest tools; auto-bridge varies by flavour |

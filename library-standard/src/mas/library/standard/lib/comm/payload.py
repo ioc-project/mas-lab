@@ -9,17 +9,17 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
-from mas.runtime.boundary.agentcomm.protocol import InboundSend as InboundSend
-from mas.runtime.boundary.agentcomm.protocol import bound_inbound as bound_inbound
-from mas.runtime.boundary.agentcomm.protocol import inbound_send as inbound_send
-from mas.runtime.boundary.control.contract import (
+from mas.runtime.contracts.agent_comm import AgentCommError
+from mas.runtime.contracts.agent_comm import InboundSend as InboundSend
+from mas.runtime.contracts.agent_comm import bound_inbound as bound_inbound
+from mas.runtime.contracts.agent_comm import inbound_send as inbound_send
+from mas.runtime.contracts.control import (
     ControlCapability,
     ControlDenied,
     SessionPaused,
 )
-from mas.runtime.boundary.control.effects import covers, effects_of
-from mas.runtime.boundary.delegation.policy import SEND_INTENTS
+from mas.runtime.contracts.delegation import SEND_INTENTS
+from mas.runtime.spec.effects import covers, effects_of
 
 MAX_MESSAGE_SIZE = 1_048_576
 TASK_ONLY_INTENTS = frozenset({"task"})

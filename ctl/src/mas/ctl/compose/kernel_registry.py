@@ -8,7 +8,7 @@ from typing import Protocol
 
 from mas.ctl.compose.models import EffectiveBindManifest, RuntimeId
 from mas.ctl.deployment.runtime_id import DEFAULT_RUNTIME_ID
-from mas.ctl.registry.catalog import UnknownComponentError, get_runtime, import_class, list_runtime_ids
+from mas.ctl.registry.catalog import get_runtime, import_class, list_runtime_ids
 
 
 class KernelBackend(Protocol):
@@ -28,16 +28,6 @@ def register_runtime(runtime_id: str, cls: type) -> None:
     _BACKENDS[runtime_id] = cls
 
 
-def list_registered_runtimes() -> list[str]:
-    _ensure_registered()
-    return sorted(_BACKENDS.keys())
-
-
-# Back-compat aliases for introspection / older imports
-list_registered_backends = list_registered_runtimes
-register_kernel_backend = register_runtime
-
-
 def get_runtime_backend(
     runtime_id: RuntimeId,
     *,
@@ -50,9 +40,6 @@ def get_runtime_backend(
     if runtime_id == DEFAULT_RUNTIME_ID:
         return cls(resolved_infra=resolved_infra)  # type: ignore[call-arg]
     return cls()  # type: ignore[call-arg]
-
-
-get_kernel_backend = get_runtime_backend
 
 
 def validate_runtime_id(runtime_id: str) -> str:

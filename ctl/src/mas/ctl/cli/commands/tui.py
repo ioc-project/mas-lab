@@ -17,12 +17,12 @@ from mas.ctl.cli.common_flags import (
     session_search_dirs,
     single_turn_option,
 )
-from mas.ctl.cli.obs_flags import observability_options, resolve_observability_config
+from mas.ctl.cli.obs_flags import observability_options
 from mas.ctl.session.bootstrap import InstantiationOptions, instantiate_runtime
 from mas.ctl.session.controller import ConversationConfig, close_observability
 from mas.ctl.session.hitl_config import resolve_hitl_from_manifest
 from mas.ctl.session.manifest_config import require_agent_id_from_manifest
-from mas.ctl.session.observability import cli_replaced_plugin_set, obs_config_to_binding, setup_observability
+from mas.ctl.session.observability import setup_observability
 from mas.ctl.ui.curses_app import build_curses_controller, run_curses_session
 
 
@@ -78,14 +78,9 @@ def tui_cmd(
     no_validate: bool,
     model: str | None,
     max_tokens: int | None,
-    events: bool | None,
-    events_file: str | None,
-    events_stdout: bool,
-    events_format: str | None,
     transport_observability: tuple[str, ...] = (),
 ) -> None:
     """Curses chat UI — manifest, overlays, infra, and HITL parity with mas-ctl chat."""
-    from mas.ctl.compile import fill_agent_defaults
     from mas.ctl.overrides import max_tokens_overrides
     from mas.ctl.paths import manifest_cwd, resolve_overlay_path
     from mas.ctl.runtime_cli import load_merged_agent_manifest
@@ -119,22 +114,11 @@ def tui_cmd(
             search_dirs=session_search_dirs(session),
         )
 
-        from mas.ctl.session.flavour_control import ControlError, apply_flavour_controls, attach_overlay_controls
+        from mas.ctl.cli.chains import apply_controls_or_exit
 
-        # Controls attach before anything reads the agent's governance (HITL mode).
-        try:
-            attach_overlay_controls(flavour_spec, overlay_strs)
-            controlled_id = require_agent_id_from_manifest(agent_data)
-            agent_data = apply_flavour_controls(
-                agent_data,
-                flavour_spec,
-                agent_id=controlled_id,
-                entry_id=controlled_id,
-                search_dirs=[session.manifest_dir] if session.manifest_dir else (),
-            )
-        except ControlError as exc:
-            click.echo(f"error: {exc}", err=True)
-            raise SystemExit(1) from None
+        agent_data, controlled_id = apply_controls_or_exit(
+            agent_data, flavour_spec, overlays=overlay_strs, manifest_dir=session.manifest_dir
+        )
 
         hitl_responder, _hitl_terminal = resolve_hitl_from_manifest(
             agent_data,
@@ -158,31 +142,14 @@ def tui_cmd(
             runtime_refs_cli=runtime_refs_cli,
             anchor=session.manifest_dir or session.original_cwd,
         )
-        from mas.ctl.cli.chains import bind_or_exit, single_agent_chains
+        from mas.ctl.cli.chains import bind_and_observe, single_agent_chains
 
-        agent_id = require_agent_id_from_manifest(agent_data)
-        resolved_infra = bind_or_exit(
+        agent_id, resolved_infra, agent_data, obs_cfg = bind_and_observe(
             resolved_infra,
             flavour_spec,
-            agent_id=agent_id,
-            manifest=agent_data,
-        )
-        agent_data = fill_agent_defaults(
             agent_data,
             manifest_dir=session.manifest_dir if manifest else None,
-            resolved_infra=resolved_infra,
-        )
-        obs_cfg = resolve_observability_config(
-            events=events,
-            events_file=events_file,
-            events_stdout=events_stdout,
-            events_format=events_format,
             transport_observability=transport_observability,
-            agent_id=agent_id,
-            manifest=agent_data,
-            flavour_spec=flavour_spec,
-            resolved_infra=resolved_infra,
-            entry_id=agent_id,
         )
         instance, store = instantiate_runtime(
             InstantiationOptions(
@@ -197,10 +164,6 @@ def tui_cmd(
                 model_override=model,
                 events_file=obs_cfg.events_file,
                 flavour_spec=flavour_spec,
-                obs_from_cli=cli_replaced_plugin_set(events, events_format),
-                obs_binding_override=(
-                    obs_config_to_binding(obs_cfg) if cli_replaced_plugin_set(events, events_format) else None
-                ),
                 obs_config=obs_cfg,
             ),
             hitl=hitl_responder,

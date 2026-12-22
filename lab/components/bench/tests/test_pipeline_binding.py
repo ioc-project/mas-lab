@@ -15,7 +15,6 @@ from mas.lab.benchmark.pipeline.binding import (
     is_binding,
     pipeline_catalog,
     resolve,
-    series_legend,
 )
 from mas.lab.benchmark.pipeline.figure import FIGURE_KEYS, FigureStep, FigureStyle
 from mas.lab.benchmark.pipeline.models import StepOutput
@@ -115,20 +114,6 @@ def test_bind_invented_plot_key_and_free_text_legend() -> None:
     )
     assert step.bind(step.config["ribbon"], ctx) == 0.8
     assert step.bind(step.config["legend"], ctx) == "skill vs empty"
-
-
-def test_series_legend_binding_vs_free_text() -> None:
-    catalog = {
-        "scenarios": {
-            "full": {"id": "full", "metadata": {"legend": "skill"}},
-            "empty": {"id": "empty", "metadata": {"legend": "empty skill"}},
-        },
-        "tests": {"changed-mind": {"id": "changed-mind", "description": "change of mind"}},
-    }
-    assert series_legend("full/itemchanged-mind", path="$scenario.metadata.legend", catalog=catalog) == "skill"
-    assert series_legend("empty", path="$scenario.metadata.legend", catalog=catalog) == "empty skill"
-    assert series_legend("full", path="all runs", catalog=catalog) == "all runs"
-    assert series_legend("full", path="scenario.metadata.legend", catalog=catalog) == "scenario.metadata.legend"
 
 
 def test_bind_mapping_adds_columns_from_catalog() -> None:

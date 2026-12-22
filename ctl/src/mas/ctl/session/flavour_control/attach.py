@@ -15,7 +15,6 @@ from mas.ctl.session.flavour_control.documents import (
     control_row,
     is_control_document,
     resolve_controls,
-    row_from_data,
     unique_controls,
 )
 from mas.ctl.session.flavour_control.error import ControlError
@@ -60,7 +59,7 @@ def apply_controls(
 def attach_controls(flavour: Any, extra: Sequence[dict[str, Any]]) -> None:
     """Add resolved Control rows to a session Flavour's loaded ``_controls``.
 
-    The command line and ``-o`` add rows here, after the Flavour loaded; the Flavour file's own
+    The command line and experiment ``overlays.control`` add rows here, after the Flavour loaded; the Flavour file's own
     ``spec.control`` list is not rewritten, so it never holds a path from the caller's machine.
     """
     if not extra:
@@ -83,7 +82,7 @@ def cli_control_rows(specs: Sequence[str], *, search_dirs: Sequence[Path | str])
 
 
 def attach_cli_controls(flavour: Any, specs: Sequence[str], *, search_dirs: Sequence[Path | str]) -> None:
-    """Attach ``--control`` values to the session Flavour, the same way a ``spec.control`` row attaches."""
+    """Attach ``--control`` values to the session Flavour, the same way a Flavour ``spec.control`` row attaches."""
     attach_controls(flavour, cli_control_rows(specs, search_dirs=search_dirs))
 
 
@@ -157,45 +156,17 @@ def session_flavour_with_controls(
     return session
 
 
-def session_controls_from_overlay_paths(paths: Sequence[Path | str], *, warn: bool = True) -> list[dict[str, Any]]:
-    """Controls named by ``-o``: a ``kind: Control`` file, or an Overlay's ``spec.control`` refs. Deprecated.
-
-    ``warn`` prints the deprecation. Experiment overlay stacks use :func:`attach_control_files` instead.
-    """
-    extra: list[dict[str, Any]] = []
+def refuse_control_overlays(paths: Sequence[Path | str]) -> None:
+    """``-o`` takes Overlays. A ``kind: Control`` file given to it is refused; ``--control`` attaches it."""
     for item in paths:
         path = as_path(item)
-        data = read_mapping(path, what="overlay file")
-        if is_control_document(data):
-            if warn:
-                warn_once(f"-o {path.name} is a Control; passing a Control with -o is deprecated, use --control")
-            extra.append(row_from_data(path, data))
-            continue
-        if not isinstance(data, dict) or data.get("kind") != "Overlay":
-            continue
-        rows = (data.get("spec") or {}).get("control")
-        if not isinstance(rows, list):
-            continue
-        if warn:
-            warn_once(
-                f"Overlay {path.name} attaches Controls with spec.control; that is deprecated, "
-                "attach them with --control or a Flavour"
-            )
-        for index, row in enumerate(rows):
-            if not isinstance(row, dict) or not str(row.get("ref") or "").strip():
-                raise ControlError(f"Overlay {str(path)!r} spec.control[{index}] needs ref, a Control file")
-            extra.append(
-                control_row(
-                    {"ref": str(row["ref"]).strip(), "agents": row.get("agents")},
-                    [path.parent],
-                )
-            )
-    return extra
+        if is_control_document(read_mapping(path, what="overlay file")):
+            raise ControlError(f"-o {path.name} is a Control: attach it with --control")
 
 
-def attach_overlay_controls(flavour: Any, overlay_paths: Sequence[Path | str], *, warn: bool = True) -> None:
-    """Attach the Controls named by ``-o`` (deprecated) onto the session Flavour."""
-    attach_controls(flavour, session_controls_from_overlay_paths(overlay_paths, warn=warn))
+def apply_session_overlays(flavour: Any, overlay_paths: Sequence[Path | str]) -> None:
+    """Refuse a Control given to ``-o``, then apply ``target.kind: Control`` overlays onto the Flavour's Controls."""
+    refuse_control_overlays(overlay_paths)
     apply_control_overlays(flavour, overlay_paths)
 
 
@@ -222,30 +193,6 @@ def apply_resolved_controls(
         for message in warnings:
             warn_once(message)
     return applied
-
-
-def apply_overlay_controls_to_manifest(
-    manifest: dict[str, Any] | None,
-    overlay_paths: Sequence[Path | str],
-    *,
-    agent_id: str,
-    entry_id: str = "",
-    groups: Mapping[str, Sequence[str]] | None = None,
-    warn: bool = True,
-    control_rows: Sequence[dict[str, Any]] = (),
-) -> dict[str, Any]:
-    """Resolve ``--control`` rows and ``-o`` Controls (deprecated). The agent spec is unchanged.
-
-    ``entry_id`` is the session entry agent. Omitted, ``$entry`` matches nobody.
-    """
-    return apply_resolved_controls(
-        manifest,
-        [*session_controls_from_overlay_paths(overlay_paths, warn=warn), *control_rows],
-        agent_id=agent_id,
-        entry_id=entry_id,
-        groups=groups,
-        warn=warn,
-    )
 
 
 def apply_flavour_controls(

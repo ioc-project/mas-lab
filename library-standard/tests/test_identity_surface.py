@@ -28,10 +28,11 @@ from mas.library.standard.lib.identity.contract import (
     PublicView,
 )
 from mas.library.standard.lib.identity.surface import Surface
+from mas.library.standard.lib.system_plugin_host import load_system_plugins
 from mas.library.standard.plugins.identity.none import NoIdentity
 from mas.library.standard.plugins.system_tools.identity import DEFINITIONS, IdentityPlugin
-from mas.runtime.registry.provider_protocol import ManifestToolLoadError
-from mas.runtime.system_plugins import CallContext, SessionContext, UnknownSystemToolError, load_system_plugins
+from mas.runtime.contracts.tool_provider import ManifestToolLoadError
+from mas.runtime.system_plugins import CallContext, SessionContext, UnknownSystemToolError
 from mas.testkit.mocks.scripted import MockScripted
 
 SECRET = "S3CR3T-TOKEN-7f3a9c"

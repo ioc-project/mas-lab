@@ -4,8 +4,7 @@
 
 from __future__ import annotations
 
-from mas.runtime.schema.transport import INTERNAL, SESSION
-from mas.runtime.transport.classifier import (
+from mas.runtime.contracts.transport_classifier import (
     AliasTable,
     Decision,
     Drop,
@@ -13,6 +12,7 @@ from mas.runtime.transport.classifier import (
     Passthrough,
     SpanView,
 )
+from mas.runtime.schema.transport import INTERNAL, SESSION
 
 from library_ioa.plugins.mcp.aliases import ALIASES
 

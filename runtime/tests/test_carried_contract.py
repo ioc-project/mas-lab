@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
-from mas.runtime.boundary.agentcomm.carried import (
+from mas.runtime.contracts.carried import (
     CODES,
     PROOF_KEY,
     CarriedRefusal,
@@ -95,9 +95,9 @@ def test_negotiation_settles_the_names_the_receiver_takes_and_records_the_profil
     offer = sender.offer([SLICE, "audit.who", SLICE])
     assert offer == Offer(("audit.who", SLICE), "HS256")
     accepted = receiver.accept_offer("planner", offer)
-    assert accepted == Profile((SLICE,), "HS256", True) and receiver.profile_of("planner") == accepted
+    assert accepted == Profile((SLICE,), "HS256", True) and receiver._profiles["planner"] == accepted
     assert code_of(sender.settle, offer, accepted) == "carried.unsupported"  # audit.who was needed and not accepted
-    assert receiver.profile_of("nobody") is None
+    assert "nobody" not in receiver._profiles
 
 
 def test_negotiation_refuses_another_profile_and_an_algorithm_the_receiver_cannot_verify() -> None:

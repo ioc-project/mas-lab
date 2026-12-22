@@ -7,7 +7,7 @@ spec:
       machine: function
       slots: []
       checks: agent_expose
-      kit: {module: agent_expose, subject: AgentExposeSubject, kernel: [boundary/agentcomm]}
+      kit: {module: agent_expose, subject: AgentExposeSubject, kernel: [contracts/agent_comm.py, contracts/carried.py, registry/agent_comm_routes.py]}
       properties:
         - {id: public_card, class: security, tier: contract, severity: high, composes: true, invariants: [AE-01], statement: The card names the agent and holds nothing the agent keeps private.}
         - {id: round_trip, class: safety, tier: contract, severity: medium, composes: true, invariants: [AE-02], statement: A message reaches the agent once with its text as written and the answer comes back.}

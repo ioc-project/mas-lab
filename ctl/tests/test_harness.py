@@ -21,7 +21,7 @@ from mas.ctl.harness.attach import harness_loop
 from mas.ctl.infra.bind import BindError, bind_flavour
 from mas.ctl.session.exposure import close_exposures, expose_agent
 from mas.ctl.session.loop import loop_from_spec
-from mas.runtime.boundary.loop import LoopReply, LoopTask
+from mas.runtime.contracts.agent_loop import LoopReply, LoopTask
 
 
 def _port() -> int:
@@ -53,7 +53,7 @@ def fake_a2a():
     exposure = expose_agent(
         None,
         {"metadata": {"name": "remote"}, "spec": {"description": "a harness"}},
-        {"protocol": "a2a", "usage": "deploy", "url": url},
+        {"protocol": "a2a", "usage": "listen", "url": url},
         loop=fake,
     )
     try:

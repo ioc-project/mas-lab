@@ -25,7 +25,7 @@ See also: [normalization.md](normalization.md), [steps.md](steps.md#run_verify_e
 
 ## 1. Overview
 
-Each line of `events.jsonl` is one event emitted by the runtime's observability plugin (`runtime/src/mas/runtime/boundary/obs/observability_plugin.py`). `run_normalize` (CLI: `mas-lab kg normalize`) converts the stream into a typed KG (`kg.jsonld`).
+Each line of `events.jsonl` is one event emitted by the runtime's observability plugin (`runtime/src/mas/runtime/contracts/observability.py`). `run_normalize` (CLI: `mas-lab kg normalize`) converts the stream into a typed KG (`kg.jsonld`).
 
 The format has three validation levels, each building on the previous. `EventValidator` reports them; they are defined in `schemas/events.spec.yaml`:
 

@@ -575,20 +575,6 @@ def _edge_canonical_id(edge: Dict[str, Any], node_by_local_id: Dict[str, Dict[st
 # full URNs are used for RDF/SHACL serialisation in validate_kg.
 
 
-def _urn_session(session_id: str, kind: str, local_id: str) -> str:
-    """Build a session-scoped URN: ``urn:mas:session:{sid}:{kind}:{lid}``."""
-    return f"urn:mas:session:{session_id}:{kind}:{local_id}"
-
-
-def _urn_agent(agent_id: str, org: str = "local") -> str:
-    """Build an agent-scoped URN used for RDF serialisation.
-
-    ``org='local'`` until a governance registry exists; replace with the
-    actual org identifier when agents are publicly advertised.
-    """
-    return f"urn:mas:agent:{org}:{agent_id}"
-
-
 # Per-class attribute formatting/enrichment (_format_messages,
 # _extract_completion, _enrich_call_node, ...) now lives event-by-event in
 # observability/native/handlers/*.py, one handler module per call family —
@@ -627,30 +613,6 @@ def extract_graph(
         all_attributes=all_attributes,
         categories=categories,
     )
-
-
-def _dry_run_dump(nodes: List[Dict[str, Any]], edges: List[Dict[str, Any]]) -> None:
-    """Dump nodes and edges to stdout in a human-readable format."""
-    print(f"\n── NODES ({len(nodes)}) ─────────────────────────────────────")
-    for node in nodes:
-        node_type = node.get("node_type", "?")
-        attrs = {k: v for k, v in node.items() if k != "node_type" and v is not None}
-        attrs_str = "  ".join(f"{k}={json.dumps(v)[:60]}" for k, v in attrs.items())
-        print(f"  (:{node_type})  {attrs_str}")
-
-    print(f"\n── EDGES ({len(edges)}) ─────────────────────────────────────")
-    for edge in edges:
-        et = edge.get("edge_type", "?")
-        from_id = edge.get("from_id", "?")
-        to_id = edge.get("to_id", "?")
-        extra = {
-            k: v
-            for k, v in edge.items()
-            if k not in ("edge_type", "from_id", "from_type", "to_id", "to_type")
-        }
-        extra_str = "  ".join(f"{k}={v}" for k, v in extra.items())
-        print(f"  ({from_id}) -[:{et}]-> ({to_id})  {extra_str}")
-    print()
 
 
 # ---------------------------------------------------------------------------

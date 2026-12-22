@@ -1,5 +1,0 @@
-#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
-#  SPDX-License-Identifier: Apache-2.0
-# v2 plugin registry — URNs for ctl/runtime adapters
-plugins:
-  mas.cm.sliding_window: mas.runtime.boundary.context.trim.build_sliding_window_plugin

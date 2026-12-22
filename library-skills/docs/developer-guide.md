@@ -55,13 +55,13 @@ Parts are sorted by `ContextPlacement` band and priority before injection. `SYST
 
 ### `tool_execute` (tier 2/3 — stochastic path)
 
-`SkillToolsPlugin(ToolContract)` fires when the model calls `activate_skill`, `list_skill_files` or `read_skill_file`. The tool receives `ctx` as a kwarg in `on_execute_tool(**kwargs)` and reads `ctx.skill_registry` to look up paths.
+`SkillToolsPlugin(ToolContract)` fires when the model calls `activate_skill`, `list_skill_files` or `read_skill_file`. The tool receives `ctx` as a kwarg in `on_execute_tool(**kwargs)` and reads `ctx.handles.skill_registry` to look up paths.
 
 ---
 
 ## PluginCollection
 
-`runtime.boundary.context.plugin_collection.PluginCollection` connects the library plugin to the context assembly pipeline. It implements:
+`mas.library.standard.lib.context.plugin_collection.PluginCollection` connects the library plugin to the context assembly pipeline. It implements:
 
 - `register(plugin)` — append to ordered collection
 - `collect_results(hook_name)` — call `on_{hook_name}()` on all registered plugins, flatten results
@@ -73,9 +73,9 @@ This is the interface `ContextAssemblerPlugin` (library-standard) expects as `ag
 
 ## SkillRegistry
 
-`lib/registry.py` holds the session-scoped `SkillRecord` → path mapping.
+`agentskills/registry.py` holds the session-scoped `SkillRecord` → path mapping.
 It is built once by `SkillCatalogPlugin.__init__()` and stored on
-`ctx.skill_registry` so `SkillToolsPlugin` can look up paths at tool-call time
+`ctx.handles.skill_registry` so `SkillToolsPlugin` can look up paths at tool-call time
 without re-scanning the filesystem.
 
 `SkillRecord` is a frozen dataclass:
@@ -88,7 +88,7 @@ rec.base_dir  # parent of SKILL.md — root for resource paths
 
 ## Frontmatter parsing
 
-`lib/frontmatter.py` parses `SKILL.md` files following the
+`agentskills/parsing.py` parses `SKILL.md` files following the
 [Agent Skills specification](https://agentskills.io/specification):
 
 1. Opening `---` at start of file

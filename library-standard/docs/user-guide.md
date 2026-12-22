@@ -57,7 +57,7 @@ mas-ctl chat agent.yaml \
   --control pkg://mas.library.standard/controls/observability-native.yaml
 ```
 
-`--events` does not replace the plugin set; the `observability-native` Control does.
+The `observability-native` Control selects the plugin set.
 Full flag matrix: [docs/cli/observability.md](../../docs/cli/observability.md).
 
 ### Add governance controls

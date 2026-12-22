@@ -5,10 +5,11 @@
 from __future__ import annotations
 
 import pytest
+from mas.library.standard.lib.resources.probe import ProcessResourceProbe
 from mas.library.standard.plugins.governance import resource_limit as rl
-from mas.runtime import hostenv, resource_usage
-from mas.runtime.boundary.gov.plugin import evaluate_egress_at_chokepoint
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime import hostenv
+from mas.runtime.contracts.governance import EgressIntentView
+from mas.runtime.edge.gov_chain import evaluate_egress_at_chokepoint
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 
@@ -20,7 +21,7 @@ def _decide(plugin: rl.ResourceLimitPlugin, op: str = "LLM_CALL") -> tuple[GovDe
 
 def _fake_usage(monkeypatch: pytest.MonkeyPatch, **values: float) -> None:
     snap = {"rss_peak_mb": 10.0, "cpu_s": 1.0, "children_rss_peak_mb": 0.0, "children_cpu_s": 0.0, **values}
-    monkeypatch.setattr(resource_usage, "usage", lambda: dict(snap))
+    monkeypatch.setattr(ProcessResourceProbe, "usage", lambda self: dict(snap))
 
 
 def test_without_a_limit_every_call_is_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -56,7 +57,7 @@ def test_other_operations_pass(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_without_os_numbers_the_run_goes_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(resource_usage, "usage", lambda: {})
+    monkeypatch.setattr(ProcessResourceProbe, "usage", lambda self: {})
     assert _decide(rl.ResourceLimitPlugin(max_rss_mb=1))[0] == GovDecision.ALLOW
 
 
@@ -107,9 +108,9 @@ def test_a_run_trace_ends_with_the_sys_stats_record(tmp_path) -> None:
     import sys
 
     from mas.library.standard.lib.observability.emit import JsonlFileEmitter
+    from mas.library.standard.lib.observability.trace_io import load_events
     from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
-    from mas.runtime.boundary.obs.plugins import ObsPluginSet
-    from mas.runtime.trace_io import load_events
+    from mas.runtime.driver.obs_sinks import ObsPluginSet
 
     path = tmp_path / "events.jsonl"
     plugin = NativeObservabilityPlugin(emitters=[JsonlFileEmitter(path)])

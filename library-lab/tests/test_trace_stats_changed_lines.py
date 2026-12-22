@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from mas.lab.benchmark.pipeline.executor import ExecutionContext
 from mas.library.lab.steps.extract import trace_stats as ts
-from mas.runtime.trace_io import TraceWriter
+from mas.library.standard.lib.observability.trace_io import TraceWriter
 
 
 def _write(path: Path, events: list[dict], compression: str = "none") -> Path:

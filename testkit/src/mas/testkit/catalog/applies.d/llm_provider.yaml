@@ -1,4 +1,10 @@
 features:
   timeout: "an http_timeout setting of its own (a provider that wraps another, like the cache, has none)"
+  listing: "a listing() of the models its endpoint serves"
+  probe: "a probe() health check of its endpoint"
+  typed_sent: "a failed call that says whether its request left (the providers that serve an endpoint over http)"
 requires:
   LP-15: timeout
+  LP-16: listing
+  LP-17: probe
+  LP-18: typed_sent

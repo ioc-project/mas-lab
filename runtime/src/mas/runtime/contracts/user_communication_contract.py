@@ -31,7 +31,7 @@ class UserIOContract(Protocol):
     """Send a non-blocking progress update to whoever is watching the session.
 
     This is egress, not inbound turns. User messages belong on
-    ``ControlContract.send_message`` (A2A ``message/send``). HITL
+    ``ControlContract.send_message`` (a peer protocol's send). HITL
     ``input-required`` is :class:`HITLContract`, not a mid-token splice.
     """
 

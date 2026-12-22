@@ -18,6 +18,7 @@ from mas.runtime.kernel.store import FrozenDict, check_writes
 from mas.runtime.kernel.types import HitlHold, OutboundWait
 from mas.runtime.machines.gov import gov_clear_hitl, gov_enter_hitl_pending
 from mas.runtime.schema.ingress import EngineIoReturn, LifecyclePause, UserInputReceived
+from mas.testkit.contracts.pattern_seam import around
 
 pytestmark = pytest.mark.no_cassette
 
@@ -90,6 +91,7 @@ CASES = [
             ("bind", {"cid": 4, "name": "t", "args": {}}),
             ("unbind", {"cid": 3}),
             ("forget", {"cid": 3}),
+            ("forget_all", {"cids": (3, 4)}),
             ("take_slot", {"cid": 3}),
             ("forget_batch", {}),
             ("pending_tool", {"name": "u", "args": {"a": 1}}),
@@ -165,21 +167,24 @@ def test_a_state_that_is_not_committed_leaves_the_stores_as_they_were() -> None:
     assert [r.correlation_id for r in run.events] == [1] and run.max_seq() == 1
 
 
-def test_a_snapshot_shares_the_stores_and_copies_only_the_data_of_the_pattern() -> None:
+def test_a_snapshot_shares_every_store_and_the_data_of_the_pattern() -> None:
     q = QProduct()
-    q.dp_data["plan"] = [1]
-    snap = q.mark(deep=True)
+    q.dp_data = {"plan": [1]}
+    snap = q.mark()
     assert snap.calls is q.calls and snap.holds is q.holds and snap.facts is q.facts and snap.peers is q.peers
-    snap.dp_data["plan"].append(2)
-    assert q.dp_data["plan"] == [1]
+    assert snap.dp_data is q.dp_data  # a pattern returns new data: nothing changes the old
+    q.dp_data = {"plan": [1, 2]}
+    assert snap.dp_data == {"plan": [1]}
 
 
 def test_a_failed_step_is_undone_without_touching_a_row() -> None:
     kernel = RuntimeKernel(config=KernelConfig())
     kernel.transition(UserInputReceived(user_turn_id="u1", text="hi"))
     rows = kernel.run.events
-    kernel.plugin.handle_event = lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("boom"))  # type: ignore[method-assign]
-    out = kernel.transition(EngineIoReturn(correlation_id=1, response_kind="MODEL_TEXT", next_step="STOP", text="ok"))
+    with around(handle=lambda *_a: (_ for _ in ()).throw(RuntimeError("boom"))):
+        out = kernel.transition(
+            EngineIoReturn(correlation_id=1, response_kind="MODEL_TEXT", next_step="STOP", text="ok")
+        )
     assert [e.code for e in out.egress] == ["PLUGIN_ERROR"]
     assert kernel.run.events == rows and kernel.run.max_seq() == 0
 

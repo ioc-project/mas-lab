@@ -18,8 +18,8 @@ import time
 from pathlib import Path
 
 import pytest
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 from mas.library.telemetry.conversion.replay import replay_events_file
-from mas.runtime.trace_io import read_trace_text
 
 _DATAFLOW = {
     "hasState",
@@ -48,9 +48,9 @@ def _record_run(tmp_path: Path) -> Path:
         TransformContext,
     )
     from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
-    from mas.runtime.boundary.obs.plugins import ObsPluginSet, attach_observability_plugin_set
     from mas.runtime.driver.instance import RuntimeInstance
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.obs_sinks import ObsPluginSet, attach_observability_plugin_set
+    from mas.runtime.driver.simulated import SimulatedEngine
     from mas.runtime.schema.ingress import EngineIoReturn
 
     class _Engine(SimulatedEngine):

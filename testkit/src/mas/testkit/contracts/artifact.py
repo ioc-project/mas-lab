@@ -30,8 +30,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -384,12 +383,14 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> ArtifactSubject:
     return ArtifactSubject(lambda: type_info(plugin_name), plugin_name)
 
 
-def run_invariants(subject: ArtifactSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("artifact", declared(subject)))
+KIT = Kit(INVARIANTS, "artifact", declared)
+run_invariants = KIT.run
 
 
-class ArtifactConformance:
+class ArtifactConformance(Conformance):
     """Pytest mixin: set ``type_name``, or override ``make_info``, and every invariant runs as a test."""
+
+    kit = KIT
 
     type_name: str | None = None
 
@@ -401,15 +402,3 @@ class ArtifactConformance:
 
     def _subject(self) -> ArtifactSubject:
         return ArtifactSubject(self.make_info, self.type_name or "type")
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        why = Applies("artifact", declared(subject)).outside(inv_id)
-        if why:
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

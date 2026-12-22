@@ -20,11 +20,11 @@ from a2a.types.a2a_pb2 import Role
 from library_ioa.plugins.a2a import carried_state as cs
 from library_ioa.plugins.a2a.agent_comm import A2AAgentComm
 from library_ioa.plugins.a2a.layer import A2ALayer
-from mas.library.standard.lib.comm.capabilities import capability_problems, read_capabilities
+from mas.library.standard.lib.comm.capabilities import read_capabilities
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.receive_host import ReceiveHost
 from mas.library.standard.lib.stack.agent_comm import turn_handler
-from mas.runtime.boundary.agentcomm.carried import (
+from mas.runtime.contracts.carried import (
     CarriedRefusal,
     Declaration,
     Field,
@@ -32,7 +32,7 @@ from mas.runtime.boundary.agentcomm.carried import (
     Sender,
 )
 from mas.runtime.machines import spec
-from mas.runtime.machines.carry import Carrier, send_carried
+from mas.runtime.machines.carry import Carrier, link_problems, send_carried
 from mas.testkit.mocks.carried_signing import HmacSigner, HmacVerifier
 
 BUDGET = Path(__file__).resolve().parents[2] / "docs" / "examples" / "budget" / "budget.machine.yaml"
@@ -127,7 +127,7 @@ def test_the_a2a_link_claims_nothing_by_default_and_both_flags_when_the_deployme
     }
     on, _ = link()
     off, _ = link(carried_state=False)
-    assert capability_problems(on.capabilities()) == [] and off.capabilities()["negotiate"] is False
+    assert link_problems(on.capabilities(), [], "a -> b") == [] and off.capabilities()["negotiate"] is False
 
 
 async def test_a_link_not_set_up_for_it_refuses_to_negotiate_or_send_carried_state() -> None:
@@ -268,7 +268,7 @@ async def test_the_send_itself_refuses_carried_state_on_a_link_not_set_up_for_it
 
 
 async def test_the_link_sends_carried_state_only_on_a_signed_hop_unless_the_row_says_otherwise() -> None:
-    from mas.runtime.boundary.agentcomm.carried import Profile
+    from mas.runtime.contracts.carried import Profile
 
     receiver_side = Sender("planner", None)
     profile = Profile(("budget.slice",), "", False)

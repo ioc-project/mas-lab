@@ -215,7 +215,7 @@ async def test_send_binds_the_links_identity_not_the_callers() -> None:
     """Mutation: the sender is read from SendContext.sender, which a caller can set to anything."""
     from library_ioa.plugins.a2a.agent_comm import A2AAgentComm
     from library_ioa.plugins.a2a.hooks import current_identity
-    from mas.runtime.boundary.agentcomm.protocol import SendContext
+    from mas.runtime.contracts.agent_comm import SendContext
 
     seen: list[tuple[str, str, str]] = []
 

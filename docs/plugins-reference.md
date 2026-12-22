@@ -33,13 +33,12 @@ practical examples.
 
 ### Agent_Comm
 
-| Class                 | Full module path                                       | Library            |
-| --------------------- | ------------------------------------------------------ | ------------------ |
-| `A2AAgentComm`        | `library_ioa.plugins.a2a.agent_comm`                   | `library-ioa`      |
-| `LocalAgentComm`      | `mas.library.standard.plugins.agentcomm.local`         | `library-standard` |
-| `LocalGroupAgentComm` | `mas.library.standard.plugins.agentcomm.local_group`   | `library-standard` |
-| `StackAgentComm`      | `mas.library.standard.plugins.agentcomm.stack`         | `library-standard` |
-| `TraceContextLayer`   | `mas.library.standard.plugins.agentcomm.trace_context` | `library-standard` |
+| Class                 | Full module path                                     | Library            |
+| --------------------- | ---------------------------------------------------- | ------------------ |
+| `A2AAgentComm`        | `library_ioa.plugins.a2a.agent_comm`                 | `library-ioa`      |
+| `LocalAgentComm`      | `mas.library.standard.plugins.agentcomm.local`       | `library-standard` |
+| `LocalGroupAgentComm` | `mas.library.standard.plugins.agentcomm.local_group` | `library-standard` |
+| `StackAgentComm`      | `mas.library.standard.plugins.agentcomm.stack`       | `library-standard` |
 
 ### Agent_Directory
 
@@ -99,6 +98,12 @@ practical examples.
 | `All`        | `mas.library.standard.plugins.comm_pattern.choices` | `library-standard` |
 | `RoundRobin` | `mas.library.standard.plugins.comm_pattern.choices` | `library-standard` |
 
+### Context_Host
+
+| Class              | Full module path                            | Library            |
+| ------------------ | ------------------------------------------- | ------------------ |
+| `AutoCtxAssembler` | `mas.library.standard.plugins.context.host` | `library-standard` |
+
 ### Context_Manager
 
 | Class                       | Full module path                                    | Library            |
@@ -135,6 +140,13 @@ practical examples.
 | `StateMachinePlugin`                    | `mas.library.standard.plugins.design_patterns.state_machine`       | `library-standard` |
 | `TreeOfThoughtsPlugin`                  | `mas.library.standard.plugins.design_patterns.tree_of_thoughts`    | `library-standard` |
 
+### Engine
+
+| Class             | Full module path                           | Library            |
+| ----------------- | ------------------------------------------ | ------------------ |
+| `LiveLlmEngine`   | `mas.library.standard.plugins.engine.live` | `library-standard` |
+| `SimulatedEngine` | `mas.runtime.driver.simulated`             | `library-standard` |
+
 ### Engine_Tool_Provider
 
 | Class             | Full module path                                             | Library            |
@@ -168,6 +180,7 @@ practical examples.
 | `IdentityGuard`           | `mas.library.standard.plugins.identity.guard`                | `library-standard` |
 | `NoUndeclaredPeerPlugin`  | `mas.library.standard.plugins.governance.no_undeclared_peer` | `library-standard` |
 | `NoUndeclaredToolPlugin`  | `mas.library.standard.plugins.governance.no_undeclared_tool` | `library-standard` |
+| `PolicyPlugin`            | `mas.library.standard.plugins.governance.policy`             | `library-standard` |
 | `ResourceLimitPlugin`     | `mas.library.standard.plugins.governance.resource_limit`     | `library-standard` |
 | `RetryOnErrorPlugin`      | `mas.library.standard.plugins.governance.retry_on_error`     | `library-standard` |
 | `SampleGovernancePlugin`  | `mas.library.standard.plugins.governance.sample`             | `library-standard` |
@@ -211,6 +224,7 @@ practical examples.
 | `DelayLayer`               | `mas.library.standard.plugins.stack.impair`           | `library-standard` |
 | `DropLayer`                | `mas.library.standard.plugins.stack.impair`           | `library-standard` |
 | `FailLayer`                | `mas.library.standard.plugins.stack.impair`           | `library-standard` |
+| `FallbackLayer`            | `mas.library.standard.plugins.layers.fallback`        | `library-standard` |
 | `FaultInjectMiddleware`    | `mas.library.standard.plugins.infra.fault_inject`     | `library-standard` |
 | `GeminiLLMProvider`        | `mas.library.standard.plugins.llm.gemini`             | `library-standard` |
 | `GroqLLMProvider`          | `mas.library.standard.plugins.llm.compatible`         | `library-standard` |
@@ -232,9 +246,16 @@ practical examples.
 | `RetryLayer`               | `mas.library.standard.plugins.layers.retry`           | `library-standard` |
 | `SlimAgentComm`            | `library_ioa.plugins.slim.agent_comm`                 | `library-ioa`      |
 | `StructuredLayer`          | `mas.library.standard.plugins.layers.structured`      | `library-standard` |
+| `TimeoutLayer`             | `mas.library.standard.plugins.layers.timeout`         | `library-standard` |
 | `VertexLLMProvider`        | `mas.library.standard.plugins.llm.vertex`             | `library-standard` |
 | `VllmLLMProvider`          | `mas.library.standard.plugins.llm.compatible`         | `library-standard` |
 | `XaiLLMProvider`           | `mas.library.standard.plugins.llm.compatible`         | `library-standard` |
+
+### Library_Catalog
+
+| Class                    | Full module path                                | Library            |
+| ------------------------ | ----------------------------------------------- | ------------------ |
+| `StandardLibraryCatalog` | `mas.library.standard.plugins.catalog.standard` | `library-standard` |
 
 ### Lifecycle_Hook
 
@@ -254,7 +275,6 @@ practical examples.
 | `AnthropicLLMProvider`     | `mas.library.standard.plugins.llm.anthropic`     | `library-standard` |
 | `AzureLLMProvider`         | `mas.library.standard.plugins.llm.azure`         | `library-standard` |
 | `BedrockLLMProvider`       | `mas.library.standard.plugins.llm.bedrock`       | `library-standard` |
-| `CacheLLMProvider`         | `mas.library.standard.plugins.llm.cache`         | `library-standard` |
 | `CerebrasLLMProvider`      | `mas.library.standard.plugins.llm.compatible`    | `library-standard` |
 | `DatabricksLLMProvider`    | `mas.library.standard.plugins.llm.compatible`    | `library-standard` |
 | `GeminiLLMProvider`        | `mas.library.standard.plugins.llm.gemini`        | `library-standard` |
@@ -275,11 +295,24 @@ practical examples.
 | ---------------------- | ----------------------------------------------------- | ------------------ |
 | `SemanticMemoryPlugin` | `mas.library.standard.plugins.memory.memory_semantic` | `library-standard` |
 
+### Model_Catalog
+
+| Class          | Full module path                       | Library            |
+| -------------- | -------------------------------------- | ------------------ |
+| `ModelCatalog` | `mas.library.standard.lib.llm.catalog` | `library-standard` |
+
 ### Model_Router
 
 | Class         | Full module path                                  | Library            |
 | ------------- | ------------------------------------------------- | ------------------ |
 | `RulesRouter` | `mas.library.standard.plugins.model_router.rules` | `library-standard` |
+
+### Object_Store
+
+| Class                   | Full module path                                   | Library            |
+| ----------------------- | -------------------------------------------------- | ------------------ |
+| `FilesystemObjectStore` | `mas.library.standard.lib.object_store.filesystem` | `library-standard` |
+| `MemoryObjectStore`     | `mas.library.standard.lib.object_store.memory`     | `library-standard` |
 
 ### Observability
 
@@ -294,6 +327,12 @@ practical examples.
 | -------------- | ------------------------------------------------- | ------------------ |
 | `BpmnImporter` | `mas.library.standard.plugins.policy_import.bpmn` | `library-standard` |
 | `OdrlImporter` | `mas.library.standard.plugins.policy_import.odrl` | `library-standard` |
+
+### Provider_Directory
+
+| Class                       | Full module path                                          | Library            |
+| --------------------------- | --------------------------------------------------------- | ------------------ |
+| `StandardProviderDirectory` | `mas.library.standard.plugins.routing.provider_directory` | `library-standard` |
 
 ### Receive_Api
 
@@ -317,6 +356,18 @@ practical examples.
 | Class         | Full module path                                    | Library            |
 | ------------- | --------------------------------------------------- | ------------------ |
 | `DenyPattern` | `mas.library.standard.plugins.release.deny_pattern` | `library-standard` |
+
+### Resource_Probe
+
+| Class                  | Full module path                           | Library            |
+| ---------------------- | ------------------------------------------ | ------------------ |
+| `ProcessResourceProbe` | `mas.library.standard.lib.resources.probe` | `library-standard` |
+
+### Route_Table
+
+| Class                | Full module path                                   | Library            |
+| -------------------- | -------------------------------------------------- | ------------------ |
+| `StandardRouteTable` | `mas.library.standard.plugins.routing.route_table` | `library-standard` |
 
 ### Sandbox_Policy
 
@@ -357,6 +408,12 @@ practical examples.
 | Class              | Full module path                        | Library       |
 | ------------------ | --------------------------------------- | ------------- |
 | `SlimNodeProvider` | `library_ioa.plugins.slim.node_service` | `library-ioa` |
+
+### Sink_Dispatcher
+
+| Class     | Full module path                                      | Library            |
+| --------- | ----------------------------------------------------- | ------------------ |
+| `SinkSet` | `mas.library.standard.plugins.observability.sink_set` | `library-standard` |
 
 ### Skill_Catalog
 
@@ -475,17 +532,6 @@ practical examples.
 | ------------------ | ------------------------------- | ------------- |
 | `UvicornWebServer` | `library_ioa.plugins.webserver` | `library-ioa` |
 
-### Deprecated plugin types
-
-A plugin type listed here is a retired spelling. Lookups under it still resolve to the current row and warn once; a library that registers under it keeps loading. It will be dropped in a later release.
-
-| Deprecated type    | Use type | Class                    | Library            |
-| ------------------ | -------- | ------------------------ | ------------------ |
-| `circuit_breaker`  | `layer`  | `CircuitBreakerLayer`    | `library-standard` |
-| `infra_middleware` | `layer`  | `FaultInjectMiddleware`  | `library-standard` |
-| `infra_middleware` | `layer`  | `LlmCacheMiddleware`     | `library-standard` |
-| `infra_middleware` | `layer`  | `LlmSchedulerMiddleware` | `library-standard` |
-
 ---
 
 ## All Plugins — Alphabetical Index
@@ -510,6 +556,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `AnyAuthenticated`                      | authorizer           | `library-standard`  |
 | `AnyOf`                                 | authorizer           | `library-standard`  |
 | `AutoApproveResponder`                  | hitl_responder       | `library-standard`  |
+| `AutoCtxAssembler`                      | context_host         | `library-standard`  |
 | `AutoDenyResponder`                     | hitl_responder       | `library-standard`  |
 | `AutoResolveHitlContract`               | hitl_contract        | `library-standard`  |
 | `AzureLLMProvider`                      | llm_provider         | `library-standard`  |
@@ -519,7 +566,6 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `BedrockLLMProvider`                    | layer                | `library-standard`  |
 | `BpmnImporter`                          | policy_importer      | `library-standard`  |
 | `BudgetPlugin`                          | governance           | `library-standard`  |
-| `CacheLLMProvider`                      | llm_provider         | `library-standard`  |
 | `CerebrasLLMProvider`                   | llm_provider         | `library-standard`  |
 | `CerebrasLLMProvider`                   | layer                | `library-standard`  |
 | `CircuitBreakerLayer`                   | layer                | `library-standard`  |
@@ -563,8 +609,10 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `EventsToOtelStep`                      | step                 | `library-telemetry` |
 | `ExportOtelStep`                        | step                 | `library-telemetry` |
 | `FailLayer`                             | layer                | `library-standard`  |
+| `FallbackLayer`                         | layer                | `library-standard`  |
 | `FaultInjectMiddleware`                 | layer                | `library-standard`  |
 | `FileSecretStore`                       | secret_store         | `library-standard`  |
+| `FilesystemObjectStore`                 | object_store         | `library-standard`  |
 | `Forward`                               | receive_api          | `library-standard`  |
 | `FullMesh`                              | topology             | `library-standard`  |
 | `GeminiLLMProvider`                     | llm_provider         | `library-standard`  |
@@ -595,6 +643,7 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `ListClickhouseSessionsStep`            | step                 | `library-telemetry` |
 | `LiteLLMLLMProvider`                    | llm_provider         | `library-standard`  |
 | `LiteLLMLLMProvider`                    | layer                | `library-standard`  |
+| `LiveLlmEngine`                         | engine               | `library-standard`  |
 | `LlmCacheMiddleware`                    | layer                | `library-standard`  |
 | `LlmSchedulerMiddleware`                | layer                | `library-standard`  |
 | `LlmSummarizer`                         | summarizer           | `library-standard`  |
@@ -605,8 +654,10 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `McpLayer`                              | layer                | `library-ioa`       |
 | `MCPToolProvider`                       | tool_provider        | `library-ioa`       |
 | `MCPTransportClassifier`                | transport_classifier | `library-ioa`       |
+| `MemoryObjectStore`                     | object_store         | `library-standard`  |
 | `MistralLLMProvider`                    | llm_provider         | `library-standard`  |
 | `MistralLLMProvider`                    | layer                | `library-standard`  |
+| `ModelCatalog`                          | model_catalog        | `library-standard`  |
 | `ModeratedRoundsPlugin`                 | design_pattern       | `library-standard`  |
 | `NativeObservabilityPlugin`             | observability        | `library-standard`  |
 | `NativePolicy`                          | sandbox_policy       | `library-standard`  |
@@ -633,7 +684,9 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `Pipeline`                              | topology             | `library-standard`  |
 | `PlanExecutePlugin`                     | design_pattern       | `library-standard`  |
 | `PlotMultilevelTrajectoryKGStep`        | step                 | `library-kg`        |
+| `PolicyPlugin`                          | governance           | `library-standard`  |
 | `Priority`                              | receive_api          | `library-standard`  |
+| `ProcessResourceProbe`                  | resource_probe       | `library-standard`  |
 | `RandomBytesGenerator`                  | secret_generator     | `library-standard`  |
 | `ReactPlugin`                           | design_pattern       | `library-standard`  |
 | `RegistryHitlContract`                  | hitl_contract        | `library-standard`  |
@@ -659,7 +712,9 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `SendPlugin`                            | system_plugin        | `library-standard`  |
 | `SendTo`                                | send_api             | `library-standard`  |
 | `SendTool`                              | engine_tool_provider | `library-standard`  |
+| `SimulatedEngine`                       | engine               | `library-standard`  |
 | `SinglePassPlugin`                      | design_pattern       | `library-standard`  |
+| `SinkSet`                               | sink_dispatcher      | `library-standard`  |
 | `SkillAllowedToolsPlugin`               | governance           | `library-skills`    |
 | `SkillCatalogPlugin`                    | skill_catalog        | `library-skills`    |
 | `SkillToolsPlugin`                      | skill_tools          | `library-skills`    |
@@ -671,6 +726,9 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `SrtPolicy`                             | sandbox_policy       | `library-standard`  |
 | `StackAgentComm`                        | agent_comm           | `library-standard`  |
 | `StackConversation`                     | context_manager      | `library-standard`  |
+| `StandardLibraryCatalog`                | library_catalog      | `library-standard`  |
+| `StandardProviderDirectory`             | provider_directory   | `library-standard`  |
+| `StandardRouteTable`                    | route_table          | `library-standard`  |
 | `Star`                                  | topology             | `library-standard`  |
 | `StateMachinePlugin`                    | design_pattern       | `library-standard`  |
 | `Static`                                | authorizer           | `library-standard`  |
@@ -680,10 +738,10 @@ A plugin type listed here is a retired spelling. Lookups under it still resolve 
 | `SubagentsPlugin`                       | system_plugin        | `library-standard`  |
 | `SummarizingConversation`               | context_manager      | `library-standard`  |
 | `Team`                                  | authorizer           | `library-standard`  |
+| `TimeoutLayer`                          | layer                | `library-standard`  |
 | `TimerPlugin`                           | system_plugin        | `library-standard`  |
 | `Tool`                                  | receive_api          | `library-standard`  |
 | `ToyEchoMetric`                         | eval_metric          | `library-eval`      |
-| `TraceContextLayer`                     | agent_comm           | `library-standard`  |
 | `TreeOfThoughtsPlugin`                  | design_pattern       | `library-standard`  |
 | `UvicornWebServer`                      | webserver            | `library-ioa`       |
 | `ValidateKgStep`                        | step                 | `library-kg`        |

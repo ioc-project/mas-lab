@@ -11,17 +11,6 @@ spec:
   governance:
   - sample_governance:
       policies:
-      - name: high-cost-approval
-        trigger:
-          'on': tool_output
-          tool: fare_estimation
-          condition: result.total_cost_usd > 500
-          evaluation: deterministic
-        action: hitl
-        params:
-          auto_approve: false
-          timeout_s: 10
-          resolution_mode: dataset_pool
       - name: forbidden-destination
         trigger:
           'on': tool_input
@@ -31,24 +20,5 @@ spec:
         action: block
         params:
           message: Sanctioned destination
-      - name: budget-cap
-        trigger:
-          'on': budget_threshold
-          condition: cumulative.total_cost_usd > 0.10
-          evaluation: deterministic
-        action: terminate
-        params:
-          reason: Budget exceeded
-      - name: circuit-break-schedule-lookup
-        trigger:
-          'on': tool_failure_streak
-          tool: lookup_schedule
-          threshold: 1
-          reset_on: success
-          evaluation: deterministic
-        action: skip
-        params:
-          synthetic_result: Service unavailable — circuit open after repeated failures
-          hide_from_llm: false
-        recovery:
-          timeout: 30
+  - budget:
+      max_cost_usd: 0.1

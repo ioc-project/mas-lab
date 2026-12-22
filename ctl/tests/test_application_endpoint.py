@@ -33,7 +33,7 @@ def test_application_infra_preserves_protocol_listen_block(tmp_path: Path) -> No
                         "weather-oracle": {
                             "protocol": "a2a",
                             "url": "http://127.0.0.1:9005",
-                            "usage": "use-and-deploy",
+                            "usage": ["connect", "listen"],
                             "a2a": {
                                 "listen": {"host": "0.0.0.0", "port": 9008},
                                 "grpc_port": 9007,
@@ -83,10 +83,9 @@ def test_application_infra_preserves_protocol_listen_block(tmp_path: Path) -> No
         ({"usage": "listen"}, {"listen"}, False, True),
         ({"usage": ["connect", "listen"]}, {"connect", "listen"}, True, True),
         ({"usage": ["listen"]}, {"listen"}, False, True),
-        ({"usage": "use"}, {"connect"}, True, False),
-        ({"usage": "deploy"}, {"listen"}, False, True),
-        ({"usage": "use-and-deploy"}, {"connect", "listen"}, True, True),
-        ({"expose": True}, {"connect", "listen"}, True, True),
+        ({"usage": "connect"}, {"connect"}, True, False),
+        ({"usage": "listen"}, {"listen"}, False, True),
+        ({"usage": ["connect", "listen"]}, {"connect", "listen"}, True, True),
         ({}, {"connect"}, True, False),
     ],
 )

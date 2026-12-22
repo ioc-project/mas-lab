@@ -113,7 +113,7 @@ When two Controls name the same plugin id, the later Control's config wins. When
 | `error_recovery_plugin`, `error_policy` | unset | Ingress recovery plugin and its policy table (see [Error recovery](#error-recovery)). |
 | `backtrack` | unset | Config for `backtrack_on_error`: `repeat_threshold`, `max_backtracks_per_session`, `steps` (integers >= 1) and `on_cap_reached` (`hitl`, `terminate`, `stop_backtracking`). |
 
-If no governance plugin is named but `hitl_on_tool`, `hitl_on_tool_result`, or `gov_trigger_destructive` is set, the runtime installs `sample_governance` with those flags.
+If no governance plugin is named, the runtime installs the `policy` plugin of `library-standard` with these keys (`hitl_on_tool`, `gov_policy_profile`, `gov_block_destructive`, `gov_ingress_profile`, `policies`); it is also the last ingress rule. The kernel only asks the governance judge.
 
 Smallest HITL chain. A terminal operator approves each tool call:
 

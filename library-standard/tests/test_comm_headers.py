@@ -13,12 +13,11 @@ from mas.library.standard.lib.comm.headers import (
     MAX_HEADER_VALUE,
     bound_headers,
     get_headers,
-    hop_headers,
     merge_headers,
     validate_headers,
 )
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 
 def test_validate_headers_rejects_newline_and_non_token() -> None:
@@ -41,25 +40,6 @@ def test_bound_headers_always_validates() -> None:
     with pytest.raises(AgentCommError, match="token"):
         with bound_headers({"Bad Name\n": "x"}):
             pass
-
-
-async def test_header_names_are_case_insensitive() -> None:
-    assert validate_headers({"Traceparent": "00-aa-bb-01", "K": "v"}) == {
-        "traceparent": "00-aa-bb-01",
-        "k": "v",
-    }
-    seen: list[dict[str, str]] = []
-
-    async def run_turn(*_args: object) -> str:
-        seen.append(get_headers())
-        return "ok"
-
-    await LocalAgentComm(run_turn).asend("b", "t", headers={"Authorization": "secret"})
-    assert seen[-1] == {"authorization": "secret"}
-    assert "Authorization" not in seen[-1]
-    assert hop_headers({"Traceparent": "00-aa-bb-01", "Authorization": "secret"}) == {
-        "traceparent": "00-aa-bb-01",
-    }
 
 
 def test_validate_headers_caps_count_and_total() -> None:
@@ -114,22 +94,6 @@ async def test_explicit_headers_still_win_on_this_hop() -> None:
     assert seen[-1]["k"] == "v"
     assert seen[-1]["authorization"] == "explicit"
     assert get_headers() == {}
-
-
-def test_hop_headers_allowlist() -> None:
-    assert hop_headers(
-        {
-            "traceparent": "00-aa-bb-01",
-            "tracestate": "vendor=1",
-            "baggage": "user=1",
-            "authorization": "secret",
-            "mas.intent": "task",
-        }
-    ) == {
-        "traceparent": "00-aa-bb-01",
-        "tracestate": "vendor=1",
-        "baggage": "user=1",
-    }
 
 
 async def test_local_agent_comm_sets_headers_for_the_turn() -> None:

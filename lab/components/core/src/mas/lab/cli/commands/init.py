@@ -396,7 +396,7 @@ def init_cmd(yes: bool, local_config: bool, quiet: bool) -> None:
     click.echo("Tips:")
     click.echo()
     click.echo("  --trace         readable exchange log on stderr   (--trace full: payloads)")
-    click.echo("  --events-file   choose where the trace is written")
+    click.echo("  --run-dir       keep the run, with its trace, in a folder")
     if not local_config:
         click.echo("  init --local    config in the current project instead of your user folder")
     click.echo("  init --quiet    print nothing")

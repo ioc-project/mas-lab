@@ -28,13 +28,12 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import Any
 
-import pytest
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.receive_host import ReceiveHost
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
-from mas.runtime.boundary.apis import declared_uses
-from mas.runtime.boundary.receive_api import ACTIONS, AgentView, Decision, Envelope, InboxView
-from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
+from mas.runtime.contracts.agent_comm import AgentCommError
+from mas.runtime.contracts.apis import declared_uses
+from mas.runtime.contracts.receive_api import ACTIONS, AgentView, Decision, Envelope, InboxView
+from mas.testkit.contracts.base import Kit, PluginConformance, make_registry, probe_undeclared
 
 INVARIANTS, invariant = make_registry()
 
@@ -392,7 +391,7 @@ def _paused_holds_and_keeps(s: ReceiveApiSubject) -> None:
 def _undeclared_inbox_api_refused(s: ReceiveApiSubject) -> None:
     from unittest import mock
 
-    from mas.runtime.boundary import apis
+    from mas.runtime.contracts import apis
 
     cls = type(s.make())
     host = ReceiveHost(SessionTurnMailbox(), open_sessions={"s"})
@@ -472,30 +471,13 @@ def declared(subject: ReceiveApiSubject) -> set[str]:
     return out
 
 
-def run_invariants(subject: ReceiveApiSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("receive_api", declared(subject)))
+KIT = Kit(INVARIANTS, "receive_api", declared)
+run_invariants = KIT.run
 
 
-class ReceiveApiConformance:
+class ReceiveApiConformance(PluginConformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
 
-    plugin_class: type | None = None
-    plugin_name: str | None = None
+    kit = KIT
 
-    def make_plugin(self):
-        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
-        return self.plugin_class()
-
-    def _subject(self) -> ReceiveApiSubject:
-        return ReceiveApiSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("receive_api", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+    subject_type = ReceiveApiSubject

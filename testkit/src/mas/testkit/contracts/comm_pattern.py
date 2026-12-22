@@ -17,8 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import make_registry, run_all
+from mas.testkit.contracts.base import Kit, PluginConformance, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -128,24 +127,13 @@ def _fair(s: CommPatternSubject) -> None:
             )
 
 
-def run_invariants(subject: CommPatternSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+KIT = Kit(INVARIANTS)
+run_invariants = KIT.run
 
 
-class CommPatternConformance:
+class CommPatternConformance(PluginConformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
 
-    plugin_class: type | None = None
-    plugin_name: str | None = None
+    kit = KIT
 
-    def make_plugin(self):
-        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
-        return self.plugin_class()
-
-    def _subject(self) -> CommPatternSubject:
-        return CommPatternSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        _, statement, verdict, detail = run_invariants(self._subject(), [inv_id])[0]
-        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}"
+    subject_type = CommPatternSubject

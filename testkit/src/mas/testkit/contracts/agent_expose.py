@@ -29,8 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -539,12 +538,14 @@ def declared(subject: AgentExposeSubject) -> set[str]:
     return found
 
 
-def run_invariants(subject: AgentExposeSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("agent_expose", declared(subject)))
+KIT = Kit(INVARIANTS, "agent_expose", declared)
+run_invariants = KIT.run
 
 
-class AgentExposeConformance:
+class AgentExposeConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -555,11 +556,3 @@ class AgentExposeConformance:
 
     def _subject(self) -> AgentExposeSubject:
         return AgentExposeSubject(self.make_plugin, self.plugin_name or self.plugin_class.__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        rows = run_invariants(self._subject(), [inv_id])
-        if not rows:
-            pytest.skip("not in this plugin's contract")
-        _, statement, verdict, detail = rows[0]
-        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}"

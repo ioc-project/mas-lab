@@ -15,8 +15,8 @@ from library_ioa.plugins.a2a.exposure import A2AExposure
 from library_ioa.plugins.webserver import UvicornWebServer
 from mas.library.standard.plugins.send_api.builtin import Send
 from mas.library.standard.plugins.system_tools.send import SendTool
-from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
-from mas.runtime.boundary.send_api import Call
+from mas.runtime.contracts.send_api import Call
+from mas.runtime.registry.agent_comm_routes import AgentCommRoute
 
 CONCORD = "application/vnd.ioc-project.concord+xml"
 
@@ -56,7 +56,7 @@ def agent_b() -> Any:
         return f"<ack of='{texts[0]}'/>"
 
     exposure = A2AExposure(
-        endpoint={"protocol": "a2a", "usage": "deploy", "url": url},
+        endpoint={"protocol": "a2a", "usage": "listen", "url": url},
         webserver=UvicornWebServer(),
         protocols={CONCORD: concord},
     )

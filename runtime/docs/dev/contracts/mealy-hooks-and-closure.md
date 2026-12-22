@@ -21,7 +21,7 @@ Mealy machine
 Several contracts share a chokepoint family:
 
 - Tool: `ToolContract`, `budget@v1`, HITL plugins.
-- Model: the engine (`EngineContract`), budget governance, `RecorderContract`, cache plugins.
+- Model: the engine (`EngineContract`), budget governance, observability sinks, cache plugins.
 - State: `MemoryContract` and kernel session state.
 
 ## The five chokepoint families
@@ -34,8 +34,8 @@ Several contracts share a chokepoint family:
 | Communication | Sending work or messages across agent boundaries | `send_message()` |
 | State | Reading or mutating durable or shared state | `memory_read()`, `memory_write()` and higher-level state services |
 
-In the Python code, scheduled egress operations run through the kernel envelope (`mas.runtime.kernel.envelope`)
-and engine IO (`mas.runtime.engine`).
+In the Python code, scheduled egress operations run through the kernel envelope (`mas.runtime.edge.envelope`)
+and engine IO (`mas.runtime.driver.executors.engine`).
 
 ## Roles
 
@@ -66,11 +66,11 @@ The current architecture is closure-oriented, not perfectly closed.
 Already in place:
 
 - Scheduled egress and ingress crossings run through the envelope in
-  [kernel/envelope.py](../../../src/mas/runtime/kernel/envelope.py).
+  [edge/envelope.py](../../../src/mas/runtime/edge/envelope.py).
 - State transitions are a single pure function in
   [kernel/orchestrator.py](../../../src/mas/runtime/kernel/orchestrator.py) (`RuntimeKernel.transition`).
 - Governance decisions are made at the egress and ingress gates under
-  [boundary/gov/](../../../src/mas/runtime/boundary/gov/).
+  [contracts/governance.py](../../../src/mas/runtime/contracts/governance.py) and [edge/gov_chain.py](../../../src/mas/runtime/edge/gov_chain.py).
 - The design-pattern contract that schedules operations is in
   [machines/design_pattern/protocol.py](../../../src/mas/runtime/machines/design_pattern/protocol.py).
 

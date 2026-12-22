@@ -43,7 +43,7 @@ spec:
 | Field | Meaning |
 | --- | --- |
 | `protocol` | `mcp` selects the MCP adapter. |
-| `usage` | `connect` consumes a remote endpoint; `listen` starts the local provider; `[connect, listen]` does both. The old `use`, `deploy`, `use-and-deploy` still work and are deprecated. |
+| `usage` | `connect` consumes a remote endpoint; `listen` starts the local provider; `[connect, listen]` does both. |
 | `transport` | `stdio`, `sse`, `streamable-http`, and others. |
 | `tools` | `"*"` discovers the names the server advertises. |
 | `headers` | Optional auth. Write `{secret: NAME}` for a secret header, never a literal token. |

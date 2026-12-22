@@ -8,9 +8,9 @@ import importlib
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
 
 import yaml
+
 
 @dataclass(frozen=True)
 class ComponentEntry:
@@ -144,11 +144,6 @@ def get_framework(framework_id: str) -> ComponentEntry:
     return get_component("framework", framework_id)
 
 
-def validate_framework_id(framework_id: str) -> str:
-    """Return an available framework ID or reject planned/unknown entries."""
-    return validate_component_id("framework", framework_id)
-
-
 def import_class(dotted: str) -> type:
     module_name, _, attr = dotted.rpartition(".")
     if not module_name or not attr:
@@ -162,17 +157,3 @@ def import_class(dotted: str) -> type:
 
 def validate_runtime_id(runtime_id: str) -> str:
     return validate_component_id("runtimes", runtime_id)
-
-
-def registry_path() -> Path:
-    for path in _dev_registry_paths():
-        if path.is_file():
-            return path
-    try:
-        from importlib.resources import as_file, files
-
-        resource = files("mas.ctl").joinpath("_schemas", "component-registry.yaml")
-        with as_file(resource) as path:
-            return Path(path)
-    except Exception:
-        return _dev_registry_paths()[0]

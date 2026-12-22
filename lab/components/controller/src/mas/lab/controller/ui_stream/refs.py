@@ -31,6 +31,7 @@ def reset_clock(token) -> None:
 def reset_nonce(token) -> None:
     _nonce.reset(token)
 
+
 Mode = Literal["live", "replay", "historical"]
 Source = Literal[
     "command",
@@ -100,6 +101,18 @@ class DataSourceRef:
 
     def missing_for(self, required: tuple[str, ...]) -> list[str]:
         return [name for name in required if not getattr(self, name)]
+
+    def fold_key(self) -> str:
+        """The key a metric or governance fold keeps its state under: the ref without its test and batch."""
+        return "|".join(
+            [
+                self.library or "",
+                self.experiment or "",
+                self.scenario or "",
+                self.overlay or "",
+                self.session or self.run or "",
+            ]
+        )
 
     def coordinate(self) -> str:
         return "|".join(

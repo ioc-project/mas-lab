@@ -19,6 +19,7 @@ Example::
         for plugin, name, priority in plugins:
             agent.register_plugin(plugin, name=name, priority=priority)
 """
+
 from __future__ import annotations
 
 import logging
@@ -82,7 +83,11 @@ def resolve_emulation_plugins(
             plugins.append((emul_plugin, "resource_emulation", 2))
             logger.info(
                 "[emulation] Resource emulation: llm=%s tools=%s memory=%s embed=%s state=%s",
-                llm_mode, tools_mode, memory_mode, embeddings_mode, state_mode,
+                llm_mode,
+                tools_mode,
+                memory_mode,
+                embeddings_mode,
+                state_mode,
             )
 
     # ------------------------------------------------------------------
@@ -96,14 +101,3 @@ def resolve_emulation_plugins(
         logger.info("[emulation] Fault injection active: %s", list(faults_config.keys()))
 
     return plugins
-
-
-def reset_emulation_plugins(plugins: List[Tuple[Any, str, int]]) -> None:
-    """Reset per-run state on all emulation plugins.
-
-    Called by the benchmark runner between runs to ensure ephemeral state
-    is discarded and fault counters are reset.
-    """
-    for plugin, name, _ in plugins:  # noqa: B007
-        if hasattr(plugin, "reset"):
-            plugin.reset()

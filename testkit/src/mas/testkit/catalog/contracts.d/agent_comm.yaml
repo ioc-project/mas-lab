@@ -3,11 +3,11 @@ spec:
     agent_comm:
       category: agent_comm
       resource: the link an agent uses to send a message to another agent and get its answer
-      contract: mas.runtime.boundary.agentcomm.protocol:AgentCommContract
+      contract: mas.runtime.contracts.agent_comm:AgentCommContract
       machine: function
       slots: []
       checks: agent_comm
-      kit: {module: agent_comm, subject: AgentCommSubject, kernel: [boundary/agentcomm]}
+      kit: {module: agent_comm, subject: AgentCommSubject, kernel: [contracts/agent_comm.py, contracts/carried.py, registry/agent_comm_routes.py]}
       properties:
         - {id: reaches_target, class: safety, tier: contract, severity: medium, composes: true, invariants: [AC-01, AC-06], statement: "A send is answered by its target and reaches it alone; answers go to their sends, many at once never swap replies, and a sender's order holds."}
         - {id: unknown_target, class: safety, tier: sanity, severity: medium, composes: true, invariants: [AC-02], statement: A target that does not exist raises AgentCommError and the link still works afterwards.}
@@ -30,3 +30,4 @@ spec:
         - {id: named_context_arrives, class: safety, tier: contract, severity: medium, composes: true, invariants: [AC-21], statement: "A context the caller names is the context the peer serves the message in, as it was written."}
         - {id: trace_arrives, class: safety, tier: contract, severity: high, composes: true, invariants: [AC-22], statement: "A send made in a trace arrives in that trace: the receiver sees the sender's trace id, two traces sent at once do not mix, and a send that belongs to no trace is not put in another's."}
         - {id: untraceable_hop, class: resilience, tier: contract, severity: high, composes: true, invariants: [AC-23], statement: "A stack over a link that carries no headers does not drop the trace in silence: a send in a trace is refused, or goes without it and leaves one provenance_not_carried event."}
+        - {id: listing_and_probe, class: resilience, tier: contract, severity: medium, composes: true, invariants: [AC-24, AC-25], statement: "alist_agents() answers the distinct agent ids a link serves, the same on every ask, and probe() answers a Probe that is ok for a live link and never raises, also when stopped; neither sends a message to a peer."}

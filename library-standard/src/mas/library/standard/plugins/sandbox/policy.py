@@ -19,7 +19,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from mas.runtime.boundary.sandbox import SandboxPolicy
+from mas.runtime.contracts.sandbox import SandboxPolicy
 from mas.runtime.spec.yaml_errors import safe_yaml_load
 
 

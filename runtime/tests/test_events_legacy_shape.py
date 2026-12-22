@@ -8,7 +8,6 @@ import pytest
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.machines import spec, trace
-from mas.runtime.run_artifact import make_events_artifact
 from mas.runtime.schema.ingress import UserInputReceived
 
 LEGACY_MACHINE_STEP = {
@@ -78,9 +77,3 @@ def test_a_machine_may_say_its_version() -> None:
     text = (spec.SPECS / "activation.yaml").read_text(encoding="utf-8")
     assert spec.loads(text).version == ""
     assert spec.loads(text.replace("schema: machine/v1", "schema: machine/v1\nversion: '3'", 1)).version == "3"
-
-
-def test_the_events_artifact_carries_the_tables_in_its_meta(tmp_path) -> None:
-    machines = trace.describe([spec.load("activation")])
-    assert make_events_artifact(tmp_path, "a1", machines).meta["machines"] == machines
-    assert "machines" not in make_events_artifact(tmp_path, "a1").meta

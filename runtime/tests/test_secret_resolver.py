@@ -21,8 +21,8 @@ def test_null_resolver_raises_missing() -> None:
 
 
 def test_reveal_adds_the_prefix() -> None:
-    resolver = SecretResolver(MemorySecretStore({"mcp": {"bearer": "tok"}}), ttl_s=30)
-    assert resolver.reveal(SecretRef(name="mcp", key="bearer", prefix="Bearer ")) == "Bearer tok"
+    resolver = SecretResolver(MemorySecretStore({"remote": {"bearer": "tok"}}), ttl_s=30)
+    assert resolver.reveal(SecretRef(name="remote", key="bearer", prefix="Bearer ")) == "Bearer tok"
 
 
 def test_ttl_cache_invalidates_on_rotation(monkeypatch: pytest.MonkeyPatch) -> None:

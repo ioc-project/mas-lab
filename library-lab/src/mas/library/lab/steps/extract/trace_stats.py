@@ -66,7 +66,7 @@ from mas.lab.benchmark.pipeline.artifact_paths import (
 )
 from mas.lab.benchmark.schema.validation import check_trace_integrity
 from mas.library.lab.steps.services.metric_event import publish_metric_record
-from mas.runtime.trace_io import open_trace
+from mas.library.standard.lib.observability.trace_io import open_trace
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ _GROUP_MAP = [
 ]
 
 
-def _item_group(item: str) -> str:
+def item_group(item: str) -> str:
     for prefix, group in _GROUP_MAP:
         if item.startswith(prefix):
             return group
@@ -408,7 +408,7 @@ class ExtractTraceStatsStep(PipelineStep):
                         {
                             "scenario": scenario,
                             "item": item,
-                            "item_group": _item_group(item),
+                            "item_group": item_group(item),
                             "run": _run_index(run_dir.name),
                             "run_hash": _run_hash,
                             **stats,

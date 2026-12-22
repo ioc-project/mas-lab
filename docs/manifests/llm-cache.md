@@ -328,22 +328,6 @@ See [Tutorial 3](../tutorials/03-experiments-and-analysis/README.md).
 wraps whatever protocol the model uses (`openai`, `anthropic`, `gemini`, `azure`, `vertex`, … over `http`), so the
 same cache serves every provider. This page describes it.
 
-**Deprecated.** The `llm_provider` plugin `cache` (`CacheLLMProvider`) wrapped
-one provider object instead of the call. The engine no longer builds it, and
-building one directly logs a deprecation warning once. It is dropped in the
-next release.
-
-**Move to the layer.**
-
-| Before | After |
-| --- | --- |
-| `CacheLLMProvider(inner, cache_path=..., allow_read=..., allow_write=...)` | `llm_cache` step with `params: {cache_path: ..., allow_read: ..., allow_write: ...}` |
-| `raise_on_miss=True` | `raise_on_miss: true` on the step |
-| a manifest naming `kind: cache` for a model | delete it; add the `llm_cache` step to the infra `pipeline` |
-
-A cache file recorded with the old class does not replay through the layer: the
-layer keys on the exchange preview. Record it again with the `llm_cache` step.
-
 ## See also
 
 - [llm-prompt-cache.md](llm-prompt-cache.md): the provider's own prompt cache (cache read and write tokens), a different feature

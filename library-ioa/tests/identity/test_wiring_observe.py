@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from mas.library.standard.lib.identity import observe
 from mas.library.standard.lib.identity.principal import bind
-from mas.runtime.engine.tool_dispatch import IN_FLIGHT_TOOL, InFlightTool
+from mas.runtime.layers.call import CALL, announce, tool_call_of
 from wiring_builders import a2a_stack, close, envelope, identity_step, mcp_provider
 from wiring_schemes import Granting
 from wiring_servers import FakeMcp, serve_a2a
@@ -58,12 +58,12 @@ async def test_the_call_id_is_the_kernels_correlation_id_of_the_tool_call(events
     """Kills: a call id invented here instead of the one the governance decision of the same call carries."""
     with FakeMcp() as server:
         provider = mcp_provider(server.url, identity_step("wiring_granting"))
-        token = IN_FLIGHT_TOOL.set(InFlightTool(owner=1, name="pay_fare", arguments={}, call=41))
+        token = announce(tool_call_of("pay_fare", {}, owner=1, cid=41))
         try:
             with bind({"actor": "agent-a"}):
                 await provider.acall_tool("echo", {})
         finally:
-            IN_FLIGHT_TOOL.reset(token)
+            CALL.reset(token)
             await close(provider)
     presents = _of(events, "identity.present")
     ours = [e for e in presents if e.get("call")]

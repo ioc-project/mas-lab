@@ -18,7 +18,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from mas.runtime.registry.provider_protocol import ManifestToolLoadError
+from mas.runtime.contracts.tool_provider import ManifestToolLoadError
 from mas.runtime.system_plugins import (
     CallContext,
     SessionContext,

@@ -6,11 +6,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from mas.runtime.boundary.gov.filter import GovTransitionFilter
-from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
-from mas.runtime.boundary.gov.transition import GovTransition
+from mas.runtime.contracts.governance import GovTransition, GovTransitionFilter
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
+from mas.runtime.edge.gov_chain import RegisteredIngressPlugin
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.kernel.types import GovState, ModelState
@@ -117,7 +116,7 @@ def _assert_gov_plugin_error(inst: RuntimeInstance, trace, *, needle: str) -> No
 
 
 def test_on_transition_notifies_every_plugin_in_the_chain() -> None:
-    from mas.runtime.boundary.gov.plugin import GovernancePluginChain
+    from mas.runtime.edge.gov_chain import GovernancePluginChain
 
     first = _RecordingGovPlugin()
     second = _RecordingGovPlugin()

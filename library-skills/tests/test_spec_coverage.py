@@ -7,13 +7,15 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
+from mas.runtime.contracts.session_handles import SessionHandles
+
 # ---------------------------------------------------------------------------
 # SkillRecord — optional fields
 # ---------------------------------------------------------------------------
 
 
 def test_skill_record_defaults():
-    from mas.library.skills.lib.registry import SkillRecord
+    from agentskills.registry import SkillRecord
 
     rec = SkillRecord(name="x", description="y", path=Path("/tmp/SKILL.md"))
     assert rec.compatibility is None
@@ -23,7 +25,7 @@ def test_skill_record_defaults():
 
 
 def test_skill_record_with_optional_fields():
-    from mas.library.skills.lib.registry import SkillRecord
+    from agentskills.registry import SkillRecord
 
     rec = SkillRecord(
         name="pdf",
@@ -161,7 +163,7 @@ def test_resolve_via_agents_skills(tmp_path: Path):
 
 
 def test_activate_skill_includes_compatibility(tmp_path: Path):
-    from mas.library.skills.lib.registry import SkillRecord, SkillRegistry
+    from agentskills.registry import SkillRecord, SkillRegistry
     from mas.library.skills.plugins.sk_tools import SkillToolsPlugin
 
     skill_dir = tmp_path / "my-skill"
@@ -182,8 +184,7 @@ def test_activate_skill_includes_compatibility(tmp_path: Path):
     )
 
     class _Ctx:
-        skill_registry = reg
-        skill_session_state = None
+        handles = SessionHandles(skill_registry=reg)
 
     plugin = SkillToolsPlugin()
     result = plugin.on_execute_tool("activate_skill", {"name": "my-skill"}, ctx=_Ctx())
@@ -192,7 +193,7 @@ def test_activate_skill_includes_compatibility(tmp_path: Path):
 
 
 def test_activate_skill_no_compatibility_key_when_absent(tmp_path: Path):
-    from mas.library.skills.lib.registry import SkillRecord, SkillRegistry
+    from agentskills.registry import SkillRecord, SkillRegistry
     from mas.library.skills.plugins.sk_tools import SkillToolsPlugin
 
     skill_dir = tmp_path / "my-skill"
@@ -203,8 +204,7 @@ def test_activate_skill_no_compatibility_key_when_absent(tmp_path: Path):
     reg.register(SkillRecord(name="my-skill", description="x", path=skill_md))
 
     class _Ctx:
-        skill_registry = reg
-        skill_session_state = None
+        handles = SessionHandles(skill_registry=reg)
 
     plugin = SkillToolsPlugin()
     result = plugin.on_execute_tool("activate_skill", {"name": "my-skill"}, ctx=_Ctx())
@@ -217,7 +217,7 @@ def test_activate_skill_no_compatibility_key_when_absent(tmp_path: Path):
 
 
 def test_list_tools_with_registry_includes_names(tmp_path: Path):
-    from mas.library.skills.lib.registry import SkillRecord, SkillRegistry
+    from agentskills.registry import SkillRecord, SkillRegistry
     from mas.library.skills.plugins.sk_tools import SkillToolsPlugin
 
     skill_md = tmp_path / "SKILL.md"

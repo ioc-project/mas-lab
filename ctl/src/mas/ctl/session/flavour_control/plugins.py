@@ -67,7 +67,7 @@ def lookup_plugin(name: str, types: frozenset[str] | None = None) -> tuple[str, 
 LIST_TYPES: dict[str, frozenset[str]] = {
     OBSERVABILITY: frozenset({"observability"}),
     GOVERNANCE: frozenset({"governance"}),
-    "system_plugins": frozenset({"system_plugin", "system_tool"}),
+    "system_plugins": frozenset({"system_plugin"}),
 }
 
 
@@ -199,11 +199,6 @@ def union_plugin_set(lists: Sequence[Sequence[Any]], key: str | None = None) -> 
                 order.append(name)
             by_id[name] = item
     return [by_id[name] for name in order]
-
-
-def union_observability(lists: Sequence[Sequence[Any]]) -> list[Any]:
-    """Set union by plugin id. A later Control's config for the same id wins."""
-    return union_plugin_set(lists, OBSERVABILITY)
 
 
 def sort_governance_set(items: Sequence[Any]) -> list[Any]:

@@ -143,3 +143,37 @@ async def test_compare_kg_step_non_list_node_types_and_empty_fail(tmp_path):
     missing = CompareKgStep("compare-missing", {})
     with pytest.raises(ValueError, match="need candidate \\+ reference"):
         await missing.execute(ctx)
+
+
+@pytest.mark.asyncio
+async def test_validate_kg_step_with_completeness_reads_the_events_of_the_run(
+    tmp_path, monkeypatch
+):
+    from mas.library.kg import bench
+
+    kg = _write_kg(tmp_path / "kg.json")
+    out = tmp_path / "out"
+    (out / "traces").mkdir(parents=True)
+    events = out / "traces" / "events.jsonl"
+    events.write_text("", encoding="utf-8")
+    seen: list[dict] = []
+
+    def _fake(kg_path, **kwargs):
+        seen.append(kwargs)
+        return {"error_count": 0, "warning_count": 0, "results": []}
+
+    monkeypatch.setattr(bench, "run_validate_kg", _fake)
+    step = bench.ValidateKgStep("validate", {"kg_path": str(kg), "completeness": True})
+    result = await step.execute(_Ctx(out))
+    assert result.data["error_count"] == 0
+    assert seen[0]["events_path"] == str(events)
+
+
+@pytest.mark.asyncio
+async def test_validate_kg_step_with_completeness_and_no_events_file_says_so(tmp_path):
+    from mas.library.kg import bench
+
+    kg = _write_kg(tmp_path / "kg.json")
+    step = bench.ValidateKgStep("validate", {"kg_path": str(kg), "completeness": True})
+    with pytest.raises(ValueError, match="completeness is on and the run has no events.jsonl"):
+        await step.execute(_Ctx(tmp_path / "empty-run"))

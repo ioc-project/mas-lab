@@ -33,9 +33,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-import pytest
 from mas.library.standard.lib.topology import Channel, Plan, TopologyError
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -394,12 +393,14 @@ def declared(subject: TopologySubject) -> set[str]:
     return ({"claims"} if claims else set()) | ({"linear"} if "linear" in claims else set())
 
 
-def run_invariants(subject: TopologySubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("topology", declared(subject)))
+KIT = Kit(INVARIANTS, "topology", declared)
+run_invariants = KIT.run
 
 
-class TopologyConformance:
+class TopologyConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class`` (and ``params``, ``guarantees``), and every invariant runs."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -416,14 +417,6 @@ class TopologyConformance:
             tuple(self.guarantees),
             self.min_agents,
         )
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        rows = run_invariants(self._subject(), [inv_id])
-        if not rows:
-            pytest.skip("not in this plugin's contract")
-        _, statement, verdict, detail = rows[0]
-        assert verdict == "ok", f"{inv_id}: {statement}\n{detail}"
 
 
 # ---- the registered shapes: how each one's manifest is written (its guarantees are on the plugin) --------------

@@ -13,7 +13,7 @@ Run the envelope tests:
 pytest runtime/tests/test_mealy_envelope.py -q
 ```
 
-**Implementation:** `runtime/src/mas/runtime/` (`kernel/envelope.py`, `schema/envelope.py`, boundary coordination).
+**Implementation:** `runtime/src/mas/runtime/` (`edge/envelope.py`, `schema/envelope.py`, boundary coordination).
 
 ---
 
@@ -46,7 +46,7 @@ Profile flags (`mas-ctl chat --without-gov`, `--without-obs`) collapse σ summan
 | 6 | Memory / transport crossings | Implemented |
 | 7 | HITL egress/ingress | Implemented |
 | 8 | Context assembly order | Implemented |
-| 9 | DP scheduler (`evaluate_next`) | Implemented |
+| 9 | DP scheduler (`decide`) | Implemented |
 | 10 | `--without-obs` / `--without-gov` | Implemented |
 
 ---

@@ -259,6 +259,7 @@ Rewrite the files with `mas-ctl secrets migrate --write FILE` (`mas-lab init` of
 
 - Take a SecretRef in your params, never a string. Reveal it with `current_resolver().reveal(ref)` (or `reveal_or_none` for an optional ref) right before the request, and keep the result in a local variable, never on `self` or a row.
 - Send it with the transport helpers of `mas.runtime.secrets.transport`: `check_plain_http(url, what=...)`, `reveal_headers_for`, and `httpx_client_kwargs_for`, `requests_session_for` or `opener_for` (no redirects, loopback off the proxy).
+- Do not decide yourself where a secret may go: `check_plain_http` reads the table `secret_egress` (https or loopback first, then a URL every parser reads the same way), and the resolver's cache reads `secret_cache` (a cached value is served only while the store's change token is the same and is not `None`). Both are in `runtime/src/mas/runtime/machines/specs`.
 - Do not read `os.environ`, `getenv` or a dotenv file: read `hostenv.get(name)`, and start children with `env=child_env(...)`.
 - In an error, name the ref (`str(ref)` is `secret:name/key`) or the origin, never a value or a response body.
 - `tests/test_no_host_reads_outside_ctl.py` enforces this over every `src` tree: no environment reads outside ctl and the entry points, no spawn without `child_env`, no bare YAML load of a document that may hold a secret, no hand-built `Authorization` or `x-api-key` header. A justified exception is one line in its table (`ENTRY_POINTS`, `SPAWNS`, `YAML_READERS`, `HTTP_SENDERS`) with the reason.

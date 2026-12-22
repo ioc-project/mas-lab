@@ -16,6 +16,7 @@ import json
 import time
 import timeit
 from collections.abc import Callable
+from typing import Any
 
 from mas.runtime.machines.coupling import load_coupling
 from mas.runtime.machines.spec import load
@@ -138,8 +139,158 @@ def kernel_turn_cost(turns: int = 300) -> dict[str, float]:
     }
 
 
+def driver_turn_cost(turns: int = 200) -> dict[str, float]:
+    """Microseconds for one whole turn through the driver (the loop, its observers and executors, a simulated engine):
+    what the loop adds to ``react_turn_fake_model``. The loop is held to a few microseconds of it."""
+    from mas.runtime.driver.instance import RuntimeInstance
+    from mas.runtime.driver.simulated import SimulatedEngine
+
+    def turn_by_driver() -> float:
+        inst = RuntimeInstance.from_parts(engine=SimulatedEngine())
+        inst.capture_session_baseline()
+        start = timeit.default_timer()
+        for _ in range(turns):
+            inst.run_user_text("hi")
+        return (timeit.default_timer() - start) / turns * 1e6
+
+    return {"driver_turn_fake_model": min(turn_by_driver() for _ in range(5))}
+
+
+def pipeline_call_cost(calls: int = 3_000) -> dict[str, float]:
+    """Microseconds for one call through route stage, retry and circuit breaker over a leaf that answers, without and
+    with the ``fallback`` layer above: ``pipeline_call_fake`` is the first, ``pipeline_call_fallback_extra`` what the
+    fallback layer adds on a success (a coroutine frame, one announced call and the fallback table started)."""
+    import asyncio
+
+    from mas.library.standard.plugins.layers.circuit_breaker import CircuitBreakerLayer
+    from mas.library.standard.plugins.layers.fallback import FallbackLayer
+    from mas.library.standard.plugins.layers.retry import RetryLayer
+    from mas.library.standard.plugins.routing.route_table import StandardRouteTable
+    from mas.runtime.contracts.provider_directory import Listing
+    from mas.runtime.layers.call import CALL, Call, announce
+    from mas.runtime.layers.route_stage import RouteStage
+    from mas.runtime.schema.egress import InvokeEngineIo
+    from mas.runtime.schema.ingress import EngineIoReturn
+
+    class Leaf:
+        async def ainvoke(self, io):  # noqa: ANN001, ANN202
+            return EngineIoReturn(correlation_id=io.correlation_id, text="ok")
+
+    index = StandardRouteTable().build([Listing("a", "llm", ("m",)), Listing("b", "llm", ("m",), priority=1)])
+    stage = RouteStage(lambda: index, {("llm", "a"): Leaf(), ("llm", "b"): Leaf()})
+    stacked = CircuitBreakerLayer.wrap(RetryLayer.wrap(stage, {"max_attempts": 2}), {})
+    with_fallback = FallbackLayer.wrap(stacked)
+    io = InvokeEngineIo(correlation_id=1, op="LLM_CALL")
+
+    def timed(top: Any) -> float:
+        async def many() -> None:
+            token = announce(Call("llm", {}, "llm:m"))
+            try:
+                for _ in range(calls):
+                    await top.ainvoke(io)
+            finally:
+                CALL.reset(token)
+
+        loop = asyncio.new_event_loop()
+        try:
+            return (
+                min(timeit.repeat(lambda: loop.run_until_complete(many()), number=1, repeat=5, timer=time.process_time))
+                / calls
+                * 1e6
+            )
+        finally:
+            loop.close()
+
+    without, with_ = timed(stacked), timed(with_fallback)
+    return {"pipeline_call_fake": without, "pipeline_call_fallback_extra": max(with_ - without, 0.0)}
+
+
+def _envelope(n: int = 0):  # noqa: ANN202
+    from mas.runtime.contracts.receive_api import Envelope
+
+    return Envelope(
+        id=str(n),
+        session="s1",
+        sender="a",
+        recipient="b",
+        sent_at=1.0,
+        body="hi",
+        fields={"intent": "task"},
+        headers={},
+    )
+
+
+def host_turn_cost(calls: int = 2_000) -> dict[str, float]:
+    """Microseconds for one message through the inbox host: admitted, decided by its tables, one turn run by a stub that
+    answers at once, delivered (``ReceiveHost.put``, sync). The tables of the host (life, admit, flow) are in it."""
+    from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
+    from mas.library.standard.lib.comm.receive_host import ReceiveHost
+
+    host = ReceiveHost(SessionTurnMailbox(), open_sessions={"s1"}, send=lambda agent, body, cid, caller, ctx: "ok")
+    counter = iter(range(10**9))
+    return {"host_turn_put": _best(lambda: host.put(_envelope(next(counter))), calls)}
+
+
+def stack_send_cost(calls: int = 5_000) -> dict[str, float]:
+    """Microseconds for one send through a stack of two layers (a pass-through over a transport that answers): the
+    traceparent stamped, the call entered at the top and handed down. The lifecycle table is not in a send."""
+    import asyncio
+
+    from mas.library.standard.lib.stack import Layer, Stack
+    from mas.library.standard.lib.stack.envelope import Envelope
+
+    class Bottom(Layer):
+        needs_lower = False
+
+        async def asend(self, envelope):  # noqa: ANN001, ANN202
+            return "ok"
+
+    class Top(Layer):
+        needs_lower = True
+
+    stack = Stack([Bottom(), Top()])
+    stack.start()
+    envelope = Envelope(payload="hi", meta={"target": "b", "sender": "a", "intent": "task"})
+
+    async def many() -> None:
+        for _ in range(calls):
+            await stack.asend(envelope)
+
+    loop = asyncio.new_event_loop()
+    try:
+        return {
+            "stack_send": min(timeit.repeat(lambda: loop.run_until_complete(many()), number=1, repeat=5)) / calls * 1e6
+        }
+    finally:
+        loop.close()
+        stack.stop()
+
+
+def session_op_cost(number: int = 50_000) -> dict[str, float]:
+    """Microseconds for the tables of a session operation: the lifecycle step of ``pause``, the verdict on a change of
+    the running spec and the route of a steer (``session/rules.py``), each one call."""
+    from mas.runtime.session.rules import delta_verdict, status_step, steer_route
+
+    return {
+        "session_status_step": _best(lambda: status_step("running", "pause"), number),
+        "session_delta_verdict": _best(lambda: delta_verdict(closed=False, invalid=False, stale=False), number),
+        "session_steer_route": _best(
+            lambda: steer_route("after", paused=False, peer=False, llm=True, turn=True), number
+        ),
+    }
+
+
 def report() -> dict[str, dict[str, float]]:
-    return {"step_us": step_cost(), "turn_us": turn_cost(), "kernel_us": kernel_turn_cost()}
+    return {
+        "step_us": step_cost(),
+        "turn_us": turn_cost(),
+        "kernel_us": kernel_turn_cost(),
+        "driver_us": driver_turn_cost(),
+        "host_us": host_turn_cost(),
+        "stack_us": stack_send_cost(),
+        "pipeline_us": pipeline_call_cost(),
+        "session_us": session_op_cost(),
+    }
 
 
 if __name__ == "__main__":

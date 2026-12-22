@@ -6,15 +6,9 @@ from mas.ctl.deployment.load import default_deployment
 from mas.ctl.workspace.config import (
     UserConfig,
     _ref_list,
-    collect_mas_infra_refs,
-    merge_infra_interceptors,
     merge_infra_refs,
+    merge_middleware_refs,
 )
-
-
-def test_collect_mas_infra_refs_is_empty_for_spec_separation():
-    config = {"spec": {"infra_refs": ["team:llm-proxy"]}}
-    assert collect_mas_infra_refs(config) == []
 
 
 def test_merge_infra_refs_order():
@@ -34,11 +28,11 @@ def test_merge_infra_refs_user_default_when_no_workspace_infra():
     assert merged == ["standard:production"]
 
 
-def test_merge_infra_interceptors_user_default_pipeline_when_workspace_silent():
-    merged = merge_infra_interceptors(
-        workspace_interceptors=[],
+def test_merge_middleware_refs_user_default_pipeline_when_workspace_silent():
+    merged = merge_middleware_refs(
+        workspace_refs=[],
         user_refs=["standard:llm-cache"],
-        cli_interceptors=[],
+        cli_refs=[],
     )
     assert merged == ["standard:llm-cache"]
 
@@ -60,11 +54,11 @@ def test_user_config_reads_default_pipeline_as_string_or_list(tmp_path, monkeypa
     assert UserConfig.load().default_pipeline == ["standard:llm-cache", "standard:retry"]
 
 
-def test_merge_infra_interceptors_workspace_middleware_wins_over_user_default():
-    merged = merge_infra_interceptors(
-        workspace_interceptors=["standard:chaos-lite"],
+def test_merge_middleware_refs_workspace_middleware_wins_over_user_default():
+    merged = merge_middleware_refs(
+        workspace_refs=["standard:chaos-lite"],
         user_refs=["standard:llm-cache"],
-        cli_interceptors=[],
+        cli_refs=[],
     )
     assert merged == ["standard:chaos-lite"]
 

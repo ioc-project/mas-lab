@@ -185,8 +185,8 @@ def test_bad_endpoints_are_refused(settings):
         AgentbridgeStdioExposure(**settings)
 
 
-def test_the_endpoint_may_use_the_legacy_expose_flag():
-    AgentbridgeStdioExposure(endpoint={"protocol": "agentbridge-stdio", "expose": True})
+def test_the_endpoint_must_listen():
+    AgentbridgeStdioExposure(endpoint={"protocol": "agentbridge-stdio", "usage": "listen"})
     with pytest.raises(ValueError):
         AgentbridgeStdioExposure(endpoint={"protocol": "agentbridge-stdio"})
 

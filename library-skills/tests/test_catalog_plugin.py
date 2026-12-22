@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from mas.library.skills.plugins.sk_catalog import SkillCatalogPlugin, attach_skill_catalog_plugin
 from mas.runtime.contracts.context_contract import ContextPlacement
+from mas.runtime.contracts.session_handles import SessionHandles
 
 
 def _skill_dir(tmp_path: Path, name: str, description: str, body: str = "## Body") -> Path:
@@ -146,7 +147,8 @@ def test_registry_populated(tmp_path: Path):
 
 
 class _FakeCtx:
-    pass
+    def __init__(self):
+        self.handles = SessionHandles()
 
 
 def test_attach_populates_ctx(tmp_path: Path):
@@ -160,9 +162,9 @@ def test_attach_populates_ctx(tmp_path: Path):
     # Plugin registered in plugin_collection (catalog + activated-skills plugin)
     assert hasattr(ctx, "plugin_collection")
     assert len(ctx.plugin_collection) == 2  # SkillCatalogPlugin + ActivatedSkillsContextPlugin
-    assert hasattr(ctx, "skill_registry")
-    assert ctx.skill_registry is plugin.registry
-    assert hasattr(ctx, "activated_skills_plugin")
+    assert ctx.handles.skill_registry is not None
+    assert ctx.handles.skill_registry is plugin.registry
+    assert ctx.handles.activated_skills_plugin is not None
 
 
 def test_attach_returns_none_when_no_skills(tmp_path: Path):

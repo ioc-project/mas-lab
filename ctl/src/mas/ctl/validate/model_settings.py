@@ -13,22 +13,22 @@ from typing import Any
 
 
 def _model_name(spec: Mapping[str, Any], row: dict[str, Any]) -> str:
-    from mas.runtime.engine.llm_model_catalog import resolve_model_recursive
+    from mas.library.standard.lib.llm.catalog import resolve_model_recursive
 
     name = str(row.get("model") or "")
     return resolve_model_recursive(name, None) or name
 
 
 def _check_effort(spec: Mapping[str, Any], row: dict[str, Any], value: Any) -> list[str]:
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
-    from mas.runtime.engine.llm_reasoning import REASONING_EFFORTS
+    from mas.library.standard.lib.llm.reasoning import REASONING_EFFORTS
+    from mas.runtime.contracts.model_catalog import current_catalog
 
     if not isinstance(value, str) or value not in REASONING_EFFORTS:
         return [f"reasoning.effort {value!r} is not one of {', '.join(REASONING_EFFORTS)}"]
     if value in {"none", "disable"}:
         return []
     name = _model_name(spec, row)
-    info = default_model_catalog().get(name)
+    info = current_catalog().info(name)
     if info is None:
         return []  # a model the catalog does not know is not gated
     if not info.supports("reasoning.effort"):
@@ -40,12 +40,12 @@ def _check_effort(spec: Mapping[str, Any], row: dict[str, Any], value: Any) -> l
 
 
 def _check_budget(spec: Mapping[str, Any], row: dict[str, Any], value: Any) -> list[str]:
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.contracts.model_catalog import current_catalog
 
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         return [f"reasoning.budget_tokens {value!r} must be a whole number of tokens, at least 1"]
     name = _model_name(spec, row)
-    info = default_model_catalog().get(name)
+    info = current_catalog().info(name)
     if info is None:
         return []
     if not info.supports("reasoning.budget_tokens"):
@@ -56,12 +56,12 @@ def _check_budget(spec: Mapping[str, Any], row: dict[str, Any], value: Any) -> l
 
 
 def _check_temperature(spec: Mapping[str, Any], row: dict[str, Any], value: Any) -> list[str]:
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.contracts.model_catalog import current_catalog
 
     if isinstance(value, bool) or not isinstance(value, int | float):
         return [f"temperature {value!r} must be a number"]
     name = _model_name(spec, row)
-    info = default_model_catalog().get(name)
+    info = current_catalog().info(name)
     if info is None:
         return []
     if not info.supports("temperature"):
@@ -114,16 +114,16 @@ def unknown_model_findings(spec: Mapping[str, Any]) -> list[tuple[str, str]]:
     A name an infra serves under ``models.served`` is unknown here (the agent is read alone): a warning.
     """
     from mas.ctl.session.engine_factory import _requires_concrete_model
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.contracts.model_catalog import current_catalog
 
     if not _requires_concrete_model({"spec": spec}):
         return []  # a pattern that never calls an LLM (scripted) names a pseudo-model
-    catalog = default_model_catalog()
+    catalog = current_catalog()
     rows = spec.get("models")
     out: list[tuple[str, str]] = []
     for index, row in enumerate(rows if isinstance(rows, list) else ()):
         name = str(row.get("model") or "").strip() if isinstance(row, dict) else ""
-        if name and name not in ("any", "scripted") and catalog.get(name) is None:
+        if name and name not in ("any", "scripted") and catalog.info(name) is None:
             label = str(row.get("id") or index)
             out.append((f"spec.models[{label}].model", _unknown_hint(name)))
     return out
@@ -136,9 +136,9 @@ def served_model_findings(models: Mapping[str, Any]) -> list[tuple[str, str]]:
     id) that no row covers and whose names the catalog does not know either, so the real model behind it
     is undeclared.
     """
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.contracts.model_catalog import current_catalog
 
-    catalog = default_model_catalog()
+    catalog = current_catalog()
     out: list[tuple[str, str]] = []
     declared: set[str] = set()
     for index, row in enumerate(models.get("served") or []):
@@ -146,7 +146,7 @@ def served_model_findings(models: Mapping[str, Any]) -> list[tuple[str, str]]:
             continue
         model = str(row.get("model") or "").strip()
         declared.update((model, str(row.get("alias") or model).strip()))
-        if model and catalog.get(model) is None:
+        if model and catalog.info(model) is None:
             out.append((f"spec.models.served[{index}].model", _unknown_hint(model)))
     mappings = models.get("mappings") or {}
     for src, dst in mappings.items() if isinstance(mappings, dict) else ():
@@ -155,7 +155,7 @@ def served_model_findings(models: Mapping[str, Any]) -> list[tuple[str, str]]:
             seen.add(end)
             end = str(mappings[end] or "")
         names = {str(src), str(dst or ""), end}
-        if declared & names or any(catalog.get(n) is not None for n in names if n):
+        if declared & names or any(catalog.info(n) is not None for n in names if n):
             continue
         out.append(
             (

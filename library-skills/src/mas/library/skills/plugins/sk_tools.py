@@ -40,10 +40,11 @@ from pathlib import Path
 from typing import Any
 
 from agentskills import SkillRegistry, parse_skill_frontmatter
+from mas.runtime.contracts.session_handles import ids_of
 from mas.runtime.contracts.tool_contract import ToolContract
 
 from ..lib.session import SkillSessionState
-from .skill_plugin_base import failure_reason, require_str_arg, skill_resources
+from .skill_plugin_base import failure_reason, require_str_arg, session_handles, skill_resources
 from .skill_plugin_registry import SkillPluginRegistry, coerce_skill_impl
 
 logger = logging.getLogger(__name__)
@@ -259,8 +260,9 @@ class SkillToolsPlugin(ToolContract):
         # nothing from the skills system is exposed to the LLM).
         if not reg:
             return []
-        allow_unload = bool(getattr(ctx, "skill_allow_unload", False)) if ctx is not None else False
-        session = getattr(ctx, "skill_session_state", None) if ctx is not None else None
+        handles = session_handles(ctx)
+        allow_unload = handles.skill_allow_unload
+        session = handles.skill_session_state
         activated = set(session.activated_names()) if session is not None else None
         return self.list_tools(reg, activated=activated, allow_unload=allow_unload)
 
@@ -293,14 +295,15 @@ class SkillToolsPlugin(ToolContract):
 
         # Deduplication — check session state.
         #
-        # NOTE: dedup is only possible when `ctx.skill_session_state` is set
+        # NOTE: dedup is only possible when `skill_session_state` is set on the session handles
         # (populated by SkillCatalogPlugin during bootstrap). If it's None
         # (e.g. this plugin is exercised standalone/in a test without the
         # full context stack), this check is a no-op and `activate_skill`
         # will re-return the full body on every call — this is intentional
         # graceful degradation, not a bug, since without session state there
         # is nowhere to record "already activated" across calls anyway.
-        session: SkillSessionState | None = getattr(ctx, "skill_session_state", None)
+        handles = session_handles(ctx)
+        session: SkillSessionState | None = handles.skill_session_state
         if session is not None and session.is_activated(name):
             session.note_reactivation_attempt(name)
             rec = session.get(name)
@@ -341,9 +344,7 @@ class SkillToolsPlugin(ToolContract):
             for r in resources:
                 content_parts.append(f"  <file>{r}</file>")
             content_parts.append("</skill_resources>")
-        agent_id = str(
-            getattr(ctx, "agent_id", "") or ""
-        )  # same probing as the ctx reads below: test doubles have none
+        agent_id = ids_of(ctx)[1]
         if agent_id:
             content_parts.append(f"Your agent id: {agent_id}")
         content_parts.append("</skill_content>")
@@ -358,8 +359,8 @@ class SkillToolsPlugin(ToolContract):
 
         # Register body in ActivatedSkillsContextPlugin for compaction protection
         # unless this harness profile asked not to pin the full body.
-        pin = getattr(ctx, "skill_pin_activated", True) if ctx is not None else True
-        activated_plugin = getattr(ctx, "activated_skills_plugin", None) if ctx is not None else None
+        pin = handles.skill_pin_activated
+        activated_plugin = handles.activated_skills_plugin
         if pin and activated_plugin is not None:
             try:
                 activated_plugin.add_activated(name, body)
@@ -394,7 +395,8 @@ class SkillToolsPlugin(ToolContract):
             available = registry.names() if registry else []
             return {"error": (f"Skill {name!r} not found in registry. Available: {available}")}
 
-        allow_unload = bool(getattr(ctx, "skill_allow_unload", False)) if ctx is not None else False
+        handles = session_handles(ctx)
+        allow_unload = handles.skill_allow_unload
         if not allow_unload:
             return {
                 "error": (
@@ -407,12 +409,12 @@ class SkillToolsPlugin(ToolContract):
                 "deactivated": False,
             }
 
-        session: SkillSessionState | None = getattr(ctx, "skill_session_state", None) if ctx is not None else None
+        session: SkillSessionState | None = handles.skill_session_state
         was_active = session.is_activated(name) if session is not None else False
         if session is not None:
             session.mark_deactivated(name)
 
-        activated_plugin = getattr(ctx, "activated_skills_plugin", None) if ctx is not None else None
+        activated_plugin = handles.activated_skills_plugin
         if activated_plugin is not None:
             try:
                 activated_plugin.remove_activated(name)
@@ -543,8 +545,8 @@ class SkillToolsPlugin(ToolContract):
 
 
 def _registry_from_ctx(ctx: Any) -> SkillRegistry | None:
-    """Extract SkillRegistry from the assembly context object, if present."""
-    return getattr(ctx, "skill_registry", None)
+    """The SkillRegistry the session handles carry, if any."""
+    return session_handles(ctx).skill_registry
 
 
 def _backend_plugin_from_ctx(

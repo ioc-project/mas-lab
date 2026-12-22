@@ -1,0 +1,51 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The states of one A2A task as the server's executor emits them: a mirror of what the SDK's task store holds.
+#
+# The SDK owns the task: its store, its event queue and the check that a finished task is not cancelled. The executor
+# only emits events, each naming the state the task is in from then on. This table says which emissions follow which:
+# a task is created (`absent` to `submitted`, or straight to the state of its first event), works, may stop to ask for
+# input or for authentication (an interrupted task) and goes on when the caller sends its follow-up, and ends in one of
+# three final states (completed, failed, canceled), after which nothing moves it. The table does not drive the SDK; the
+# adapter (`task_mirror.py`) steps it on every event the executor enqueues and reports an emission it would not take.
+# The messages, artifacts and ids are not in the table.
+schema: machine/v1
+name: a2a_task
+doc: "The state of one A2A task, as the executor emits it: created, working, interrupted, or ended."
+external:
+  "the executor": [to_submitted, to_working, to_input_required, to_auth_required, to_completed, to_failed, to_canceled]
+check_bound: 3
+vars:
+  state: {domain: ["absent", "submitted", "working", "input_required", "auth_required", "completed", "failed", "canceled"], init: "absent"}
+  challenges: {domain: "nat", init: 0}
+observe: ["state", "challenges"]
+inputs:
+  to_submitted: {doc: "the task is created and waits"}
+  to_working: {doc: "the task works (a note, a stream, or the caller's follow-up on an interrupted task)"}
+  to_input_required: {where: "challenges < bound", doc: "the task stops to ask the caller for input"}
+  to_auth_required: {where: "challenges < bound", doc: "the task stops to ask the caller for authentication"}
+  to_completed: {doc: "the task ends with its result"}
+  to_failed: {doc: "the task ends in failure"}
+  to_canceled: {doc: "the task is cancelled"}
+rules:
+  - {input: "to_submitted", guard: "state == 'absent'", set: {state: "'submitted'"}, out: "'open'"}
+  - {input: "to_submitted", guard: "state != 'absent'", out: "'stray'", accepted: false}
+  - {input: "to_working", guard: "state == 'absent' or state == 'submitted' or state == 'working'", set: {state: "'working'"}, out: "'work'"}
+  - {input: "to_working", guard: "state == 'input_required' or state == 'auth_required'", set: {state: "'working'"}, out: "'resume'"}
+  - {input: "to_working", guard: "state == 'completed' or state == 'failed' or state == 'canceled'", out: "'late'", accepted: false}
+  - {input: "to_input_required", guard: "state != 'completed' and state != 'failed' and state != 'canceled'", set: {state: "'input_required'"}, out: "'interrupt'"}
+  - {input: "to_input_required", guard: "state == 'completed' or state == 'failed' or state == 'canceled'", out: "'late'", accepted: false}
+  - {input: "to_auth_required", guard: "state != 'completed' and state != 'failed' and state != 'canceled'", set: {state: "'auth_required'", challenges: "challenges + 1"}, out: "'challenge'"}
+  - {input: "to_auth_required", guard: "state == 'completed' or state == 'failed' or state == 'canceled'", out: "'late'", accepted: false}
+  - {input: "to_completed", guard: "state != 'completed' and state != 'failed' and state != 'canceled'", set: {state: "'completed'"}, out: "'end'"}
+  - {input: "to_completed", guard: "state == 'completed' or state == 'failed' or state == 'canceled'", out: "'late'", accepted: false}
+  - {input: "to_failed", guard: "state != 'completed' and state != 'failed' and state != 'canceled'", set: {state: "'failed'"}, out: "'end'"}
+  - {input: "to_failed", guard: "state == 'completed' or state == 'failed' or state == 'canceled'", out: "'late'", accepted: false}
+  - {input: "to_canceled", guard: "state != 'completed' and state != 'failed' and state != 'canceled'", set: {state: "'canceled'"}, out: "'end'"}
+  - {input: "to_canceled", guard: "state == 'completed' or state == 'failed' or state == 'canceled'", out: "'not_cancelable'", accepted: false}
+properties:
+  an_ended_task_never_moves: {kind: transition, expr: "next_state == state", when: "state == 'completed' or state == 'failed' or state == 'canceled'", doc: "no emission moves a completed, failed or canceled task"}
+  a_challenge_is_counted: {kind: transition, expr: "next_challenges == challenges + 1", when: "out == 'challenge'", doc: "every auth-required state a task enters is counted; nothing else is"}
+  only_a_challenge_is_counted: {kind: transition, expr: "next_challenges == challenges", when: "out != 'challenge'", doc: "the count moves on a challenge only"}
+  an_interrupted_task_goes_on_by_the_callers_follow_up: {kind: transition, expr: "out == 'resume'", when: "(state == 'input_required' or state == 'auth_required') and next_state == 'working'", doc: "a task leaves an interrupted state for working only as a resume"}
+  a_challenge_needs_a_task: {kind: invariant, expr: "challenges == 0 or state != 'absent'", doc: "a task that was asked to authenticate exists"}

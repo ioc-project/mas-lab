@@ -234,13 +234,13 @@ def _resolve_dataset_from_package(name: str, package: str) -> Path:
     """
     import sys
 
-    from mas.runtime.package_refs import resolve_library_scheme_root
+    from mas.library_roots import resolve_named_library_root
 
-    scheme_root = resolve_library_scheme_root(package)
+    scheme_root = resolve_named_library_root(package)
     if scheme_root is not None:
-        from mas.library_catalog import index_datasets, lookup_versioned
+        from mas.runtime.contracts.library_catalog import new_library_catalog
 
-        hit = lookup_versioned(index_datasets(scheme_root), name)
+        hit = new_library_catalog().resolve(name, kind="dataset", root=scheme_root)
         if hit is not None:
             return hit
         result = _scan_dir_for_dataset_name(scheme_root / "datasets", name)

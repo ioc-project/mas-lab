@@ -5,8 +5,9 @@
 from __future__ import annotations
 
 import pytest
-from mas.runtime.driver.mocks import AutoCtxAssembler
-from mas.runtime.engine.llm_live import LiveLlmEngine
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
+from mas.runtime.contracts.session_handles import SessionHandles
 from mas.runtime.schema.egress import InvokeEngineIo
 
 
@@ -96,7 +97,7 @@ async def test_ainvoke_uses_stream_iterator_even_when_spec_stream_is_false() -> 
         use_cache=False,
         model="stub",
         stream=False,
-        ctx=AutoCtxAssembler(session_id="s1"),
+        ctx=AutoCtxAssembler(handles=SessionHandles(session_id="s1")),
     )
     ret = await engine.ainvoke(InvokeEngineIo(correlation_id=1, op="LLM_CALL"))
     assert ret.text == "x"
@@ -119,7 +120,7 @@ def test_a_driver_without_the_setting_leaves_the_sync_pool_size_alone() -> None:
 def test_a_wrapped_sync_provider_survives_a_copy() -> None:
     import copy
 
-    from mas.runtime.registry.llm_provider_protocol import SyncLLMProvider
+    from mas.runtime.contracts.llm_provider import SyncLLMProvider
 
     class P:
         def chat_completion(self, **_):

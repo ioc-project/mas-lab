@@ -9,12 +9,12 @@ from dataclasses import dataclass, field
 import pytest
 from mas.library.standard.plugins.governance.budget import BudgetPlugin
 from mas.library.standard.plugins.governance.no_undeclared_tool import NoUndeclaredToolPlugin
+from mas.library.standard.plugins.governance.policy import PolicyPlugin
 from mas.library.standard.plugins.loop.governed import GovernedLoop
-from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
-from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain
-from mas.runtime.boundary.loop import LoopDenied, LoopError, LoopReply, LoopTask
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
+from mas.runtime.contracts.agent_loop import LoopDenied, LoopError, LoopReply, LoopTask
+from mas.runtime.contracts.governance import IngressGovDecision
+from mas.runtime.driver.obs_tap import ObservabilityOperator
+from mas.runtime.edge.gov_chain import GovernancePluginChain, RegisteredIngressPlugin
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.schema.governance import GovernanceAction
@@ -103,8 +103,8 @@ def test_existing_controls_apply_unchanged_budget_caps_loop_calls() -> None:
 
 def test_a_loop_call_does_not_share_an_id_with_a_kernel_call() -> None:
     """Kills: loop calls numbered 1, 2, ... like the kernel's, so one is taken for a call already counted."""
-    from mas.runtime.boundary.gov.plugin import evaluate_egress_at_chokepoint
-    from mas.runtime.boundary.gov.policy import EgressIntentView
+    from mas.runtime.contracts.governance import EgressIntentView
+    from mas.runtime.edge.gov_chain import evaluate_egress_at_chokepoint
     from mas.runtime.state.accounting import ACCOUNTING_MAP
 
     plugin = BudgetPlugin(max_tool_calls=2)
@@ -145,7 +145,7 @@ def test_a_chain_of_controls_stops_at_the_first_refusal() -> None:
 def test_a_hold_has_no_one_to_ask_so_it_refuses() -> None:
     inner = FakeLoop()
     with pytest.raises(LoopDenied) as raised:
-        governed(inner, None, hitl_on_tool=True).run(LoopTask(text="x"))
+        governed(inner, PolicyPlugin(hitl_on_tool=True)).run(LoopTask(text="x"))
     assert raised.value.decision == "HITL"
     assert inner.seen == []
 

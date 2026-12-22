@@ -21,8 +21,8 @@ from mas.ctl.session.exposure import close_exposures, expose_agent
 from mas.ctl.session.flavour import resolve_flavour
 from mas.ctl.session.loop import loop_binding, loop_from_spec
 from mas.ctl.validate import validate_data
-from mas.runtime.boundary.loop import LoopDenied, LoopTask
-from mas.runtime.trace_io import read_trace_text
+from mas.library.standard.lib.observability.trace_io import read_trace_text
+from mas.runtime.contracts.agent_loop import LoopDenied, LoopTask
 
 STUB = str(Path(__file__).resolve().parents[2] / "tests" / "support" / "stub_harness.py")
 PY = os.path.realpath(sys.executable)
@@ -125,7 +125,7 @@ def _port() -> int:
 
 async def test_a_mas_lab_agent_served_over_a2a_is_backed_by_the_stub_and_gated_at_the_boundary(tmp_path: Path) -> None:
     from library_ioa.plugins.a2a.agent_comm import A2AAgentComm
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     port = _port()
     url = f"http://127.0.0.1:{port}"
@@ -133,7 +133,7 @@ async def test_a_mas_lab_agent_served_over_a2a_is_backed_by_the_stub_and_gated_a
     exposure = expose_agent(
         None,
         {"metadata": {"name": "front"}, "spec": {"description": "front"}},
-        {"protocol": "a2a", "usage": "deploy", "url": url},
+        {"protocol": "a2a", "usage": "listen", "url": url},
         loop=host.loop,
     )
     comm = A2AAgentComm(url=url, timeout=20)
@@ -208,14 +208,14 @@ def test_serve_with_a_loop_binds_no_kernel_and_hands_the_loop_to_the_listener(tm
 
     session = SimpleNamespace(manifest_dir=tmp_path, original_cwd=tmp_path)
     obs = ObservabilityConfig(enabled=False)
-    endpoint = {"protocol": "a2a", "usage": "deploy", "url": "http://127.0.0.1:9"}
+    endpoint = {"protocol": "a2a", "usage": "listen", "url": "http://127.0.0.1:9"}
     served: list = []
 
     def fake_expose(instance, manifest, ep, *, blocking, loop, flavour_spec=None, lifecycle=None, agent_id=""):
         served.append((instance, ep, blocking, loop.loop_id, loop.run(LoopTask(text="hi")).text))
 
     with patch.object(serve_cmd, "expose_agent", fake_expose):
-        serve_cmd._serve_with_loop(agent(), endpoint, session=session, flavour_spec={}, obs_config=obs, replaced=False)
+        serve_cmd._serve_with_loop(agent(), endpoint, session=session, flavour_spec={}, obs_config=obs)
     assert served == [(None, endpoint, True, "stdio-harness", "echo:hi")]
 
 

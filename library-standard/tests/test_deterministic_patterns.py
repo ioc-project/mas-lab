@@ -58,7 +58,7 @@ def test_participants_ignore_a_non_dict_spec() -> None:
 
 
 def test_entry_and_pattern_share_an_empty_list() -> None:
-    from mas.runtime.boundary.delegation.policy import delegation_targets
+    from mas.library.standard.lib.comm.delegation_policy import delegation_targets
 
     nodes_only = {"communication": {"peers": []}}
     listed = {"communication": {"peers": []}}

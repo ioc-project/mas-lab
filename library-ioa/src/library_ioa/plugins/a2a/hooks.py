@@ -133,7 +133,7 @@ def current_traceparent() -> str:
     from mas.library.standard.lib.comm import (
         headers as _headers,  # noqa: F401  (it tells the runtime where the turn's trace is)
     )
-    from mas.runtime.boundary.agentcomm.protocol import ambient_traceparent, current_send_traceparent
+    from mas.runtime.contracts.agent_comm import ambient_traceparent, current_send_traceparent
 
     # a send leaves with the child its stack stamped (the span that names this send); any other call, the turn's own
     return current_send_traceparent() or ambient_traceparent()

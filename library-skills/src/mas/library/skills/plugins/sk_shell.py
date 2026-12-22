@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from agentskills import SkillRegistry
+from mas.runtime.contracts.session_handles import ids_of
 from mas.runtime.contracts.tool_contract import ToolContract
 from sandbox import guard_path_traversal, run_command, run_script
 from sandbox.runner import DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S
@@ -26,6 +27,7 @@ from .skill_plugin_base import (
     require_str_arg,
     require_str_list_arg,
     sanitize_extra_env,
+    session_handles,
     skill_resources,
 )
 from .skill_plugin_registry import SkillPluginRegistry, coerce_skill_impl
@@ -131,8 +133,8 @@ class RunSkillScriptPlugin(ToolContract):
         if tool_name != RUN_SKILL_SCRIPT_TOOL:
             return None
         ctx = kwargs.get("ctx")
-        registry = getattr(ctx, "skill_registry", None)
-        session_id = str(ctx.session_id or "") if ctx is not None else ""
+        registry = session_handles(ctx).skill_registry
+        session_id = ids_of(ctx)[0]
         backend_plugin = _backend_plugin_from_ctx(
             ctx,
             impl=self._impl,

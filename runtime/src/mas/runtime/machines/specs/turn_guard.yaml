@@ -1,0 +1,41 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# One turn at a time for an agent, whichever thread or loop asks: what the turn guard of a session does.
+#
+# The lock itself is the thread's (a ``threading.Lock`` that a waiting coroutine polls and a waiting thread blocks on),
+# and who holds it along a call chain is a context variable: both belong to the interpreter, so this table mirrors them.
+# The guard steps it at each point where the lock changes hands (``ask`` before it waits, ``granted`` once it has the
+# lock, ``leave`` before it gives it back; a count of waiters is not kept, the lock queues them) and a step the table refuses means the lock and the table disagree. A holder
+# that asks again along its own chain (``ask_own``) is let through; anyone else waits, and a waiter that runs out of time
+# is refused (``expire``) without having held anything.
+schema: machine/v1
+name: turn_guard
+doc: "One turn at a time for an agent: a turn waits for the one before it, a chain that holds the guard re-enters, and a waiter that runs out of time is refused."
+external:
+  "the turn guard": [ask, ask_own, granted, expire, leave]
+vars:
+  holder: {domain: ["free", "held"], init: "free"}
+observe: ["holder"]
+inputs:
+  ask: {doc: "a turn asks for the guard (it holds none along its chain)"}
+  ask_own: {doc: "a turn asks for the guard that its own chain already holds"}
+  granted: {doc: "a waiting turn has the lock"}
+  expire: {doc: "a waiting turn ran out of time"}
+  leave: {doc: "the holder gives the guard back"}
+rules:
+  - {input: "ask", guard: "holder == 'free'", out: "'free'"}
+  - {input: "ask", guard: "holder == 'held'", out: "'wait'"}
+  - {input: "ask_own", guard: "holder == 'held'", out: "'reenter'"}
+  - {input: "ask_own", guard: "holder == 'free'", out: "'stray'", accepted: false}
+  - {input: "granted", guard: "holder == 'free'", set: {holder: "'held'"}, out: "'granted'"}
+  - {input: "granted", guard: "holder == 'held'", out: "'stray'", accepted: false}
+  - {input: "expire", out: "'refused'"}
+  - {input: "leave", guard: "holder == 'held'", set: {holder: "'free'"}, out: "'left'"}
+  - {input: "leave", guard: "holder == 'free'", out: "'stray'", accepted: false}
+properties:
+  only_a_free_guard_is_granted: {kind: transition, expr: "holder == 'free'", when: "out == 'granted'", doc: "a turn gets the guard only when nobody holds it"}
+  only_a_holder_re_enters: {kind: transition, expr: "holder == 'held'", when: "out == 'reenter'", doc: "a chain re-enters a guard it holds"}
+  a_waiter_that_runs_out_of_time_holds_nothing: {kind: transition, expr: "next_holder == holder", when: "input == 'expire'", doc: "a refused waiter changes who holds the guard in no way (the holder may have left as it gave up)"}
+  a_free_guard_is_not_waited_for: {kind: transition, expr: "holder == 'free'", when: "out == 'free'", doc: "a turn asks for a guard nobody holds and does not wait"}
+  can_be_held: {kind: reaches, expr: "holder == 'held'"}
+  can_be_free_again: {kind: reaches, expr: "holder == 'free'"}

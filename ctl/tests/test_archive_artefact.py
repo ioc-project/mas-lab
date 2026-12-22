@@ -74,7 +74,7 @@ def test_explicit_archive_dir_honors_enabled_false(tmp_path: Path) -> None:
 
 def test_archive_max_bytes_reaches_the_context(tmp_path: Path) -> None:
     from mas.ctl.session.bootstrap import _bind_archive_artefact
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
 
     ws = WorkspaceConfig({"mas_ctl": {"archive": {"enabled": True, "max_bytes": 5000}}})
     options = InstantiationOptions(workspace=ws, events_file=str(tmp_path / "traces" / "events.jsonl"))
@@ -89,7 +89,7 @@ def test_archive_max_bytes_reaches_the_context(tmp_path: Path) -> None:
 def test_archive_on_overflow_reaches_the_context(tmp_path: Path) -> None:
     import pytest
     from mas.ctl.session.bootstrap import _bind_archive_artefact
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
 
     events = str(tmp_path / "traces" / "events.jsonl")
     ws = WorkspaceConfig({"mas_ctl": {"archive": {"enabled": True, "max_bytes": 5000, "on_overflow": "error"}}})

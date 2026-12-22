@@ -31,8 +31,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry, probe_undeclared
 
 INVARIANTS, invariant = make_registry()
 
@@ -75,7 +74,7 @@ class EngineToolProviderSubject:
     def starts_children(self) -> bool:
         """What the plugin class declares (``USES``, the ``children`` group): one that starts no child has no spawn or
         depth ceiling to keep and no child to keep alive (what it has in flight is what ``live`` counts)."""
-        from mas.runtime.boundary.apis import declared_uses
+        from mas.runtime.contracts.apis import declared_uses
 
         return bool(declared_uses(type(self.make()), "engine_tool_provider"))
 
@@ -239,8 +238,8 @@ DEADLINE_SECONDS = 0.3
     "is started, run or stopped.",
 )
 def _undeclared_api_refused(s: EngineToolProviderSubject) -> None:
-    from mas.runtime.boundary.apis import declared_uses
-    from mas.runtime.boundary.engine_tools import children_doors, children_state
+    from mas.runtime.contracts.apis import declared_uses
+    from mas.runtime.contracts.engine_tools import children_doors, children_state
 
     cls = type(s.make())
     facade = _facade()
@@ -436,6 +435,8 @@ class StubContext:
 class _Comm:
     """A stub peer link: ``pending`` is the number of sends that have begun and not ended (an abandoned one stays)."""
 
+    USES = ("delegation.send", "delegation.send_wait")
+
     def __init__(self, fail: bool = False, hang: bool = False) -> None:
         self.fail = fail
         self.hang = hang
@@ -469,7 +470,7 @@ def _facade(fail: bool = False, hang: bool = False, *, spawns: int | None = 8, d
     """The real context facade and spawn ledger, over a bus that remembers who is registered. Only what runs a child's
     turn is a stub, and the children are bare instances."""
     from mas.ctl.executor.engine_tool_context import MaterializedEngineToolContext
-    from mas.runtime.system_plugins.spawn_ledger import SpawnLedger
+    from mas.library.standard.plugins.system_tools.spawn_ledger import SpawnLedger
 
     class Bus:
         def __init__(self) -> None:
@@ -514,7 +515,7 @@ def _spawner(fail: bool = False, hang: bool = False, **limits: Any) -> Any:
     from mas.library.standard.plugins.engine_tools.subagent_spawner import SubagentSpawner
 
     template = SimpleNamespace(manifest={}, path=Path("/tmp/kit/t.yaml"), description="a template")
-    from mas.runtime.boundary.engine_tools import gated_engine_tool_context
+    from mas.runtime.contracts.engine_tools import gated_engine_tool_context
 
     return SubagentSpawner(
         parent_agent_id="p",
@@ -586,14 +587,14 @@ def declared(subject: EngineToolProviderSubject) -> set[str]:
     return {"starts_children"} if subject.starts_children() else set()
 
 
-def run_invariants(
-    subject: EngineToolProviderSubject, only: list[str] | None = None
-) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("engine_tool_provider", declared(subject)))
+KIT = Kit(INVARIANTS, "engine_tool_provider", declared)
+run_invariants = KIT.run
 
 
-class EngineToolProviderConformance:
+class EngineToolProviderConformance(Conformance):
     """Pytest mixin: subclass it, override ``make_plugin``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_name: str | None = None
     calls: list[tuple[str, dict[str, Any]]] = []  # noqa: RUF012
@@ -628,14 +629,3 @@ class EngineToolProviderConformance:
             self.reached if type(self).reached is not EngineToolProviderConformance.reached else None,
             self.make_hanging if type(self).make_hanging is not EngineToolProviderConformance.make_hanging else None,
         )
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("engine_tool_provider", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

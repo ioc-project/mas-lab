@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from mas.library.standard.lib.comm.delegation_api import LINK_USES
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.message import message_envelope
@@ -16,9 +17,9 @@ from mas.library.standard.lib.comm.receive_host import Paused, ReceiveHost, trac
 from mas.library.standard.lib.comm.turn_end import END_HEADER, check_end, current_turn_id, note_end
 from mas.library.standard.lib.stack.trace import child_traceparent
 from mas.library.standard.plugins.receive_api.inbox import Inbox
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, inbound_send
-from mas.runtime.boundary.send_api import AddressView, build_send_api
-from mas.runtime.boundary.turn_end import EndCall, TurnContext, TurnEnd, TurnEndError, build_turn_end
+from mas.runtime.contracts.agent_comm import AgentCommError, inbound_send
+from mas.runtime.contracts.send_api import AddressView, build_send_api
+from mas.runtime.contracts.turn_end import EndCall, TurnContext, TurnEnd, TurnEndError, build_turn_end
 
 SESSION = "s1"
 STATE = ("turn_no", "routed", "settled", "rounds", "elapsed")  # the turn counters of the inbox checkpoint
@@ -472,6 +473,8 @@ def test_a_view_that_does_not_fit_is_refused(reach: dict, needle: str) -> None:
 
 class _Link:
     """A link that records the sends the send API makes: (recipient, text, intent, message id)."""
+
+    USES = LINK_USES
 
     HONOURED_SEND_INTENTS = frozenset({"task", "inform", "publish"})
 

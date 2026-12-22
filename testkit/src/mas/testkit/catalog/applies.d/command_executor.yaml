@@ -1,0 +1,4 @@
+features:
+  failing: "a scenario in which the engine it calls raises (an executor of calls: it must answer the failure as a value)"
+requires:
+  CX-07: failing

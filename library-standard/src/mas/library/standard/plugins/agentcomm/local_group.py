@@ -37,10 +37,10 @@ from mas.library.standard.lib.comm.receive_host import SEEN_LIMIT, bind_host_loo
 from mas.library.standard.lib.comm.send_context import align_send
 from mas.library.standard.lib.stack.layer import ChainMember
 from mas.runtime.aio import acall
-from mas.runtime.boundary.agentcomm.carried import UNSUPPORTED, CarriedRefusal, Offer, Profile, Receiver
-from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext
-from mas.runtime.boundary.control.contract import ControlContract
-from mas.runtime.boundary.receive_api import Envelope, InboxHost
+from mas.runtime.contracts.agent_comm import AgentCommContract, AgentCommError, SendContext
+from mas.runtime.contracts.carried import UNSUPPORTED, CarriedRefusal, Offer, Profile, Receiver
+from mas.runtime.contracts.control import ControlContract
+from mas.runtime.contracts.receive_api import Envelope, InboxHost
 from mas.runtime.state.fields import PluginState, Stateful, state_field
 from mas.runtime.state.registry import plugin_map_name
 
@@ -593,12 +593,6 @@ class LocalGroupAgentComm(LocalLinkBase, ChainMember, AgentCommContract, Statefu
                     context_id=str(envelope.get("context_id") or ""),
                 )
         raise AgentCommError(f"no handler for {self.name}")
-
-    def member_channels(self) -> list[str]:
-        """Names of the channels this link is a member of."""
-        return sorted(
-            state.name for state in self.fabric.channels.values() if self.name in state.members and not state.closed
-        )
 
     def create_channel(self, name: str, members: list[str], options: dict[str, Any] | None = None) -> str:
         self._require_live()

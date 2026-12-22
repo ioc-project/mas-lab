@@ -107,7 +107,7 @@ def test_every_external_input_has_one_owner_a_plugin_api_or_the_host() -> None:
 
 
 def test_an_input_nobody_owns_or_a_host_input_a_plugin_could_reach_is_reported(monkeypatch) -> None:
-    from mas.runtime.boundary import apis
+    from mas.runtime.contracts import apis
 
     monkeypatch.setitem(apis.HOST_ONLY, "the clock", (*apis.HOST_ONLY["the clock"], "timer_inbox.arm_a"))
     assert any("timer_inbox.arm_a" in p and "only the host may feed" in p for p in HOST.api_problems(TABLES))

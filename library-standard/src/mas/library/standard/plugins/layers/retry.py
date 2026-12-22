@@ -9,8 +9,8 @@ from typing import Any
 
 from mas.library.standard.lib.retry import RetryPolicy, acall_with_retry
 from mas.library.standard.lib.stack.call import LayerLifecycle
-from mas.runtime.engine.ainvoke import ainvoke_call, apreview_call
-from mas.runtime.engine.call_kinds import call_kind_matches, op_kind
+from mas.runtime.contracts.engine import ainvoke_call, apreview_call
+from mas.runtime.layers.call_kinds import call_kind_matches, op_kind
 from mas.runtime.layers.target import call_is_idempotent, call_target, classifier_for
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
@@ -44,17 +44,8 @@ class RetryLayer(LayerLifecycle):
     middleware_id: str = "retry"
 
     @classmethod
-    def wrap(
-        cls,
-        inner: Any,
-        params: dict[str, Any] | None = None,
-        *,
-        call_kinds: tuple[str, ...] | None = None,
-    ) -> "RetryLayer":
-        wrapped = cls(inner=inner, policy=_policy_for(params, call_kinds), tool_policy=_tool_policy_for(params))
-        if call_kinds is not None:
-            wrapped.call_kinds = call_kinds
-        return wrapped
+    def build(cls, inner: Any, params: dict[str, Any] | None, call_kinds: tuple[str, ...] | None) -> "RetryLayer":
+        return cls(inner=inner, policy=_policy_for(params, call_kinds), tool_policy=_tool_policy_for(params))
 
     async def aexchange_preview(self, op: str, *, correlation_id: int = 0) -> str:
         head = await apreview_call(self.inner, op, correlation_id=correlation_id)

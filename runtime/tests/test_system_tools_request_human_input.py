@@ -10,10 +10,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from mas.library.standard.lib.hitl.pending import get_hitl_resolver_registry
 from mas.library.standard.plugins.hitl.contracts import AutoResolveHitlContract
 from mas.library.standard.plugins.system_tools.request_human_input import RequestHumanInputTool
-from mas.runtime.boundary.hitl.registry import get_hitl_resolver_registry
-from mas.runtime.engine.manifest_tool_provider import build_manifest_tool_provider
+from mas.runtime.registry.tool_servers import build_manifest_tool_provider
 
 
 @dataclass
@@ -47,7 +47,7 @@ def empty_tool_tree(tmp_path: Path) -> Path:
 
 def test_input_schema_defaults_timeout_to_none():
     """No timeout argument -> RequestHitlSignal.timeout is None (block forever)."""
-    from mas.runtime.system_tools.signal import RequestHitlSignal
+    from mas.runtime.system_plugins.signals import RequestHitlSignal
 
     tool = RequestHumanInputTool()
     with pytest.raises(RequestHitlSignal) as exc_info:
@@ -216,7 +216,7 @@ def test_manifest_params_configure_max_question_length(empty_tool_tree: Path):
     # A question that would fail the default 2000-char cap must pass under the
     # manifest-configured 8000-char cap (issue #65 follow-up: a more verbose
     # model's output shouldn't fail validation just because the default is small).
-    from mas.runtime.system_tools.signal import RequestHitlSignal
+    from mas.runtime.system_plugins.signals import RequestHitlSignal
 
     long_question = "x" * 3000
     with pytest.raises(RequestHitlSignal):

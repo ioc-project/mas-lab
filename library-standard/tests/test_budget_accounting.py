@@ -14,10 +14,10 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
 from mas.library.standard.plugins.governance.budget import BudgetPlugin
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain, admission_refusal
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.llm_live import LiveLlmEngine
+from mas.runtime.edge.gov_chain import GovernancePluginChain, admission_refusal
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.spec.gov import build_kernel_config, parse_gov_spec
 from mas.runtime.state.accounting import ACCOUNTING_MAP, SEEN_WINDOW, Accounting

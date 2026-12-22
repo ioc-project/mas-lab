@@ -107,7 +107,7 @@ The harness finds tools and skills next to the manifest first, then in the stand
 
 A flavour (`kind: Flavour`) links the agents to the infra; the shipped ones live in `library-standard`.
 Select one with `--flavour NAME` or `--flavour PATH`. `local` is the bundled name and the default.
-`local` runs agents in-process and resolves tools without servers. Native `events.jsonl` is recorded by default; `--no-events` turns it off. Leftover Flavour `observability` is unread.
+`local` runs agents in-process and resolves tools without servers. Native `events.jsonl` is recorded by default. Leftover Flavour `observability` is unread.
 
 The `llm_cache` middleware records and replays LLM answers without calling the provider ([llm-cache.md](../../manifests/llm-cache.md)).
 
@@ -367,8 +367,7 @@ See [Open standards → A2A](../../standards/a2a.md) for the full walkthrough.
 ## Step 7 — Inspecting the trace
 
 `events.jsonl` is the machine-readable trace: one JSON event per line. Native events are
-recorded by default; `--no-events` turns that off; `--events-file` sets the path (default
-`traces/events.jsonl`). Leftover Flavour `observability` is unread.
+recorded by default, at `traces/events.jsonl` in the run directory (`--run-dir` chooses it). Leftover Flavour `observability` is unread.
 
 ### Which log do I need?
 
@@ -378,7 +377,7 @@ Three switches, three audiences. The outputs below come from a local stub model,
 | --- | --- | --- |
 | `--trace` (here set by `config.yaml`) | stderr | See each hop: `USER -> AGENT -> LLM -> TOOL`. |
 | `-v` / `-vv` (before the subcommand) | stdout and stderr | `-v`: `You:` / `Agent:` labels. `-vv`: session lines and engine payloads. |
-| `--events` | `events.jsonl` | Keep a machine-readable record for analysis. |
+| `--run-dir DIR` | `DIR/traces/events.jsonl` | Keep a machine-readable record for analysis. |
 
 `-v` is a global flag, so it goes before the subcommand: write `mas-ctl -vv chat ...`, not `mas-ctl chat -vv ...`.
 With the trace on, `-vv` adds the endpoint and session lines before the exchange log:
@@ -398,12 +397,11 @@ Without `--trace` (a directory with no `config.yaml`), `-v` instead prints a mul
 The tool call makes the trace show a full ReAct loop: LLM, tool, LLM.
 
 ```bash
-mkdir -p output
 mas-ctl chat agent.yaml -o overlays/tools.yaml \
   -q "What is 15 * 23?" \
-  --events --events-file output/events.jsonl
+  --run-dir output
 
-head -5 output/events.jsonl
+head -5 output/traces/events.jsonl
 ```
 
 ```json

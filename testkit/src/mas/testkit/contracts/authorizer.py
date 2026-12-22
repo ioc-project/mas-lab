@@ -31,9 +31,8 @@ from typing import Any
 from unittest import mock
 
 import jsonschema
-import pytest
 from mas.library.standard.lib.authorize import AuthorizeError, Authorizer, Context, Decision
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry, params_valid, refuses_unknown_param
 
 INVARIANTS, invariant = make_registry()
 
@@ -150,10 +149,6 @@ class AuthorizerSubject:
         return asyncio.run(plugin.decide(subject, claims))
 
 
-def _valid(schema: dict[str, Any], params: dict[str, Any]) -> bool:
-    return jsonschema.Draft7Validator(schema).is_valid(params)
-
-
 CLAIMS: list[dict[str, Any]] = [
     {},
     {"human": STRANGER},
@@ -182,14 +177,13 @@ def _declares(s: AuthorizerSubject) -> None:
 def _examples(s: AuthorizerSubject) -> None:
     schema = s.schema()
     for params in s.examples():
-        assert _valid(schema, params), f"the example {params} is refused by its PARAMS_SCHEMA"
+        assert params_valid(schema, params), f"the example {params} is refused by its PARAMS_SCHEMA"
         s.build(params)
 
 
-@invariant("AZ-03", "The schema refuses a parameter the provider does not read, so a misspelled one is never ignored.")
-def _unknown_param(s: AuthorizerSubject) -> None:
-    for params in s.examples():
-        assert not _valid(s.schema(), {**params, "__nope__": 1}), "PARAMS_SCHEMA accepts a parameter nothing reads"
+invariant("AZ-03", "The schema refuses a parameter the provider does not read, so a misspelled one is never ignored.")(
+    refuses_unknown_param
+)
 
 
 @invariant(
@@ -342,12 +336,14 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> AuthorizerSubject:
     return AuthorizerSubject(lambda: cls, plugin_name, params or None)
 
 
-def run_invariants(subject: AuthorizerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("authorizer", declared(subject)))
+KIT = Kit(INVARIANTS, "authorizer", declared)
+run_invariants = KIT.run
 
 
-class AuthorizerConformance:
+class AuthorizerConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -356,13 +352,3 @@ class AuthorizerConformance:
         assert self.plugin_class is not None, "set plugin_class"
         cls = self.plugin_class
         return AuthorizerSubject(lambda: cls, self.plugin_name or getattr(cls, "provider", cls.__name__))
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        if why := Applies("authorizer", declared(self._subject())).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

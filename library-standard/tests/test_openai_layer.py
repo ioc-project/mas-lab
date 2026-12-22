@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 from mas.library.standard.plugins.llm.openai import OpenAILLMProvider
-from mas.runtime.engine.infra_pipeline import PROVIDER_CALL
+from mas.runtime.layers.call import CALL, Call, announce
 
 _BODY = {"choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}
 
@@ -85,12 +85,12 @@ def test_the_openai_layer_answers_the_chat_in_flight(monkeypatch: pytest.MonkeyP
     transport = _Transport()
     provider = _provider(transport, monkeypatch)
     payload = {"model": "m", "messages": [{"role": "user", "content": "q"}]}
-    token = PROVIDER_CALL.set(payload)
+    token = announce(Call("llm", payload))
     try:
         ret = asyncio.run(provider.ainvoke(_io()))
         assert payload["_result"]["content"] == "ok" and '"content": "ok"' in ret.text
     finally:
-        PROVIDER_CALL.reset(token)
+        CALL.reset(token)
 
 
 def test_structured_response_format_sets_parsed(monkeypatch: pytest.MonkeyPatch) -> None:

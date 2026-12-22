@@ -6,15 +6,25 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from mas.runtime.driver.driver import _engine_invoke_record, engine_manifest, engine_model_id
-from mas.runtime.engine.exchange_preview import ExchangeSnapshot
+from mas.runtime.contracts.engine import describe_call
+from mas.runtime.driver.driver import engine_manifest, engine_model_id
+from mas.runtime.driver.executors.calls import request_record
+from mas.runtime.driver.obs_tap import ExchangeSnapshot
 from mas.runtime.schema.egress import InvokeEngineIo
 
 
+def _world(engine, q):
+    return SimpleNamespace(kernel=SimpleNamespace(q=q), engine=engine, agent_id="qa", ctx=None)
+
+
 class _SnapshotEngine:
+    capabilities = frozenset({"llm"})
     model = "gpt-4o"
 
-    def exchange_snapshot(self, op: str, *, correlation_id: int = 0) -> ExchangeSnapshot:
+    def describe(self):
+        return describe_call(model=self.model)
+
+    async def aexchange_snapshot(self, op: str, *, correlation_id: int = 0) -> ExchangeSnapshot:
         assert op == "LLM_CALL"
         return ExchangeSnapshot(
             messages=[
@@ -27,14 +37,10 @@ class _SnapshotEngine:
 
 async def test_llm_request_record_keeps_messages_not_pretty_print():
     q = SimpleNamespace(pending_tools_by_cid={}, pending_tool_name="", pending_tool_args={})
-    rec, tracked = await _engine_invoke_record(
+    rec, tracked = await request_record(
+        _world(_SnapshotEngine(), q),
         InvokeEngineIo(correlation_id=1, op="LLM_CALL"),
-        engine=_SnapshotEngine(),
-        q=q,
-        agent_id="qa",
-        ts_mono=0.0,
-        ts_wall="",
-        engine_raw="",
+        "",
     )
     assert rec.kind == "llm_request"
     assert tracked == ""
@@ -53,14 +59,10 @@ async def test_tool_call_record_keeps_name_and_arguments():
         pending_tool_name="",
         pending_tool_args={},
     )
-    rec, tracked = await _engine_invoke_record(
+    rec, tracked = await request_record(
+        _world(None, q),
         InvokeEngineIo(correlation_id=2, op="TOOL_CALL"),
-        engine=None,
-        q=q,
-        agent_id="qa",
-        ts_mono=0.0,
-        ts_wall="",
-        engine_raw="",
+        "",
     )
     assert rec.kind == "tool_call"
     assert tracked == "web-search"
@@ -78,14 +80,10 @@ async def test_tool_call_does_not_infer_skill_from_name():
         pending_tool_name="",
         pending_tool_args={},
     )
-    rec, tracked = await _engine_invoke_record(
+    rec, tracked = await request_record(
+        _world(None, q),
         InvokeEngineIo(correlation_id=3, op="TOOL_CALL"),
-        engine=None,
-        q=q,
-        agent_id="qa",
-        ts_mono=0.0,
-        ts_wall="",
-        engine_raw="",
+        "",
     )
     assert tracked == "activate_skill"
     assert rec.tool_name == "activate_skill"
@@ -114,14 +112,10 @@ async def test_tool_call_binds_advertised_semantics():
             }
         ]
     )
-    rec, tracked = await _engine_invoke_record(
+    rec, tracked = await request_record(
+        _world(engine, q),
         InvokeEngineIo(correlation_id=4, op="TOOL_CALL"),
-        engine=engine,
-        q=q,
-        agent_id="qa",
-        ts_mono=0.0,
-        ts_wall="",
-        engine_raw="",
+        "",
     )
     assert tracked == "activate_skill"
     assert rec.semantics == {
@@ -131,37 +125,15 @@ async def test_tool_call_binds_advertised_semantics():
     }
 
 
-def test_engine_model_id_unwraps_inner():
-    inner = SimpleNamespace(model="gpt-4o", inner=None)
-    outer = SimpleNamespace(model="", inner=inner)
-    assert engine_model_id(outer) == "gpt-4o"
+def test_engine_model_id_is_what_an_llm_engine_describes():
+    llm = SimpleNamespace(capabilities=frozenset({"llm"}), describe=lambda: describe_call(model=" gpt-4o "))
+    assert engine_model_id(llm) == "gpt-4o"
     assert engine_model_id(None) == ""
     assert engine_model_id(SimpleNamespace()) == ""
+    assert engine_model_id(SimpleNamespace(model="gpt-4o")) == ""  # it declares nothing, so nothing is read
 
 
-def test_engine_model_id_unwraps_getattr_forwarding_wrapper():
-    class Wrapper:
-        def __init__(self, inner: object) -> None:
-            self.inner = inner
-
-        def __getattr__(self, name: str) -> object:
-            return getattr(self.inner, name)
-
-    wrapped = Wrapper(SimpleNamespace(model="gpt-4o"))
-    assert engine_model_id(wrapped) == "gpt-4o"
-
-
-def test_engine_model_id_does_not_follow_mock_inner_forever():
-    from unittest.mock import MagicMock
-
-    engine = MagicMock()
-    assert engine_model_id(engine) == ""
-    # getattr() on MagicMock would have created these children.
-    assert "inner" not in engine._mock_children
-    assert "model" not in engine._mock_children
-
-
-def test_engine_model_id_mock_does_not_grow_with_repeated_calls():
+def test_engine_model_id_does_not_probe_a_mock():
     from unittest.mock import MagicMock
 
     engine = MagicMock()
@@ -170,10 +142,9 @@ def test_engine_model_id_mock_does_not_grow_with_repeated_calls():
     assert engine._mock_children == {}
 
 
-def test_engine_manifest_unwraps_inner():
+def test_engine_manifest_is_what_an_llm_engine_describes():
     spec = {"spec": {"context_manager": "summarising"}}
-    inner = SimpleNamespace(manifest=spec, inner=None)
-    outer = SimpleNamespace(manifest=None, inner=inner)
-    assert engine_manifest(outer) is spec
+    llm = SimpleNamespace(capabilities=frozenset({"llm"}), describe=lambda: describe_call(manifest=spec))
+    assert engine_manifest(llm) is spec
     assert engine_manifest(None) is None
     assert engine_manifest(SimpleNamespace()) is None

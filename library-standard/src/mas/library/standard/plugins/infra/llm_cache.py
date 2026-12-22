@@ -11,15 +11,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from mas.library.standard.lib.stack.call import LayerLifecycle
-from mas.runtime.engine.ainvoke import ainvoke_call, apreview_call
-from mas.runtime.engine.call_kinds import call_kind_matches
-from mas.runtime.engine.llm_cache import (
+from mas.library.standard.lib.llm.cache import (
     load_cache,
     middleware_cache_deserialize,
     middleware_cache_serialize,
     persist_cache,
 )
+from mas.library.standard.lib.stack.call import LayerLifecycle
+from mas.runtime.contracts.engine import ainvoke_call, apreview_call
+from mas.runtime.layers.call_kinds import call_kind_matches
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
@@ -205,7 +205,7 @@ class LlmCacheMiddleware(LayerLifecycle):
             pass
 
     def _record_strict_miss(self, io: InvokeEngineIo) -> None:
-        from mas.runtime.engine.infra_pipeline import call_ctx
+        from mas.runtime.layers.pipeline import call_ctx
 
         ctx = call_ctx(self.inner)
         observability = ctx.observability if ctx is not None else None
@@ -221,7 +221,7 @@ class LlmCacheMiddleware(LayerLifecycle):
         return await apreview_call(self.inner, "LLM_CALL", correlation_id=io.correlation_id)
 
     def _lookup(self, preview: str) -> tuple[str, Any | None]:
-        from mas.runtime.engine.llm_cache import cache_route_from_engine, lookup_preview_cache
+        from mas.library.standard.lib.llm.cache import cache_route_from_engine, lookup_preview_cache
 
         model, leaf_count = cache_route_from_engine(self.inner)
         return lookup_preview_cache(self._cache, preview, model=model, leaf_count=leaf_count)

@@ -16,7 +16,7 @@ from a2a.server.events import EventQueue
 from a2a.types import Task, TaskState, TaskStatus, TaskStatusUpdateEvent
 from mas.library.standard.lib.identity.contract import ChallengeRequired, Inbound
 from mas.library.standard.lib.identity.principal import bind
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from mas.testkit.mocks.presentation_exchange import (
     META_SESSION,
     PRESENTATION_HEADER,
@@ -370,7 +370,7 @@ async def test_a2a_auth_required_is_answered_on_the_same_task() -> None:
 
 async def test_a2a_and_mcp_handshakes_publish_identity_handshake_events() -> None:
     """Kills: a session handshake that runs the scheme with no event, where the send and the challenge each have one."""
-    from mas.runtime.boundary.obs.event_stream import EventStream, reset_event_stream, set_event_stream
+    from mas.runtime.contracts.events import EventStream, reset_event_stream, set_event_stream
 
     stream, seen = EventStream(), []
     stream.subscribe(seen.append)

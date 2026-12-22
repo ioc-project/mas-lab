@@ -3,7 +3,7 @@
 import { type DragEvent } from "react";
 import { Tooltip } from "@open-ui-kit/core";
 import { useDnD } from "./DnDContext";
-import { mediumBlue, ciscoBlue, orange, magenta, violet, teal } from "./color-tokens";
+import { mediumBlue, ciscoBlue, orange, magenta, violet } from "./color-tokens";
 import type { CanvasNodeType } from "./types";
 
 const NODE_ITEMS: Array<{ type: CanvasNodeType; label: string; icon: string; color: string; tooltip?: string }> = [
@@ -12,7 +12,6 @@ const NODE_ITEMS: Array<{ type: CanvasNodeType; label: string; icon: string; col
   { type: "designPattern", label: "Design Pattern", icon: "🔄", color: mediumBlue[60] },
   { type: "tool", label: "Tools", icon: "🔧", color: orange[50] },
   { type: "promptSkills", label: "Prompt Skills", icon: "📖", color: violet[60], tooltip: "Prompt Skills are injected directly into the agent's system prompt as domain knowledge. The agent can also query them at runtime via the consult_skills tool. Use these for behavioral guidelines, formatting rules, domain expertise, and standard procedures the agent should always be aware of." },
-  { type: "contextSkills", label: "Context Skills", icon: "⚡", color: teal[60], tooltip: "Context Skills are loaded dynamically by the context manager into the agent's working context at runtime. Unlike Prompt Skills, these aren't always present — the context manager selects which ones to inject based on the current conversation. Use these for reference material, knowledge bases, or situational documents the agent should access when relevant." },
   { type: "memory", label: "Memory", icon: "💾", color: magenta[50] },
   { type: "textInput", label: "Text Input", icon: "📝", color: mediumBlue[40] },
 ];

@@ -27,7 +27,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -118,13 +118,6 @@ def check(machine: Machine, certificate_path: str | Path | None, keys: Mapping[s
 
 def certificate_path(machine: Machine, directory: str | Path) -> Path:
     return Path(directory) / f"{machine.name}.proof.json"
-
-
-def states_of(
-    machines: Iterable[Machine], directory: str | Path | None, keys: Mapping[str, str] | None = None
-) -> dict[str, Proof]:
-    """The state of each machine whose certificate would sit in ``directory`` (the built-in tables: ``specs``)."""
-    return {m.name: check(m, None if directory is None else certificate_path(m, directory), keys) for m in machines}
 
 
 def enforce(proofs: Mapping[str, Proof], require: str) -> list[str]:

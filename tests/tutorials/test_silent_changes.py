@@ -35,7 +35,7 @@ _TRIM_MANIFEST = {"spec": {"context_manager": {"type": "stack", "params": {"trim
 
 
 async def _assemble(ctx, model="m"):
-    from mas.runtime.boundary.context.assemble import assemble_llm_messages
+    from mas.runtime.contracts.context_assembly import assemble_llm_messages
 
     return await assemble_llm_messages(ctx, manifest=_TRIM_MANIFEST, resolved_model=model)
 
@@ -47,7 +47,7 @@ def _trim_warnings(caplog):
 
 
 async def test_trimming_context_warns_with_the_numbers_then_only_when_more_is_dropped(caplog):
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
 
     ctx = AutoCtxAssembler(last_user_text="now", committed_messages=_history(60))
     with caplog.at_level(logging.DEBUG):
@@ -67,8 +67,8 @@ async def test_trimming_context_warns_with_the_numbers_then_only_when_more_is_dr
 async def test_on_trim_error_fails_the_call_instead_of_dropping_history():
     import pytest
     from mas.library.standard.plugins.context.assembler import ContextTrimmedError
-    from mas.runtime.boundary.context.assemble import assemble_llm_messages
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
+    from mas.runtime.contracts.context_assembly import assemble_llm_messages
 
     strict = {
         "spec": {"context_manager": {"type": "stack", "params": {"trimmer": {"max_tokens": 4000, "on_trim": "error"}}}}
@@ -84,8 +84,8 @@ async def test_a_request_whose_newest_message_alone_does_not_fit_fails_in_every_
     """One huge message, as a tool result read from a big file gives: nothing older is left to drop."""
     import pytest
     from mas.library.standard.plugins.context.assembler import ContextTrimmedError
-    from mas.runtime.boundary.context.assemble import assemble_llm_messages
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
+    from mas.runtime.contracts.context_assembly import assemble_llm_messages
 
     huge = "x" * 100_000  # about 25,000 tokens against a 4,000-token window
     strict = {
@@ -114,8 +114,8 @@ def _big_tool_history() -> list[dict[str, Any]]:
 async def test_a_tool_result_that_cannot_fit_fails_the_call_in_every_mode():
     import pytest
     from mas.library.standard.plugins.context.assembler import ContextTrimmedError
-    from mas.runtime.boundary.context.assemble import assemble_llm_messages
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
+    from mas.runtime.contracts.context_assembly import assemble_llm_messages
 
     for params in (
         {"max_tokens": 4000},
@@ -132,7 +132,7 @@ async def test_a_tool_result_that_cannot_fit_fails_the_call_in_every_mode():
 
 
 async def test_the_trim_is_recorded_with_the_context_event_and_not_kept_when_nothing_drops():
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
 
     ctx = AutoCtxAssembler(last_user_text="now", committed_messages=_history(60))
     await _assemble(ctx)
@@ -146,7 +146,7 @@ async def test_the_trim_is_recorded_with_the_context_event_and_not_kept_when_not
 
 async def test_the_budget_is_divided_by_the_models_token_scale():
     """Tokens of this model are twice the estimate: the same history no longer fits and the report says why."""
-    from mas.runtime.driver.mocks import AutoCtxAssembler
+    from mas.library.standard.plugins.context.host import AutoCtxAssembler
 
     ctx = AutoCtxAssembler(last_user_text="now", committed_messages=_history(6))
     await _assemble(ctx)
@@ -212,8 +212,8 @@ def test_when_the_last_of_several_tool_calls_is_cut_none_runs(tmp_path):
 async def _cut_reply(action):
     from types import SimpleNamespace
 
-    from mas.runtime.engine.llm_live import LiveLlmEngine
-    from mas.runtime.engine.llm_output_limits import OutputLimits, TruncationPolicy
+    from mas.library.standard.lib.llm.output_limits import OutputLimits, TruncationPolicy
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
 
     async def chat(messages, **_):
         return {"role": "assistant", "finish_reason": "length", "tool_calls": [{"id": "c"}], "usage": {}}
@@ -229,7 +229,7 @@ async def _cut_reply(action):
 
 async def test_the_cut_call_error_says_what_to_do_for_the_policy_in_force():
     import pytest
-    from mas.runtime.engine.llm_live import TruncatedCompletionError
+    from mas.library.standard.plugins.engine.live import TruncatedCompletionError
 
     for action, hint in (("warn", "set on_truncation: escalate"), ("error", "set on_truncation: escalate")):
         with pytest.raises(TruncatedCompletionError, match=hint):
@@ -260,7 +260,7 @@ async def test_a_message_cap_that_drops_history_warns_once_per_agent_session(cap
 def test_the_provider_token_count_corrects_the_estimate_per_model():
     from types import SimpleNamespace
 
-    from mas.runtime.engine.llm_live import LiveLlmEngine
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
 
     ctx = SimpleNamespace(token_scales={})
     engine = SimpleNamespace(ctx=ctx, model="m")
@@ -277,7 +277,7 @@ def test_the_provider_token_count_corrects_the_estimate_per_model():
 def test_a_provider_overflow_error_raises_the_token_scale_for_the_next_assembly():
     from types import SimpleNamespace
 
-    from mas.runtime.engine.llm_live import LiveLlmEngine
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
 
     ctx = SimpleNamespace(token_scales={})
     engine = SimpleNamespace(ctx=ctx, model="m")
@@ -293,7 +293,7 @@ def test_a_provider_overflow_error_raises_the_token_scale_for_the_next_assembly(
 def test_on_provider_overflow_fail_turns_the_retry_off():
     from types import SimpleNamespace
 
-    from mas.runtime.engine.llm_live import LiveLlmEngine
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
 
     def mode(manifest):
         return LiveLlmEngine._retries_on_overflow(SimpleNamespace(manifest=manifest))

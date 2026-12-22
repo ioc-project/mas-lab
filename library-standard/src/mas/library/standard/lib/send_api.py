@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Base class of the send APIs shipped in this library. The contract is ``mas.runtime.boundary.send_api``."""
+"""Base class of the send APIs shipped in this library. The contract is ``mas.runtime.contracts.send_api``."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Any, ClassVar
 
-from mas.runtime.boundary.send_api import AddressView, Call, SendApiError
+from mas.runtime.contracts.send_api import AddressView, Call, SendApiError
 
 _COMMON = frozenset({"peers", "groups"})
 

@@ -7,16 +7,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from mas.runtime.boundary.gov.error_recovery import (
+from mas.library.standard.lib.governance.error_recovery import (
     ErrorRecoveryAction,
     ErrorRecoveryDecision,
     IngressErrorContext,
-    map_recovery_to_governance,
+    ingress_decision,
 )
-from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision, IngressIntentView
+from mas.runtime.contracts.governance import IngressGovDecision, IngressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.reliability.classes import FailureClass
+from mas.runtime.reliability.tables import step
 
 PLUGIN_ID = "retry_on_error"
 _GOV_ACTIONS = frozenset({"allow", "retry", "block", "skip"})
@@ -55,9 +56,7 @@ class ErrorPolicy:
                 continue
             value = str(raw[key]).strip().lower()
             if value not in _GOV_ACTIONS:
-                raise SpecBindingError(
-                    f"{field_name}.{key} must be one of {sorted(_GOV_ACTIONS)}, got {raw[key]!r}"
-                )
+                raise SpecBindingError(f"{field_name}.{key} must be one of {sorted(_GOV_ACTIONS)}, got {raw[key]!r}")
             kwargs[key] = value
         return cls(**kwargs)
 
@@ -74,11 +73,7 @@ class RetryOnErrorPlugin:
     plugin_id = "retry_on_error@v1"
 
     def __init__(self, error_policy: dict | ErrorPolicy | None = None, **_raw: object) -> None:
-        self._policy = (
-            error_policy
-            if isinstance(error_policy, ErrorPolicy)
-            else ErrorPolicy.from_mapping(error_policy)
-        )
+        self._policy = error_policy if isinstance(error_policy, ErrorPolicy) else ErrorPolicy.from_mapping(error_policy)
 
     def evaluate_egress(self, intent, *, config: KernelConfig):
         return GovDecision.ALLOW, PLUGIN_ID, "retry_on_error classifies ingress, not egress"
@@ -88,17 +83,13 @@ class RetryOnErrorPlugin:
             klass = (
                 FailureClass(ctx.failure_class)
                 if ctx.failure_class
-                else (
-                    FailureClass.APPLICATION
-                    if ctx.response_kind != "ERROR"
-                    else FailureClass.FATAL
-                )
+                else (FailureClass.APPLICATION if ctx.response_kind != "ERROR" else FailureClass.FATAL)
             )
         except ValueError:
             klass = FailureClass.FATAL
         action = self._policy.action_for(klass)
-        if action == "retry" and ctx.retry_count >= ctx.max_retries:
-            action = "allow"
+        if action == "retry":
+            action = step("recovery", "idle", "policy_retry", ctx.max_retries - ctx.retry_count, 0, 0)[1]
         mapped = {
             "allow": ErrorRecoveryAction.ALLOW,
             "retry": ErrorRecoveryAction.RETRY,
@@ -112,24 +103,5 @@ class RetryOnErrorPlugin:
             message=f"error_policy.{klass.value}={self._policy.action_for(klass)}",
         )
 
-    def evaluate_ingress(
-        self, intent: IngressIntentView, *, config: KernelConfig
-    ) -> IngressGovDecision:
-        decision = self.decide(
-            IngressErrorContext(
-                response_kind=intent.response_kind,
-                error_text=intent.error_text,
-                retry_count=intent.retry_count,
-                max_retries=intent.max_retries,
-                profile=intent.profile,
-                failure_class=intent.failure_class,
-                failure_code=intent.failure_code,
-            )
-        )
-        return IngressGovDecision(
-            action=map_recovery_to_governance(decision),
-            boundary_code=decision.boundary_code,
-            message=decision.message,
-            recoverable=decision.recoverable,
-            chain=decision.chain,
-        )
+    def evaluate_ingress(self, intent: IngressIntentView, *, config: KernelConfig) -> IngressGovDecision:
+        return ingress_decision(self, intent)

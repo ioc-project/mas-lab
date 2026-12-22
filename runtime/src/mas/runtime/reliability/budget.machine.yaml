@@ -1,0 +1,33 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# Whether one more call is over a ceiling, and which one comes first.
+#
+# The table reads no clock and no ledger. The host gives each question the numbers it read: the seconds the session has
+# run (``elapsed``) against ``session_cap``, the tokens used against ``tokens_cap``, the calls of this kind against
+# ``calls_cap``, the cost spent against ``cost_cap`` and how many calls had no known price (``unpriced``, given only
+# when a cost ceiling is set). A ceiling nobody set is no limit (the host gives infinity). The first ceiling that is
+# reached is the answer, in this order: ``session``, ``tokens``, ``unpriced`` (a cost ceiling that cannot be checked),
+# ``cost``, ``calls``; ``ok`` when none is. The host words the refusal; the count of calls is the kernel's accounting.
+schema: machine/v1
+name: budget
+doc: "Whether one more call is over a ceiling, and which one comes first."
+params: ["elapsed", "session_cap", "tokens", "tokens_cap", "unpriced", "cost", "cost_cap", "calls", "calls_cap"]
+external:
+  "the budget plugin": [admit]
+vars:
+  phase: {domain: ["idle"], init: "idle"}
+observe: ["phase"]
+inputs:
+  admit: {doc: "one more LLM or tool call is about to go out"}
+rules:
+  - input: admit
+    out: "'session' if elapsed >= session_cap else 'tokens' if tokens >= tokens_cap else 'unpriced' if unpriced > 0 else 'cost' if cost >= cost_cap else 'calls' if calls >= calls_cap else 'ok'"
+properties:
+  a_budget_decides_nothing_by_itself:
+    kind: invariant
+    expr: "phase == 'idle'"
+    doc: "the table keeps no state: the same numbers give the same answer"
+  an_answer_is_a_ceiling_or_ok:
+    kind: transition
+    expr: "out == 'session' or out == 'tokens' or out == 'unpriced' or out == 'cost' or out == 'calls' or out == 'ok'"
+    doc: "the answer names one ceiling or none"

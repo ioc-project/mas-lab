@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from fake_openai import FakeOpenAI, text
-from mas.runtime.registry.llm_provider_registry import llm_providers_from_manifest
+from mas.library.standard.lib.llm.providers import llm_providers_from_manifest
 from secret_fakes import bound_secrets
 
 

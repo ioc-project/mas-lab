@@ -102,7 +102,7 @@ The temperature a spec sets is sent on every model call. `mas-ctl compile` write
 ### Measure a run
 
 ```bash
-mas-ctl chat agent.yaml --events -q "hello"                      # writes traces/events.jsonl
+mas-ctl chat agent.yaml --run-dir runs/hello -q "hello"         # writes runs/hello/traces/events.jsonl
 mas-ctl trace dump traces/events.jsonl                           # plain JSON lines, pipe to jq
 mas-lab telemetry show traces/events.jsonl --filter tool_call    # summary of the log
 ```

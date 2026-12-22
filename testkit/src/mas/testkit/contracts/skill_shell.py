@@ -28,9 +28,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
 from mas.testkit.contracts import skill_world as w
-from mas.testkit.contracts.base import make_registry, run_all
+from mas.testkit.contracts.base import Kit, PluginConformance, make_registry, pid_alive
 
 INVARIANTS, invariant = make_registry()
 
@@ -46,9 +45,10 @@ class SkillShellSubject:
 
 def context(root: Path, session: str = "s1") -> SimpleNamespace:
     from agentskills import Discovery
+    from mas.runtime.contracts.session_handles import SessionHandles
 
     registry = Discovery(manifest_skills=list(w.DECLARED), base_dir=root, client_name="kit").discover()
-    return SimpleNamespace(skill_registry=registry, session_id=session, agent_id="kit-agent")
+    return SimpleNamespace(handles=SessionHandles(skill_registry=registry, session_id=session, agent_id="kit-agent"))
 
 
 def _run(p: Any, ctx: Any, **arguments: Any) -> Any:
@@ -309,16 +309,6 @@ def _output_bounded(s: SkillShellSubject) -> None:
             assert size <= limit, f"a script that printed 16 MiB on {stream} had {size} characters in the answer"
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
 @invariant("KS-13", "When a script is stopped at its timeout, the processes it started are stopped with it.")
 def _tree_reaped(s: SkillShellSubject) -> None:
     w.host_environment()
@@ -340,35 +330,21 @@ def _tree_reaped(s: SkillShellSubject) -> None:
             assert pidfile.is_file(), "the script did not get to start its child"
             pid = int(pidfile.read_text())
             deadline = time.monotonic() + 3
-            while _alive(pid) and time.monotonic() < deadline:
+            while pid_alive(pid) and time.monotonic() < deadline:
                 time.sleep(0.1)
-            assert not _alive(pid), f"the process {pid} started by a script stopped at its timeout is still running"
+            assert not pid_alive(pid), f"the process {pid} started by a script stopped at its timeout is still running"
         finally:
-            if pid and _alive(pid):
+            if pid and pid_alive(pid):
                 os.kill(pid, signal.SIGKILL)
 
 
-def run_invariants(subject: SkillShellSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+KIT = Kit(INVARIANTS)
+run_invariants = KIT.run
 
 
-class SkillShellConformance:
+class SkillShellConformance(PluginConformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
 
-    plugin_class: type | None = None
-    plugin_name: str | None = None
+    kit = KIT
 
-    def make_plugin(self):
-        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
-        return self.plugin_class()
-
-    def _subject(self) -> SkillShellSubject:
-        return SkillShellSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+    subject_type = SkillShellSubject

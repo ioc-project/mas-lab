@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from mas.library.standard.lib.observability.native.envelope import CONTRACT_SUMMAND, stamp_envelope_fields
 from mas.library.standard.lib.observability.native.transform import EventTransform, TransformContext
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.contracts.observability import TransitionEvent
 
 if TYPE_CHECKING:
     from mas.runtime.schema.observability import ObservabilityEvent

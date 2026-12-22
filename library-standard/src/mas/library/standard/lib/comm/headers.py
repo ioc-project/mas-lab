@@ -20,7 +20,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, register_ambient_traceparent
+from mas.runtime.contracts.agent_comm import AgentCommError, register_ambient_traceparent
 
 MAX_HEADER_COUNT = 32
 MAX_HEADER_NAME = 128
@@ -114,10 +114,6 @@ register_ambient_traceparent(lambda: (_headers.get() or {}).get("traceparent", "
 def _set_validated(headers: Mapping[str, str]) -> Token[dict[str, str] | None]:
     """Store an already-validated mapping. Not a public bypass."""
     return _headers.set(dict(headers))
-
-
-def set_headers(headers: Mapping[str, str]) -> Token[dict[str, str] | None]:
-    return _set_validated(validate_headers(headers))
 
 
 def reset_headers(token: Token[dict[str, str] | None]) -> None:

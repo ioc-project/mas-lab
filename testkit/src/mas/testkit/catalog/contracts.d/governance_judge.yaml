@@ -1,0 +1,21 @@
+spec:
+  kinds:
+    governance_judge:
+      category: governance_judge
+      resource: the one door to governance that the kernel asks about a call, a return, an approval and a ceiling
+      contract: mas.runtime.contracts.governance_judge:GovernanceJudge
+      machine: function
+      slots: []
+      plugins: [chain]
+      checks: governance_judge
+      kit: {module: governance_judge, subject: GovernanceJudgeSubject, kernel: [contracts/governance.py, edge/gov_chain.py, driver/executors/gov.py, machines/policy_gov.py, contracts/governance_judge.py, kernel/config.py, kernel/coupling.py]}
+      properties:
+        - {id: deny_wins, class: safety, tier: contract, severity: high, composes: true, invariants: [JUDGE-01], statement: "A deny from any plugin is the verdict, wherever it stands in the chain and whatever the others say."}
+        - {id: strictest_first, class: safety, tier: contract, severity: high, composes: true, invariants: [JUDGE-02, JUDGE-03], statement: "With no deny the first hold is the verdict, a hold beats a LOG and a LOG beats an ALLOW."}
+        - {id: approval_covers_only_a_hold, class: safety, tier: contract, severity: high, composes: true, invariants: [JUDGE-04], statement: "A human's approval of this very call turns a HITL hold into ALLOW and nothing else: a deny, a RETRY and a MODIFY stay."}
+        - {id: empty_allows, class: safety, tier: contract, severity: medium, composes: true, invariants: [JUDGE-05], statement: "With no plugin the judge allows every call and every return, refuses no approval and holds no ceiling."}
+        - {id: fails_closed, class: resilience, tier: contract, severity: high, composes: true, invariants: [JUDGE-06, JUDGE-09], statement: "A plugin that raises, on a call or on the check of an approval, is never read as an allow: the judge raises or refuses."}
+        - {id: return_chain, class: safety, tier: contract, severity: medium, composes: true, invariants: [JUDGE-07], statement: "On an engine return the first plugin that takes it wins unless it passes it on; a HITL on a result already answered this turn is no match and the plugins after it still run."}
+        - {id: reason_audience, class: security, tier: contract, severity: medium, composes: true, invariants: [JUDGE-08], statement: "Only a verdict that says its reason is for the client is shown to the client; the reason of any other plugin stays in the governance event."}
+        - {id: ingress_hitl_declared, class: security, tier: contract, severity: medium, composes: true, invariants: [JUDGE-11], statement: "A plugin judges tool results only when its class declares the ingress_hitl capability and the spec sets hitl_on_tool_result for it; a plugin that does not declare it never does, whatever its config says."}
+        - {id: ceilings_asked, class: safety, tier: contract, severity: medium, composes: true, invariants: [JUDGE-10], statement: "A ceiling is the first one a plugin answers, and no ceiling is none."}

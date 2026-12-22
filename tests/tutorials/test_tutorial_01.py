@@ -108,7 +108,7 @@ class TestSkillsContract:
     """SKILL.md must start with YAML frontmatter; catalog lists that when-to-use text."""
 
     def test_skill_md_starts_with_yaml_frontmatter(self):
-        from mas.library.skills.lib.frontmatter import parse_skill_frontmatter
+        from agentskills.parsing import parse_skill_frontmatter
 
         skill_md = T01 / "skills" / "answer-formatting" / "SKILL.md"
         text = skill_md.read_text(encoding="utf-8")
@@ -128,7 +128,7 @@ class TestSkillsContract:
         assert "answer-formatting" in skills
 
     def test_skills_overlay_catalog_uses_frontmatter_description(self):
-        from mas.library.skills.lib.frontmatter import parse_skill_frontmatter
+        from agentskills.parsing import parse_skill_frontmatter
         from mas.library.skills.plugins.sk_catalog import SkillCatalogPlugin
 
         instance, _ = _instantiate("skills.yaml")
@@ -164,11 +164,10 @@ class TestSkillsContract:
         assert "---" not in content
 
     async def test_base_agent_does_not_expose_skill_system_tools(self):
-        from mas.runtime.boundary.context.assemble import assemble_llm_messages
-        from mas.runtime.engine.leaf import leaf_engine
+        from mas.runtime.contracts.context_assembly import assemble_llm_messages
 
         instance, _ = _instantiate()
-        leaf = leaf_engine(instance.driver.engine)
+        leaf = instance.driver.engine
         provider = getattr(leaf, "tool_provider", None)
         names = {t["name"] for t in provider.list_tools(ctx=instance.driver.ctx)} if provider is not None else set()
         assert "activate_skill" not in names
@@ -182,13 +181,12 @@ class TestSkillsContract:
 
     def test_activate_skill_is_listed_as_system_tool(self):
         from mas.ctl.session.manifest_config import engine_use_tool_loop, kernel_config_from_manifest
-        from mas.runtime.engine.leaf import leaf_engine
 
         manifest = _tutorial_agent("skills.yaml")
         kernel = kernel_config_from_manifest(manifest)
         assert engine_use_tool_loop(manifest, kernel) is True
         instance, _ = _instantiate("skills.yaml")
-        leaf = leaf_engine(instance.driver.engine)
+        leaf = instance.driver.engine
         names = {t["name"] for t in leaf.tool_provider.list_tools(ctx=instance.driver.ctx)}
         assert "activate_skill" in names
         assert "run_skill_script" not in names
@@ -389,7 +387,7 @@ class TestBuiltinTools:
     @staticmethod
     def _tutorial_tools_provider():
 
-        from mas.runtime.engine.manifest_tool_provider import build_manifest_tool_provider
+        from mas.runtime.registry.tool_servers import build_manifest_tool_provider
 
         root = Path(__file__).resolve().parents[2] / "docs/tutorials/01-building-an-agent"
         return build_manifest_tool_provider(
@@ -401,7 +399,7 @@ class TestBuiltinTools:
         )
 
     async def test_calculator_tool(self):
-        from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+        from mas.runtime.driver.executors.tool import aexecute_engine_tool
 
         provider = self._tutorial_tools_provider()
         result = await aexecute_engine_tool(
@@ -412,7 +410,7 @@ class TestBuiltinTools:
         assert result
 
     async def test_calculator_basic_arithmetic(self):
-        from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+        from mas.runtime.driver.executors.tool import aexecute_engine_tool
 
         provider = self._tutorial_tools_provider()
         result = await aexecute_engine_tool(

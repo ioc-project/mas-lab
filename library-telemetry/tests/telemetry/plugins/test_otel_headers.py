@@ -15,11 +15,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-from mas.runtime.boundary.obs.binding import ObservabilityBinding
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.contracts.observability import TransitionEvent
 from mas.runtime.secrets import SecretRefError, SecretResolver
 from mas.runtime.secrets.resolver import set_process_resolver
 from mas.runtime.secrets.transport import PlainHttpRefused
+from mas.runtime.spec.obs import ObservabilityBinding
 from secret_fakes import MemorySecretStore
 
 pytest.importorskip("opentelemetry.exporter.otlp.proto.http.trace_exporter")

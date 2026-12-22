@@ -18,7 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-from mas.runtime.boundary.agentcomm.protocol import current_context, current_session
+from mas.runtime.contracts.agent_comm import current_context, current_session
 
 DELEGATION_INTENTS = frozenset({"", "task"})
 

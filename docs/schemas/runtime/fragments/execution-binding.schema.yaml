@@ -51,7 +51,7 @@ properties:
     type: boolean
     description: >
       Stream the LLM response over SSE instead of waiting for the full
-      completion, forwarding content deltas to ctx.on_stream_chunk as they
+      completion, forwarding content deltas to ctx.handles.on_stream_chunk as they
       arrive. Default: false.
   timeout:
     type: number

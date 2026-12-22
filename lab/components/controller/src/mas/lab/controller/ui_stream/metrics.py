@@ -65,7 +65,7 @@ def _family_dotted(metric_id: str) -> str | None:
     for family in ("outcome", "stateful"):
         prefix = family + "_"
         if metric_id.startswith(prefix) and len(metric_id) > len(prefix):
-            return f"{family}.{metric_id[len(prefix):]}"
+            return f"{family}.{metric_id[len(prefix) :]}"
     return None
 
 
@@ -80,7 +80,8 @@ def _alias_eval_keys(out: dict[str, float | int]) -> dict[str, float | int]:
         if leaf.startswith("challenge_"):
             aliased.setdefault(leaf, value)
         if (
-            key.startswith("scored.") or key.startswith("session.")
+            key.startswith("scored.")
+            or key.startswith("session.")
             or leaf.startswith("challenge_")
             or leaf.startswith("outcome_")
             or leaf.startswith("stateful_")
@@ -89,7 +90,9 @@ def _alias_eval_keys(out: dict[str, float | int]) -> dict[str, float | int]:
     return aliased
 
 
-def flatten_metric_tree(value: Any, prefix: str = "", out: dict[str, float | int] | None = None) -> dict[str, float | int]:
+def flatten_metric_tree(
+    value: Any, prefix: str = "", out: dict[str, float | int] | None = None
+) -> dict[str, float | int]:
     """Lift nested numeric/bool leaves (and ``{value: n}`` score objects) to dotted keys."""
     out = out if out is not None else {}
     leaf = prefix.rsplit(".", 1)[-1] if prefix else ""
@@ -165,20 +168,9 @@ class MetricsStore:
     def __init__(self) -> None:
         self._by_key: dict[str, dict[str, float | int]] = {}
 
-    def _key(self, ref: DataSourceRef) -> str:
-        return "|".join(
-            [
-                ref.library or "",
-                ref.experiment or "",
-                ref.scenario or "",
-                ref.overlay or "",
-                ref.session or ref.run or "",
-            ]
-        )
-
     def _bucket(self, ref: DataSourceRef) -> dict[str, float | int]:
         return self._by_key.setdefault(
-            self._key(ref),
+            ref.fold_key(),
             {
                 "prompt_tokens": 0,
                 "completion_tokens": 0,

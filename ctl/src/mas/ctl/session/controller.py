@@ -22,22 +22,21 @@ from mas.ctl.session.exchange_log import (
 )
 from mas.ctl.session.turn_guard import TurnGuard
 from mas.ctl.ui.display import ConversationDisplay
-from mas.runtime.aio import settle
-from mas.runtime.boundary.agentcomm.protocol import bound_context, bound_session
-from mas.runtime.boundary.context.working_memory_registry import (
+from mas.library.standard.lib.context.working_memory_registry import (
     WorkingMemoryRegistry,
     get_working_memory_registry,
-    sync_working_memory_in,
-    sync_working_memory_out,
 )
-from mas.runtime.boundary.control.contract import SessionBusy, SessionPaused
-from mas.runtime.boundary.obs.exchange_plugin import ExchangePlugin
+from mas.runtime.aio import settle
+from mas.runtime.contracts.agent_comm import bound_context, bound_session
+from mas.runtime.contracts.control import SessionBusy, SessionPaused
+from mas.runtime.contracts.observability import ExchangePlugin
 from mas.runtime.driver.driver import DriverTrace, ExchangeRecord
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.driver.sync_bridge import SyncBridge
 from mas.runtime.schema.egress import EmitClientResponse
 from mas.runtime.session import BacktrackCapReached, Session, SessionStatus
+from mas.runtime.session.memory_sync import sync_working_memory_in, sync_working_memory_out
+from mas.runtime.session.rules import status_step
 from mas.runtime.state.checkpoint_api import save as save_checkpoint
 
 _logger = logging.getLogger("mas.runtime")
@@ -205,6 +204,10 @@ class SessionController:
             if problems:
                 raise SpecBindingError("; ".join(problems))
 
+    def _memory(self) -> WorkingMemoryRegistry:
+        """The conversation memory of this controller: the one it was given, else the process-wide one."""
+        return self.working_memory_registry or get_working_memory_registry()
+
     def _working_memory_key(self) -> str:
         return self.working_memory_key or self.session_id
 
@@ -250,7 +253,7 @@ class SessionController:
             self._bridge_plugin = _ToolErrorAndListenerBridge()
             self.instance.driver.subscribe_exchange(self._bridge_plugin)
         if self._hub_plugin is None and self.exchange_hub is not None:
-            from mas.runtime.boundary.obs.exchange_hub import HubExchangePlugin
+            from mas.library.standard.lib.control.exchange_hub import HubExchangePlugin
 
             self._hub_plugin = HubExchangePlugin(self.exchange_hub, self.session_id)
             self.instance.driver.subscribe_exchange(self._hub_plugin)
@@ -280,8 +283,8 @@ class SessionController:
 
     def _handle_list_skills(self) -> TurnResult:
         """Handle /skills command — list all available skills."""
-        ctx = getattr(self.instance.driver, "ctx", None)
-        registry = getattr(ctx, "skill_registry", None)
+        handles = self.instance.driver.ctx.handles
+        registry = handles.skill_registry
         if registry is None:
             self.display.on_system("Skills are not configured for this agent (no SkillCatalogPlugin attached).")
         elif not registry:
@@ -290,7 +293,7 @@ class SessionController:
             lines = ["Available skills:"]
             for rec in registry.all():
                 activated = ""
-                session_state = getattr(ctx, "skill_session_state", None)
+                session_state = handles.skill_session_state
                 if session_state and session_state.is_activated(rec.name):
                     activated = " [activated]"
                 lines.append(f"  /skill {rec.name}{activated} — {rec.description}")
@@ -327,17 +330,9 @@ class SessionController:
             self.display.on_system(result.get("notice", f"Skill '{name}' already active."))
         else:
             content = result.get("content", "")
-            if content and isinstance(ctx, AutoCtxAssembler):
+            if content and ctx is not None:
                 # Kept context: /reset preserves the skill and a checkpoint saves it.
                 ctx.keep_context(content)
-            elif content and ctx is not None:
-                injected = getattr(ctx, "injected_context", None)
-                if injected is not None:
-                    injected.append(content)
-                    # Re-capture baseline so /reset preserves the injected skill
-                    capture = getattr(ctx, "capture_baseline", None)
-                    if callable(capture):
-                        capture()
             compat = result.get("compatibility")
             note = f" (compatibility: {compat})" if compat else ""
             self.display.on_system(f"Skill '{name}' activated{note}.")
@@ -354,7 +349,7 @@ class SessionController:
         # turn's sync_working_memory_in() would restore the pre-reset
         # history right back, silently undoing the reset the user just asked
         # for (see docs/design/working-memory-compaction.md).
-        (self.working_memory_registry or get_working_memory_registry()).drop(self._working_memory_key(), self.agent_id)
+        self._memory().drop(self._working_memory_key(), self.agent_id)
         self.restore_turn(0)
         self.display.on_system("session reset — working memory and turn history cleared; system prompt restored")
         return True
@@ -382,7 +377,7 @@ class SessionController:
             self.instance,
             memory_key=self._working_memory_key(),
             agent_id=self.agent_id,
-            registry=self.working_memory_registry,
+            registry=self._memory(),
         )
         if result.awaiting_hitl:
             return
@@ -493,7 +488,7 @@ class SessionController:
             self.instance,
             memory_key=self._working_memory_key(),
             agent_id=self.agent_id,
-            registry=self.working_memory_registry,
+            registry=self._memory(),
         )
         # New exclusive cycle when idle. While generating, ControlContract.steer
         # preempts streamed tokens into this same session instead of calling here.
@@ -703,7 +698,7 @@ class SessionController:
             self.instance,
             memory_key=self._working_memory_key(),
             agent_id=self.agent_id,
-            registry=self.working_memory_registry,
+            registry=self._memory(),
         )
         self._turn += 1
         tid = turn_id or f"u{self._turn}"
@@ -780,10 +775,10 @@ class SessionController:
                 return False
             if exc.action == "terminate":
                 await self.instance.aabort(reason=str(exc))
-                session.status = SessionStatus.TERMINATED
+                session.status = SessionStatus(status_step(session.status, "terminate")[0])
             else:
                 await self.instance.apause(reason=str(exc))
-                session.status = SessionStatus.PAUSED
+                session.status = SessionStatus(status_step(session.status, "pause")[0])
             self.display.on_system(str(exc))
         except (OSError, ValueError) as exc:
             self.display.on_system(f"automatic backtrack failed: {exc}")
@@ -835,7 +830,7 @@ class SessionController:
         return result
 
     async def _adrain_hitl(self, trace: DriverTrace) -> DriverTrace:
-        """Async :meth:`_drain_hitl`: the operator prompt may block, so it runs in a worker thread."""
+        """Answer the HITL requests of ``trace`` at the operator terminal (the prompt may block: a worker thread)."""
         while trace.awaiting_hitl and self.hitl_terminal is not None:
             if not trace.hitl_requests:
                 break
@@ -848,7 +843,7 @@ class SessionController:
     def _present_trace(self, trace: DriverTrace) -> None:
         if self.display is None:  # a lab or inbox-started turn: nobody to show it to
             return
-        # HITL already drained in _drain_hitl; do not re-print pending requests.
+        # HITL already drained in _adrain_hitl; do not re-print pending requests.
         if not self.trace:
             for resp in trace.client_responses:
                 self._present_client_response(resp)

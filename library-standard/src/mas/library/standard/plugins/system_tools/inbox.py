@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mas.library.standard.plugins.system_tools.receive_rules import receive_type
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, inbound_send
+from mas.runtime.contracts.agent_comm import AgentCommError, inbound_send
 from mas.runtime.system_plugins import CallContext, InstanceSystemPlugin, SessionContext, UnknownSystemToolError
 
 _REPLY = {
@@ -126,7 +126,7 @@ class InboxTools:
         comm = self._comm
         if comm is None:
             raise AgentCommError("reply has no link")
-        from mas.runtime.boundary.agentcomm.protocol import SendContext
+        from mas.runtime.contracts.agent_comm import SendContext
 
         answered = str(getattr(rec, "id", "") or "")
         return comm.send(

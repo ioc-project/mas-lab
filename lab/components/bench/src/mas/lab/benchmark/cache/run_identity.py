@@ -36,6 +36,8 @@ def compiled_manifest(
     """
     from mas.ctl.compile import CompileError, compile_manifest
     from mas.ctl.paths import resolve_overlay_ref_entries
+    from mas.ctl.session.flavour_control import control_files_from_paths, is_control_document
+    from mas.ctl.session.flavour_control.refs import read_mapping
     from mas.runtime.spec.path_parser import parse_override
 
     manifest = Path(manifest)
@@ -49,7 +51,11 @@ def compiled_manifest(
             )
         )
         logic = tuple(o for o in overrides if parse_override(o).path.root != "infra")
-        compiled = compile_manifest(manifest, overlay_paths, overrides=logic, validate=False)
+        controls = control_files_from_paths(overlay_paths)
+        overlay_paths = [
+            path for path in overlay_paths if not is_control_document(read_mapping(path, what="overlay file"))
+        ]
+        compiled = compile_manifest(manifest, overlay_paths, overrides=logic, validate=False, control_rows=controls)
     except (CompileError, LookupError, OSError, ValueError) as exc:
         logger.warning("run hash: %s does not compile (%s); hashing the loaded config only", manifest, exc)
         return None

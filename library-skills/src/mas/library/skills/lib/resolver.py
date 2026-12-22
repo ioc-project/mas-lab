@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from agentskills.discovery import skill_name_variants
+
 
 def skill_search_roots(base_dir: Path) -> list[Path]:
     """Return ordered list of directories to search for skill subdirectories.
@@ -56,14 +58,6 @@ def skill_search_roots(base_dir: Path) -> list[Path]:
     return [p for p in seen if p.exists()]
 
 
-def skill_name_variants(ref: str) -> list[str]:
-    """Return lookup name variants for *ref* (dash/underscore normalisation)."""
-    leaf = _skill_leaf_name(ref)
-    if not leaf:
-        return []
-    return list(dict.fromkeys([leaf, leaf.replace("_", "-"), leaf.replace("-", "_")]))
-
-
 def resolve_skill_path(ref: str, *, base_dir: Path) -> Path | None:
     """Resolve a skill ref to its ``SKILL.md`` path, or ``None`` if not found.
 
@@ -86,17 +80,3 @@ def resolve_skill_path(ref: str, *, base_dir: Path) -> Path | None:
             if skill_md.is_file():
                 return skill_md
     return None
-
-
-# ---------------------------------------------------------------------------
-# Private helpers
-# ---------------------------------------------------------------------------
-
-def _skill_leaf_name(ref: str) -> str:
-    """Strip namespace prefixes so ``skills/foo`` and ``global/foo`` → ``foo``."""
-    return (
-        ref.strip()
-        .strip("/")
-        .removeprefix("skills/")
-        .removeprefix("global/")
-    )

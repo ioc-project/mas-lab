@@ -16,7 +16,7 @@ import json
 import re
 from typing import Any
 
-from mas.runtime.boundary.delegation.policy import parse_delegate_tool_name
+from mas.runtime.contracts.delegation import parse_delegate_tool_name
 
 _SKIP_ENTRY = frozenset({"", "mas", "user", "agent"})
 _HUB_HINTS = frozenset({"coordinator", "orchestrator", "planner"})

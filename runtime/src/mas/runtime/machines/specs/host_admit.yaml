@@ -1,0 +1,99 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# What an inbox host does with a message after the receive plugin has decided.
+#
+# The plugin proposes an action (``start``, ``steer``, ``queue``, ``drop``, ``decline``, ``forward``); the host
+# adjusts it to the facts it knows: a ``steer`` needs a running turn that can take it (otherwise the message starts a
+# turn of its own), and a paused session starts and injects nothing (a call, whose sender waits for the answer, is
+# declined as paused; any other message keeps its place in the queue). ``fallback`` is what the host does itself with
+# a message whose plugin used an inbox API it did not declare; ``take`` and ``recheck`` say whether the worker may start
+# a batch (the slot is idle and the session runs; a pause or abort may land between the check and the take).
+# ``overflow_*`` is the policy of a full inbox: reject the newcomer with an error, drop it, or drop the oldest.
+#
+# The facts are the variables, set by the host from its slot, its session sets and its plugin; the table decides.
+schema: machine/v1
+name: host_admit
+doc: "What an inbox host does with a message after the receive plugin has decided."
+external:
+  "the receive plugin and the worker": [start, steer, queue, drop, decline, forward, fallback, take, recheck, overflow_reject, overflow_drop_newest, overflow_drop_oldest, waiting, see_wakes, see_no_worker, see_paused, see_running, see_aborted, see_busy, see_idle, see_steerable, see_not_steerable, see_call, see_cast, see_full, see_room]
+brought_by: [receive_api]
+vars:
+  life: {domain: ["running", "paused", "aborted"], init: "running"}
+  busy: {domain: ["no", "yes"], init: "no"}
+  steerable: {domain: ["no", "yes"], init: "no"}
+  caller: {domain: ["no", "yes"], init: "no"}
+  full: {domain: ["no", "yes"], init: "no"}
+  wakes: {domain: ["no", "yes"], init: "no"}
+observe: ["life", "busy"]
+inputs:
+  start: {doc: "the plugin says: start a turn"}
+  steer: {doc: "the plugin says: inject into the running turn"}
+  queue: {doc: "the plugin says: queue it"}
+  drop: {doc: "the plugin says: drop it"}
+  decline: {doc: "the plugin says: decline it"}
+  forward: {doc: "the plugin says: pass it to another agent"}
+  fallback: {doc: "the plugin used an inbox API it did not declare: the host decides"}
+  take: {doc: "the worker asks to start a batch"}
+  recheck: {doc: "the worker asks again under the lock"}
+  waiting: {doc: "a turn ended and messages waited in the queue: who serves them"}
+  see_wakes: {doc: "the receive plugin has a worker that wakes on enqueue"}
+  see_no_worker: {doc: "the receive plugin has no worker (it serves in the calling thread)"}
+  overflow_reject: {doc: "the inbox policy is reject"}
+  overflow_drop_newest: {doc: "the inbox policy is drop the newest"}
+  overflow_drop_oldest: {doc: "the inbox policy is drop the oldest"}
+  see_paused: {doc: "the session is paused"}
+  see_running: {doc: "the session runs"}
+  see_aborted: {doc: "the session is aborted (the host treats it as paused here: nothing starts)"}
+  see_busy: {doc: "the slot holds a turn"}
+  see_idle: {doc: "the slot is idle"}
+  see_steerable: {doc: "the host can inject into a running turn"}
+  see_not_steerable: {doc: "the host cannot inject"}
+  see_call: {doc: "the message is a call whose sender waits"}
+  see_cast: {doc: "the message is one nobody waits for"}
+  see_full: {doc: "the inbox is at its limit"}
+  see_room: {doc: "the inbox has room"}
+rules:
+  - {input: "start", guard: "life == 'running'", out: "'start'"}
+  - {input: "start", guard: "life != 'running' and caller == 'yes'", out: "'decline_paused'"}
+  - {input: "start", guard: "life != 'running' and caller == 'no'", out: "'queue'"}
+  - {input: "steer", guard: "life == 'running' and busy == 'yes' and steerable == 'yes'", out: "'steer'"}
+  - {input: "steer", guard: "life == 'running' and not (busy == 'yes' and steerable == 'yes')", out: "'start'"}
+  - {input: "steer", guard: "life != 'running' and caller == 'yes'", out: "'decline_paused'"}
+  - {input: "steer", guard: "life != 'running' and caller == 'no'", out: "'queue'"}
+  - {input: "queue", out: "'queue'"}
+  - {input: "drop", out: "'drop'"}
+  - {input: "decline", out: "'decline'"}
+  - {input: "forward", out: "'forward'"}
+  - {input: "fallback", guard: "life == 'running' and busy == 'no'", out: "'start'"}
+  - {input: "fallback", guard: "life != 'running' or busy == 'yes'", out: "'queue'"}
+  - {input: "take", guard: "life == 'running' and busy == 'no'", out: "'go'"}
+  - {input: "take", guard: "life != 'running' or busy == 'yes'", out: "'skip'"}
+  - {input: "recheck", guard: "life == 'running'", out: "'go'"}
+  - {input: "recheck", guard: "life != 'running'", out: "'skip'"}
+  - {input: "waiting", guard: "wakes == 'yes'", out: "'wake'"}
+  - {input: "waiting", guard: "wakes == 'no'", out: "'serve_here'"}
+  - {input: "see_wakes", set: {wakes: "'yes'"}, out: "'noted'"}
+  - {input: "see_no_worker", set: {wakes: "'no'"}, out: "'noted'"}
+  - {input: "overflow_reject", guard: "full == 'no'", out: "'room'"}
+  - {input: "overflow_reject", guard: "full == 'yes'", out: "'reject'", accepted: false}
+  - {input: "overflow_drop_newest", guard: "full == 'no'", out: "'room'"}
+  - {input: "overflow_drop_newest", guard: "full == 'yes'", out: "'drop_newest'"}
+  - {input: "overflow_drop_oldest", guard: "full == 'no'", out: "'room'"}
+  - {input: "overflow_drop_oldest", guard: "full == 'yes'", out: "'drop_oldest'"}
+  - {input: "see_paused", set: {life: "'paused'"}, out: "'noted'"}
+  - {input: "see_aborted", set: {life: "'aborted'"}, out: "'noted'"}
+  - {input: "see_running", set: {life: "'running'"}, out: "'noted'"}
+  - {input: "see_busy", set: {busy: "'yes'"}, out: "'noted'"}
+  - {input: "see_idle", set: {busy: "'no'"}, out: "'noted'"}
+  - {input: "see_steerable", set: {steerable: "'yes'"}, out: "'noted'"}
+  - {input: "see_not_steerable", set: {steerable: "'no'"}, out: "'noted'"}
+  - {input: "see_call", set: {caller: "'yes'"}, out: "'noted'"}
+  - {input: "see_cast", set: {caller: "'no'"}, out: "'noted'"}
+  - {input: "see_full", set: {full: "'yes'"}, out: "'noted'"}
+  - {input: "see_room", set: {full: "'no'"}, out: "'noted'"}
+properties:
+  a_paused_session_starts_nothing: {kind: transition, expr: "out != 'start' and out != 'steer' and out != 'go'", when: "life != 'running'", doc: "nothing starts, injects or is taken while the session is paused"}
+  a_steer_needs_a_turn_to_steer: {kind: transition, expr: "busy == 'yes' and steerable == 'yes'", when: "input == 'steer' and out == 'steer'", doc: "a message is injected only into a running turn that takes it"}
+  a_call_is_never_queued_while_paused: {kind: transition, expr: "out == 'decline_paused'", when: "life != 'running' and caller == 'yes' and (input == 'start' or input == 'steer')", doc: "a paused host declines a call, whose sender waits, instead of queueing it"}
+  a_full_inbox_never_admits_silently: {kind: transition, expr: "out != 'room'", when: "full == 'yes' and (input == 'overflow_reject' or input == 'overflow_drop_newest' or input == 'overflow_drop_oldest')", doc: "a full inbox makes room, drops or refuses; it never says there is room"}
+  a_slot_is_taken_once: {kind: transition, expr: "out == 'skip'", when: "input == 'take' and busy == 'yes'", doc: "a busy slot starts no batch"}

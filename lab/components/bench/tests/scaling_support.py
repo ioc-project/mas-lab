@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from mas.lab.paths import read_results_rows
-from mas.runtime.trace_io import read_trace_text
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "scaling_lab"
 WALL_CLOCK_GROUP = "wall-clock"

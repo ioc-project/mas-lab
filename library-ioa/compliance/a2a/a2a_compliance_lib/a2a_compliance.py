@@ -1,17 +1,19 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
-from mas.runtime.kernel.state import DpState
+from mas.runtime.machines.design_pattern.decision import Answer, Decision, Turn
 from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin
-from mas.runtime.schema.egress import EgressSymbol, EmitClientResponse, NoOp
-from mas.runtime.schema.ingress import IngressSymbol, UserInputReceived
+from mas.runtime.schema.egress import EmitClientResponse
+from mas.runtime.schema.ingress import UserInputReceived
 
 
 class ScriptedResponsePlugin(DesignPatternPlugin):
     """Emit manifest-defined responses without invoking an LLM."""
 
     plugin_id = "scripted_response@v1"
+    SENDS_TOOL_CALLS = False
 
     @staticmethod
     def _params(config: Any) -> dict[str, Any]:
@@ -40,20 +42,13 @@ class ScriptedResponsePlugin(DesignPatternPlugin):
         default = params.get("default") or {}
         return default if isinstance(default, dict) else {}
 
-    def handle_event(
-        self,
-        ctx: Any,
-        run: Any,
-        event: IngressSymbol,
-        *,
-        config: Any,
-    ) -> list[EgressSymbol]:
-        if not isinstance(event, UserInputReceived):
-            return [NoOp()]
-        response = self._response(config, event)
-        ctx.dp = DpState.IDLE
-        ctx.scheduled_egress = "NONE"
-        return [
+    def start(self, turn: Turn, event: UserInputReceived) -> Mapping[str, Any]:
+        """The response the manifest scripts for this input is the data of the turn."""
+        return {"response": self._response(turn.config, event)}
+
+    def decide(self, turn: Turn) -> tuple[Mapping[str, Any], Decision]:
+        response = turn.data.get("response") or {}
+        return turn.data, Answer(
             EmitClientResponse(
                 content=str(response.get("text") or ""),
                 finish_reason=str(response.get("finish_reason") or "stop"),
@@ -61,13 +56,4 @@ class ScriptedResponsePlugin(DesignPatternPlugin):
                 task_state=response.get("task_state"),
                 stream_chunks=tuple(response.get("stream_chunks") or ()),
             )
-        ]
-
-    def on_user_input(self, ctx: Any, event: object) -> DpState:
-        return DpState.IDLE
-
-    def on_context_complete(self, ctx: Any) -> tuple[DpState, None]:
-        return DpState.IDLE, None
-
-    def on_evaluate(self, ctx: Any) -> tuple[DpState, None]:
-        return DpState.IDLE, None
+        )

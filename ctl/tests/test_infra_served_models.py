@@ -11,22 +11,22 @@ from typing import Any
 import pytest
 from mas.ctl.infra.resolve import InfraResolveError, resolve_infra_refs
 from mas.ctl.session.engine_factory import resolve_model_name
-from mas.runtime.engine.llm_model_catalog import default_model_catalog
-from mas.runtime.registry import llm_provider_registry as registry
-from mas.runtime.registry.llm_provider_registry import (
+from mas.library.standard.lib.llm import served as registry
+from mas.library.standard.lib.llm.served import (
     infra_model_name,
     leaf_for_model,
     model_for_hint,
     parse_served,
     register_served_models,
 )
+from mas.runtime.contracts.model_catalog import current_catalog
 
 
 @pytest.fixture(autouse=True)
 def _restore_catalog_aliases() -> Any:
     """An alias an infra registers lives in the process-wide catalog: give it back after each test, and start each
     test without the alias these tests use (an earlier test of the same process may have registered it)."""
-    catalog = default_model_catalog()
+    catalog = current_catalog()
     saved, models = dict(catalog._alias_index), dict(catalog.models)
     catalog._alias_index.pop("gemma-worker", None)
     catalog.models.pop("gemma-worker", None)
@@ -69,22 +69,22 @@ def test_a_served_row_gives_the_alias_the_agent_never_writes(tmp_path: Path) -> 
 
 def test_the_alias_gets_the_catalog_data_of_the_real_model(tmp_path: Path) -> None:
     infra = _infra(tmp_path)
-    catalog = default_model_catalog()
-    assert catalog.get("gemma-worker") is None
+    catalog = current_catalog()
+    assert catalog.info("gemma-worker") is None
     register_served_models(infra.llm_proxies)
-    assert catalog.get("gemma-worker") is not None
-    assert catalog.get("gemma-worker").name == catalog.get("gemma-4-26b").name
-    assert catalog.get("gemma-worker").context_window
+    assert catalog.info("gemma-worker") is not None
+    assert catalog.info("gemma-worker").name == catalog.info("gemma-4-26b").name
+    assert catalog.info("gemma-worker").context_window
 
 
 def test_a_served_row_can_give_the_window_the_deployment_serves(tmp_path: Path) -> None:
     text = _GATEWAY.replace("alias: gemma-worker,", "alias: gemma-worker, context_window: 131072,")
     infra = _infra(tmp_path, text)
     register_served_models(infra.llm_proxies)
-    catalog = default_model_catalog()
-    assert catalog.get("gemma-worker").context_window == 131072
-    assert catalog.get("gemma-4-26b").context_window != 131072  # the real model's own entry is untouched
-    assert catalog.get("gemma-worker").pricing == catalog.get("gemma-4-26b").pricing
+    catalog = current_catalog()
+    assert catalog.info("gemma-worker").context_window == 131072
+    assert catalog.info("gemma-4-26b").context_window != 131072  # the real model's own entry is untouched
+    assert catalog.info("gemma-worker").pricing == catalog.info("gemma-4-26b").pricing
     with pytest.raises(InfraResolveError):
         _infra(tmp_path, _GATEWAY.replace("alias: gemma-worker,", "alias: gemma-worker, context_window: 0,"))
 
@@ -215,7 +215,7 @@ def test_validate_warns_for_an_agent_model_the_catalog_does_not_know() -> None:
 
 def test_a_model_a_library_describes_is_known_to_validate_and_to_infra_resolution(tmp_path: Path, monkeypatch) -> None:
     # Kills: a private library's fine-tune that mas-ctl validate calls unknown, or that a run cannot look up.
-    from mas import library_catalog
+    from mas.library.standard.lib.llm import library_models
 
     lib = tmp_path / "mylib"
     (lib / "models").mkdir(parents=True)
@@ -224,8 +224,8 @@ def test_a_model_a_library_describes_is_known_to_validate_and_to_infra_resolutio
         "spec:\n  models:\n    acme/sre-ft:\n      extends: gemma4\n      context_window: 32768\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(library_catalog, "discover_library_roots", lambda *a: [lib])
-    monkeypatch.setattr(library_catalog, "_MODEL_FILES_LOADED", set())
+    monkeypatch.setattr(library_models, "discover_library_roots", lambda *a: [lib])
+    monkeypatch.setattr(library_models, "_LOADED", set())
     agent = {
         "apiVersion": "mas/v1",
         "kind": "Agent",
@@ -233,7 +233,7 @@ def test_a_model_a_library_describes_is_known_to_validate_and_to_infra_resolutio
         "spec": {"description": "d", "models": [{"id": "main", "model": "acme/sre-ft"}]},
     }
     assert _warnings(agent, "agent") == []
-    assert default_model_catalog().get("acme/sre-ft").context_window == 32768
-    monkeypatch.setattr(library_catalog, "_MODEL_FILES_LOADED", set())
+    assert current_catalog().info("acme/sre-ft").context_window == 32768
+    monkeypatch.setattr(library_models, "_LOADED", set())
     _infra(tmp_path)  # resolving an infra reads the libraries' models too
-    assert default_model_catalog().get("acme/sre-ft") is not None
+    assert current_catalog().info("acme/sre-ft") is not None

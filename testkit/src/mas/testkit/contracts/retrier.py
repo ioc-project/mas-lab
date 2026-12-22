@@ -22,9 +22,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-import pytest
 from mas.lab.benchmark.execution.roles import MAX_SPENT_ATTEMPTS, AttemptRecord, RetryDecision
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -301,12 +300,14 @@ def _classification(s: RetrierSubject) -> None:
             assert not d.retry, f"failure number {n} with the final error {text!r} was retried"
 
 
-def run_invariants(subject: RetrierSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("retrier", declared(subject)))
+KIT = Kit(INVARIANTS, "retrier", declared)
+run_invariants = KIT.run
 
 
-class RetrierConformance:
+class RetrierConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class`` (and ``params`` if it needs some), and every invariant runs."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -315,13 +316,3 @@ class RetrierConformance:
     def _subject(self) -> RetrierSubject:
         assert self.plugin_class is not None, "set plugin_class"
         return RetrierSubject(self.plugin_class, self.plugin_name or self.plugin_class.__name__, dict(self.params))
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        if why := Applies("retrier", declared(self._subject())).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

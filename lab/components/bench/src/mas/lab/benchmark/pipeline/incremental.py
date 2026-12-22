@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any, Protocol, runtime_checkable
 
 from mas.lab.benchmark.pipeline.keys import RunKey
@@ -79,48 +78,6 @@ def default_on_batch(step: Any, batch: list[dict[str, Any]], ctx: Any) -> None:
         on_batch(step, batch, ctx)
         return
     step.on_batch(batch, ctx)
-
-
-class IncrementalMixin:
-    """Per-run keyed fold state. Mix into a PipelineStep."""
-
-    VERSION: str = "1"
-    resource: str = "cpu"
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self._folds: dict[str, Any] = {}
-        self._fold_offset: dict[str, int] = {}
-        self._fold_digest: dict[str, str] = {}
-
-    def begin(self, key: RunKey, ctx: Any) -> None:
-        self._folds[key.stream_id()] = {}
-        self._fold_offset[key.stream_id()] = 0
-        self._fold_digest[key.stream_id()] = ""
-
-    def snapshot(self) -> bytes:
-        return json.dumps(
-            {
-                "folds": self._folds,
-                "offset": self._fold_offset,
-                "digest": self._fold_digest,
-            },
-            default=str,
-        ).encode("utf-8")
-
-    def restore(self, blob: bytes) -> None:
-        data = json.loads(blob.decode("utf-8"))
-        self._folds = data.get("folds") or {}
-        self._fold_offset = {k: int(v) for k, v in (data.get("offset") or {}).items()}
-        self._fold_digest = data.get("digest") or {}
-
-    async def finish(self, ctx: Any) -> StepOutput:
-        del ctx
-        n = sum(len(v) if isinstance(v, (list, dict)) else 1 for v in self._folds.values())
-        return StepOutput(
-            data={"folds": dict(self._folds), "records": n},
-            metadata={"from_fold": True, "streams": list(self._folds)},
-        )
 
 
 class ProgressiveStep(Protocol):

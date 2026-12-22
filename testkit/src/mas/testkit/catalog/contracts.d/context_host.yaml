@@ -1,0 +1,19 @@
+spec:
+  kinds:
+    context_host:
+      category: context_host
+      resource: the transcript, the working memory and the archive of one agent, held for the driver and saved by the session as a value
+      contract: mas.runtime.contracts.context_host:ContextHost
+      machine: state
+      slots: []
+      checks: context_host
+      kit: {module: context_host, subject: ContextHostSubject, kernel: [contracts, session, runtime/src/mas/runtime/driver]}
+      properties:
+        - {id: declares_itself, class: structure, tier: sanity, severity: low, composes: true, invariants: [CH-01], statement: "It carries an object parameter schema and capabilities of the known set (archive, persistent_working_memory, shallow_checkpoint), and holds the session handles the session replaces."}
+        - {id: completes_with_the_request_id, class: safety, tier: contract, severity: high, composes: true, invariants: [CH-02], statement: "A request to assemble context is answered with its own collect id, whatever it carries, so the kernel pairs the answer with its request."}
+        - {id: state_round_trips, class: mealy, tier: invariant, severity: high, composes: true, invariants: [CH-03], statement: "The state a host exports, imported into a fresh host and exported again, is the same bytes: the checkpoint of a session is a function of its state."}
+        - {id: state_is_a_value, class: isolation, tier: contract, severity: medium, composes: true, invariants: [CH-04], statement: "The exported state shares nothing mutable with the host, and the host shares none with the state it imported."}
+        - {id: commit_is_idempotent, class: safety, tier: contract, severity: medium, composes: true, invariants: [CH-05], statement: "A turn committed twice (a human pause, then the resume) does not duplicate the user row."}
+        - {id: project_is_idempotent, class: determinism, tier: contract, severity: medium, composes: true, invariants: [CH-06], statement: "The same ledger rows projected twice add nothing, so a replay can project them again."}
+        - {id: reset_forgets_the_turns, class: safety, tier: contract, severity: medium, composes: true, invariants: [CH-07], statement: "A reset, or clearing the state, leaves no turn, no committed message and no working message."}
+        - {id: binding_twice_is_harmless, class: structure, tier: sanity, severity: low, composes: true, invariants: [CH-08], statement: "Binding the host into a session registry twice declares the same maps once."}

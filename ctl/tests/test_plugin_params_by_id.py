@@ -31,7 +31,7 @@ def _middleware(middleware: str, params: dict) -> dict:
         "apiVersion": "infra/v1",
         "kind": "InfraMiddleware",
         "metadata": {"name": "probe"},
-        "spec": {"middleware": middleware, "applies_to": ["LLM_CALL"], "params": params},
+        "spec": {"layer": middleware, "for": "llm", "params": params},
     }
 
 

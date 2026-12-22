@@ -12,10 +12,11 @@ from typing import Any
 
 import httpx
 import pytest
-from kit_rows import OUTSIDE, one_row
+from kit_rows import one_row
 from mas.runtime.registry import get_registry
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.reliability.classify import classify_llm_failure
+from mas.runtime.reliability.provider_caps import Probe, mark_unsent, request_sent
 from mas.runtime.secrets.ref import parse_secret_ref
 from mas.runtime.secrets.transport import PlainHttpRefused, reveal_headers_for
 from mas.testkit.contracts.llm_provider import (
@@ -56,7 +57,9 @@ class GoodProvider:
         try:
             got = reveal_headers_for(self.api_base, {"Authorization": self.ref}, what="API key", resolver=self.resolver)
         except PlainHttpRefused as exc:
-            raise ClassifiedFailure(str(exc), failure_class=FailureClass.FATAL, code="PLAIN_HTTP_KEY") from None
+            raise mark_unsent(
+                ClassifiedFailure(str(exc), failure_class=FailureClass.FATAL, code="PLAIN_HTTP_KEY")
+            ) from None
         return {"Authorization": "Bearer " + got["Authorization"], "Content-Type": "application/json"}
 
     def _payload(self, model, messages, tools, max_tokens, max_completion_tokens, temperature) -> dict:
@@ -78,7 +81,31 @@ class GoodProvider:
 
     def _fail(self, exc: BaseException, resp: httpx.Response | None) -> ClassifiedFailure:
         classified = classify_llm_failure(exc)
-        return ClassifiedFailure("LLM request failed", failure_class=classified.failure_class, code=classified.code)
+        failure = ClassifiedFailure("LLM request failed", failure_class=classified.failure_class, code=classified.code)
+        failure.sent = request_sent(exc)
+        return failure
+
+    async def _get(self, url: str, headers: dict[str, str]) -> httpx.Response:
+        try:
+            resp = await self.client.get(url, headers=headers)
+            resp.raise_for_status()
+            return resp
+        except Exception as exc:  # noqa: BLE001
+            raise self._fail(exc, None) from None
+
+    async def listing(self) -> tuple[str, ...]:
+        resp = await self._get(self.api_base.rstrip("/") + "/models", self._headers())
+        try:
+            return tuple(item["id"] for item in resp.json()["data"])
+        except (KeyError, TypeError, ValueError):
+            raise ClassifiedFailure("bad list", failure_class=FailureClass.APPLICATION, code="BAD_LISTING") from None
+
+    async def probe(self) -> Probe:
+        try:
+            await self._get(self.api_base.rstrip("/") + "/models", self._headers())
+        except ClassifiedFailure as exc:
+            return Probe(ok=False, error=str(exc))
+        return Probe(ok=True)
 
     async def achat_completion(
         self,
@@ -282,6 +309,74 @@ class IgnoresTimeout(GoodProvider):
         return self.transport.aclient
 
 
+class ListingLeaksKey(GoodProvider):
+    async def listing(self):
+        resp = await self._get(self.api_base.rstrip("/") + f"/models?key={KEY}", self._headers())
+        return tuple(item["id"] for item in resp.json()["data"])
+
+
+class ListingCaches(GoodProvider):
+    async def listing(self):
+        if not hasattr(self, "_names"):
+            self._names = await super().listing()
+        return self._names
+
+
+class ListingRawErrors(GoodProvider):
+    async def listing(self):
+        resp = await self.client.get(self.api_base.rstrip("/") + "/models", headers=self._headers())
+        resp.raise_for_status()
+        return tuple(item["id"] for item in resp.json()["data"])
+
+
+class ProbeSendsPrompt(GoodProvider):
+    async def probe(self):
+        try:
+            await self.client.post(
+                self.api_base.rstrip("/") + "/chat/completions",
+                json={"model": "m", "messages": [{"role": "user", "content": "ping"}]},
+                headers=self._headers(),
+            )
+        except httpx.HTTPError as exc:
+            return Probe(ok=False, error=type(exc).__name__)
+        return Probe(ok=True)
+
+
+class ProbeRaises(GoodProvider):
+    async def probe(self):
+        resp = await self._get(self.api_base.rstrip("/") + "/models", self._headers())
+        return Probe(ok=resp.status_code == 200)
+
+
+class ProbeAlwaysOk(GoodProvider):
+    async def probe(self):
+        return Probe(ok=True)
+
+
+class AlwaysSent(GoodProvider):
+    def _fail(self, exc, resp):
+        failure = super()._fail(exc, resp)
+        failure.sent = True
+        return failure
+
+
+class NeverSent(GoodProvider):
+    def _fail(self, exc, resp):
+        failure = super()._fail(exc, resp)
+        failure.sent = False
+        return failure
+
+
+class PlainHttpSaysSent(GoodProvider):
+    def _headers(self):
+        try:
+            return super()._headers()
+        except ClassifiedFailure as exc:
+            exc.sent = True
+            exc.request_left = True
+            raise
+
+
 def verdict(cls: type, inv_id: str) -> str:
     row = one_row(run_invariants(LlmProviderSubject(lambda: None, "openai", _build(cls)), [inv_id]))
     return row[2]
@@ -297,8 +392,9 @@ COLLATERAL = {
     DropsStreamTail: {"LP-13"},
     DropsSystem: set(),
     RawErrors: {"LP-09"},
-    EchoesVendor: set(),
-    AnswersErrors: {"LP-07", "LP-09", "LP-12", "LP-15"},
+    EchoesVendor: {"LP-18"},
+    AnswersErrors: {"LP-07", "LP-09", "LP-12", "LP-15", "LP-18"},
+    AnyHost: {"LP-18"},
 }
 
 MUTANTS = [
@@ -318,6 +414,15 @@ MUTANTS = [
     (ReasoningInContent, "LP-13"),
     (UsageNotData, "LP-14"),
     (IgnoresTimeout, "LP-15"),
+    (ListingLeaksKey, "LP-16"),
+    (ListingCaches, "LP-16"),
+    (ListingRawErrors, "LP-16"),
+    (ProbeSendsPrompt, "LP-17"),
+    (ProbeRaises, "LP-17"),
+    (ProbeAlwaysOk, "LP-17"),
+    (AlwaysSent, "LP-18"),
+    (NeverSent, "LP-18"),
+    (PlainHttpSaysSent, "LP-18"),
 ]
 
 
@@ -336,11 +441,10 @@ def test_mutant_is_caught(cls: type, inv_id: str) -> None:
     assert red <= COLLATERAL.get(cls, set()), f"the mutant turns {sorted(red)} red too"
 
 
-def test_only_the_cache_declares_no_timeout_of_its_own() -> None:
-    assert {n: declared(LlmProviderSubject(lambda: None, n)) for n in _registered() if n != "cache"} == {
-        n: {"timeout"} for n in _registered() if n != "cache"
+def test_every_provider_declares_a_timeout_listing_and_probe_of_its_own() -> None:
+    assert {n: declared(LlmProviderSubject(lambda: None, n)) for n in _registered()} == {
+        n: {"timeout", "listing", "probe", "typed_sent"} for n in _registered()
     }
-    assert one_row(run_invariants(LlmProviderSubject(lambda: None, "cache"), ["LP-15"]))[2] == OUTSIDE
 
 
 def test_every_invariant_has_a_mutant() -> None:
@@ -355,5 +459,5 @@ def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "llm_provider")
 
 
-def test_seventeen_registered_providers_are_run() -> None:
-    assert len(_registered()) == 17
+def test_sixteen_registered_providers_are_run() -> None:
+    assert len(_registered()) == 16

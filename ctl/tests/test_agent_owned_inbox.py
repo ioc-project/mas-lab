@@ -9,7 +9,7 @@ import asyncio
 import pytest
 from mas.ctl.executor.stacks import ChainHandles, bind_drain_timeout, reset_drain_timeout
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 
 def _turn(log: list[tuple[str, str]]):

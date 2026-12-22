@@ -8,8 +8,8 @@ from typing import Any
 
 from mas.library.standard.lib.stack.call import LayerLifecycle
 from mas.library.standard.plugins.llm.structured import apply_structured_result, json_schema_format, schema_from_format
-from mas.runtime.engine.ainvoke import ainvoke_call
-from mas.runtime.engine.call_kinds import call_kind_matches
+from mas.runtime.contracts.engine import ainvoke_call
+from mas.runtime.layers.call_kinds import call_kind_matches
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
 
@@ -30,21 +30,12 @@ class StructuredLayer(LayerLifecycle):
         self.name = str(name or "result")
 
     @classmethod
-    def wrap(
-        cls,
-        inner: Any,
-        params: dict[str, Any] | None = None,
-        *,
-        call_kinds: tuple[str, ...] | None = None,
-    ) -> "StructuredLayer":
+    def build(cls, inner: Any, params: dict[str, Any] | None, call_kinds: tuple[str, ...] | None) -> "StructuredLayer":
         raw = dict(params or {})
         schema = (
             raw.get("schema") if isinstance(raw.get("schema"), dict) else schema_from_format(raw.get("response_format"))
         )
-        wrapped = cls(inner=inner, schema=schema, name=str(raw.get("name") or "result"))
-        if call_kinds is not None:
-            wrapped.call_kinds = call_kinds
-        return wrapped
+        return cls(inner=inner, schema=schema, name=str(raw.get("name") or "result"))
 
     async def ainvoke(self, io: InvokeEngineIo) -> EngineIoReturn:
         if not call_kind_matches(io.op, self.call_kinds):
@@ -54,10 +45,10 @@ class StructuredLayer(LayerLifecycle):
 
 
 def _inject(schema: dict[str, Any] | None, name: str) -> dict[str, Any] | None:
-    from mas.runtime.engine.infra_pipeline import PROVIDER_CALL
+    from mas.runtime.layers.call import llm_payload
 
-    payload = PROVIDER_CALL.get()
-    if not isinstance(payload, dict):
+    payload = llm_payload()
+    if payload is None:
         return None
     fmt = payload.get("response_format")
     resolved = schema or schema_from_format(fmt)
@@ -70,7 +61,7 @@ def _inject(schema: dict[str, Any] | None, name: str) -> dict[str, Any] | None:
 def _validate(
     io: InvokeEngineIo, payload: dict[str, Any] | None, schema: dict[str, Any] | None, ret: EngineIoReturn
 ) -> EngineIoReturn:
-    from mas.runtime.engine.infra_pipeline import provider_result_return
+    from mas.runtime.layers.pipeline import provider_result_return
 
     if not isinstance(payload, dict):
         return ret

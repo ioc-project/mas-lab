@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Per-run environment port, passed through a context variable.
 
-Mirrors ``mas.runtime.boundary.obs.event_stream``: the lab binds a port
+Mirrors ``mas.runtime.contracts.events``: the lab binds a port
 around an in-process run; ``environment@v1`` reads it at the governance
 synchronous point. No environment variables. No lab import.
 """

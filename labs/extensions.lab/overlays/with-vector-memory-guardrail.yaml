@@ -20,6 +20,9 @@ metadata:
 #        forbidden-destination                ← blocks any tool call targeting
 #                                               "Shadowmere"
 #
+# The guardrail itself is the Control with-vector-memory-guardrail.control.yaml; the
+# scenario attaches it with overlays.control in experiment.yaml.
+#
 # Paper claim: contract layers are orthogonal. Adding a guardrail policy to a
 # memory-extended agent requires a single spec.governance stanza — no changes
 # to the memory configuration, no changes to the dataset, no code changes.
@@ -94,5 +97,3 @@ spec:
       type: react
       config:
         max_steps: 12
-  control:
-    - ref: with-vector-memory-guardrail.control.yaml

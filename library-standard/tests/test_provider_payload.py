@@ -6,19 +6,16 @@ from __future__ import annotations
 
 from typing import Any
 
+from mas.library.standard.lib.context.payload import sanitize_provider_messages
 from mas.library.standard.plugins.context.assembler import ContextAssemblerPlugin
 from mas.library.standard.plugins.context.conversation import (
     SlidingWindowConversation,
     StackConversation,
     SummarizingConversation,
 )
-from mas.library.standard.plugins.context.provider_payload import (
-    assert_provider_payload,
-    sanitize_provider_messages,
-    tool_call_pairs,
-)
 from mas.library.standard.plugins.context.token_budget import trim_messages_to_budget
 from mas.runtime.aio import settle
+from mas.runtime.contracts.context_assembly import assert_provider_payload, tool_call_pairs
 
 
 def _tool_turn(call_id: str = "call_1", *, content: str = "result") -> list[dict[str, Any]]:

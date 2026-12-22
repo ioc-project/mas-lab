@@ -9,7 +9,8 @@ from typing import Any
 from mas.library.standard.plugins.governance.no_undeclared_peer import NoUndeclaredPeerPlugin
 from mas.library.standard.plugins.governance.no_undeclared_tool import NoUndeclaredToolPlugin
 from mas.library.standard.plugins.layers.circuit_breaker import CircuitBreakerLayer
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
+from mas.runtime.contracts.session_handles import SessionHandles
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.layers.state import MemorySpecPort
@@ -106,9 +107,8 @@ async def test_a_send_to_a_declared_but_unavailable_peer_says_so_and_offers_only
 
     spec = {"communication": {"peers": [{"id": "billing", "enabled": False}, {"id": "outage"}]}}
     ctx = SimpleNamespace(
-        agent_id="triage",
+        handles=SessionHandles(agent_id="triage", current_spec=spec),
         manifest={"metadata": {"name": "triage"}, "spec": DECLARED},
-        current_spec=spec,
         agent_comm=None,
         agent_comm_routes={},
         delegation_peer_descriptions=None,

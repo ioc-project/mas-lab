@@ -12,8 +12,8 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlparse
 
+from mas.library.standard.lib.llm.discovery import ModelListing, ModelListingUnsupported
 from mas.library.standard.plugins.llm.openai import OpenAILLMProvider
-from mas.runtime.registry.llm_model_discovery import ModelListing, ModelListingUnsupported
 from mas.runtime.secrets.ref import SecretRef
 
 _DEFAULT_API_VERSION = "2024-10-21"

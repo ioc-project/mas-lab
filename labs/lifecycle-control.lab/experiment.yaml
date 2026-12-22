@@ -159,7 +159,7 @@ experiment:
     # --- Fig 2b: policy evaluation density across governance escalation ---
     # Claim: each governance layer adds policies evaluated per hook point.
     # n_checks_passed = sum of checks_passed per governance_event: 1 policy
-    # evaluation for baseline, 2 for +Budget (budget-cap added), etc.
+    # evaluation for baseline, 2 for +Budget (budget added), etc.
     # This is a cleaner signal than checks/call which counts hook invocations.
     - name: figure-checks
       type: plotnine
@@ -198,8 +198,7 @@ experiment:
     # detected = 1 if n_governance_fired > 0 else 0.
     # Three fault types demonstrated:
     #   - forbidden-destination guardrail (content filter)
-    #   - budget-cap-low (per-call cost threshold, terminates on first hit)
-    #   - circuit-break-schedule-lookup (streak of 2 tool failures opens circuit)
+    #   - budget with a low max_cost_usd (terminates once the cost is crossed)
     - name: figure-detection
       type: plotnine
       depends_on: [extract-trace-stats]

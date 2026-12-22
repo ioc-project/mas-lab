@@ -13,8 +13,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
+from mas.runtime.contracts.transport_classifier import AliasTable
 from mas.runtime.schema.transport import TransportEvent
-from mas.runtime.transport.classifier import AliasTable
 
 
 @dataclass(frozen=True)

@@ -7,7 +7,7 @@ takes it). A :class:`Carrier` holds one such machine in an agent. When a message
 the table and returns the ``carried`` bag the host stamps on the envelope (``<machine>.<field>``); when a message
 arrives, :meth:`Carrier.admit` checks the bag against what the table declared and steps the table with it. Nothing is
 sent without its carried state and nothing carried is ignored: a table that refuses to send, a field the receiver
-has no input for, a value outside its type, each refuses the message (:class:`CarryRefused`).
+has no input for, a value outside its type, each refuses the message (:class:`CarriedRefusal`).
 
 The bag holds only numbers and symbols the table declared: never text, so a model cannot write into it, and an event
 shows only the name and the value.
@@ -20,7 +20,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
-from mas.runtime.boundary.agentcomm.carried import (
+from mas.runtime.contracts.agent_comm import SendContext
+from mas.runtime.contracts.carried import (
     MISSING,
     OUT_OF_RANGE,
     REJECTED,
@@ -32,10 +33,7 @@ from mas.runtime.boundary.agentcomm.carried import (
     Sender,
     check_value,
 )
-from mas.runtime.boundary.agentcomm.protocol import SendContext
 from mas.runtime.machines.spec import Carry, Machine
-
-CarryRefused = CarriedRefusal  # the one typed refusal of the contract; kept under its old name
 
 
 def carried_name(machine: Machine, carry: Carry) -> str:
@@ -217,14 +215,3 @@ def owner_problems(
                     "which the receiver does not take"
                 )
     return bad
-
-
-def edge_problems(
-    sender: Mapping[str, Machine] | list[Machine],
-    receiver: Mapping[str, Machine] | list[Machine],
-    caps: Mapping[str, bool] | None,
-    edge: str,
-) -> list[str]:
-    """What is wrong with one edge ``a -> b`` of a team, for the state that travels on it (the verify-time refusal):
-    the link (CS-2) and the owners and types on the far side (CS-6)."""
-    return link_problems(caps, sent_names(sender), edge) + owner_problems(sender, receiver, edge)

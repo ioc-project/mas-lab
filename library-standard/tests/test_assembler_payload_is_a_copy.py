@@ -7,7 +7,7 @@ from __future__ import annotations
 import copy
 
 from mas.library.standard.plugins.context.assembler import ContextAssemblerPlugin
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 
 
 async def test_editing_the_payload_does_not_edit_the_committed_history() -> None:

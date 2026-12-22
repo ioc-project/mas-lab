@@ -15,7 +15,7 @@ import threading
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
-DOOR_MODULE = "mas.runtime.boundary.host_doors"
+DOOR_MODULE = "mas.runtime.doors"
 
 
 def counted(
@@ -39,7 +39,7 @@ def counted(
 @contextlib.contextmanager
 def door_calls(name: str) -> Iterator[list[str]]:
     """Count the calls of the host's real door ``name`` made through any API built while it is on."""
-    from mas.runtime.boundary import host_doors
+    from mas.runtime import doors as host_doors
 
     seen: list[str] = []
     real = host_doors.DOORS[name]

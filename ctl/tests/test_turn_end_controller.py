@@ -13,8 +13,8 @@ from mas.ctl.session.controller import SessionController
 from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.receive_host import ReceiveHost
 from mas.library.standard.lib.comm.turn_end import current_turn_id
-from mas.runtime.boundary.turn_end import build_turn_end
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
+from mas.runtime.contracts.turn_end import build_turn_end
 from mas.runtime.schema.egress import EmitClientResponse
 
 END = {"call": "send", "with": {"to": "a2", "end": True}}
@@ -98,7 +98,7 @@ def test_a_peer_turn_that_waits_for_a_human_ends_once_when_the_operator_answers_
     from mas.ctl.executor.mas_session import make_workflow_send
     from mas.ctl.executor.stacks import ChainHandles
     from mas.library.standard.lib.comm.message import message_envelope
-    from mas.runtime.boundary.agentcomm.protocol import inbound_send
+    from mas.runtime.contracts.agent_comm import inbound_send
 
     handles = ChainHandles()
     held = _trace(paused=True)
@@ -157,7 +157,7 @@ def test_a_steer_on_an_idle_agent_begins_its_turn_in_the_slot_of_the_inbox() -> 
 
 def test_a_steer_on_a_paused_session_starts_no_turn() -> None:
     import pytest
-    from mas.runtime.boundary.control.contract import SessionPaused
+    from mas.runtime.contracts.control import SessionPaused
     from mas.runtime.session import SessionStatus
 
     fed: list[Any] = []

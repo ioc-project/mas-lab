@@ -4,8 +4,8 @@
 
 from __future__ import annotations
 
+from mas.runtime.contracts.transport_classifier import Alias, AliasTable
 from mas.runtime.schema.transport import DISCOVERY
-from mas.runtime.transport.classifier import Alias, AliasTable
 
 ALIASES = AliasTable(
     events={

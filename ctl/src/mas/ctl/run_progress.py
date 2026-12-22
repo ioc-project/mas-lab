@@ -15,10 +15,6 @@ def set_run_progress(verbosity: int) -> None:
     _compact_active = verbosity == 0
 
 
-def is_active() -> bool:
-    return _compact_active
-
-
 def _terminal_width() -> int:
     return shutil.get_terminal_size(fallback=(80, 24)).columns
 

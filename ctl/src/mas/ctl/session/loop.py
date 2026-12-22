@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mas.runtime.boundary.loop import AgentLoop, LoopReply, LoopTask
+from mas.runtime.contracts.agent_loop import AgentLoop, LoopReply, LoopTask
 from mas.runtime.session import SessionStatus
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ class KernelLoop:
         self._ensure_session = ensure_session
 
     def run(self, task: LoopTask) -> LoopReply:
-        from mas.runtime.boundary.control.contract import SessionPaused
+        from mas.runtime.contracts.control import SessionPaused
 
         session = self._ensure_session(task.context_id)
         if session.status == SessionStatus.PAUSED:

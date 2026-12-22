@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 from mas.runtime.machines import spec
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.schema.ingress import EngineIoReturn, HitlResolve

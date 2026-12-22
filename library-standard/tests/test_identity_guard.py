@@ -11,7 +11,7 @@ import pytest
 from mas.library.standard.lib.identity import observe
 from mas.library.standard.lib.identity.requirements import GateConfigError
 from mas.library.standard.plugins.identity.guard import DEFAULT_PROTECT, KNOWN_TOOLS, IdentityGuard
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 

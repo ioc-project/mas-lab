@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+from mas.runtime.driver.tables import Driven
 from mcp.server.extension import Extension, MethodBinding
 from mcp.shared.exceptions import MCPError
 from mcp.types import (
@@ -20,6 +21,44 @@ from mcp.types import (
     RequestParams,
 )
 from pydantic import ConfigDict, Field
+
+from library_ioa.plugins.mcp import machines
+
+# What a task may do next (finish, cancel, take an answer) is the machine ``mcp_task``, driven by the loop: E-MCP
+# runs the tool (``run_tool``) and stops the runner (``cancel_runner``) through ``_Runs``; the extension holds the
+# record.
+_TASK = Driven(machines.TASK, machines.TABLE)
+
+
+class _Runs:
+    """What E-MCP calls for one task: the tool callback (then the table is told it settled) and the runner."""
+
+    def __init__(self, record: "TaskRecord", callback: Any = None, delay: float = 0.0) -> None:
+        self.record, self.callback, self.delay = record, callback, delay
+
+    async def run_tool(self) -> None:
+        if self.callback is not None:
+            await self.callback(self.record, self.delay)
+
+    def cancel_runner(self) -> None:
+        if self.record.runner is not None:
+            self.record.runner.cancel()
+
+
+async def _step(record: "TaskRecord", event: str, runs: _Runs | None = None) -> list[str]:
+    """Steps of ``mcp_task`` from the record's status (re-read after each command, which may change it); the record
+    takes the new status. Returns the output of every step the event caused."""
+
+    def status() -> tuple[str, str]:
+        return record.status, "none" if record.input_requests is None else "some"
+
+    def keep(state: tuple) -> None:
+        record.status = state[0]
+
+    nxt, outs, _ = await _TASK.arun(status(), event, runs or _Runs(record), keep=keep, again=status)
+    record.status = nxt[0]
+    return outs
+
 
 TASKS_EXTENSION = "io.modelcontextprotocol/tasks"
 
@@ -143,13 +182,11 @@ class MCPTasksExtension(Extension):
     async def _finish(self, record: TaskRecord, delay: float) -> None:
         try:
             await asyncio.sleep(min(delay, 0.2))
-            if record.status == "cancelled":
+            outs = await _step(record, "due", _Runs(record, self._finish_callback, delay))
+            if outs[0] == "dropped":
                 return
-            if self._finish_callback is not None:
-                await self._finish_callback(record, delay)
-            if record.status == "working":
+            if "default_result" in outs:
                 label = str(record.arguments.get("label") or record.arguments.get("user_name") or "result")
-                record.status = "completed"
                 record.result = {
                     "resultType": "complete",
                     "content": [{"type": "text", "text": f"Computed {label}"}],
@@ -157,7 +194,7 @@ class MCPTasksExtension(Extension):
                 }
             record.last_updated_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         except asyncio.CancelledError:
-            record.status = "cancelled"
+            await _step(record, "stop_runner")
             record.last_updated_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
     async def intercept_tool_call(self, params: CallToolRequestParams, ctx: Any, call_next: Any) -> Any:
@@ -177,7 +214,6 @@ class MCPTasksExtension(Extension):
         record = TaskRecord(task_id=str(uuid4()), name=params.name, arguments=arguments)
         self._tasks[record.task_id] = record
         if params.name == "confirm_delete":
-            record.status = "input_required"
             record.input_requests = {
                 "confirm": elicit_request(
                     f"Confirm deletion of {record.arguments.get('filename', 'file')}",
@@ -185,12 +221,13 @@ class MCPTasksExtension(Extension):
                     ["confirm"],
                 )
             }
+            await _step(record, "needs_input")
         elif params.name == "multi_input":
-            record.status = "input_required"
             record.input_requests = {
                 "first": elicit_request("First input", {"name": {"type": "string"}}, ["name"]),
                 "second": elicit_request("Second input", {"confirm": {"type": "boolean"}}, ["confirm"]),
             }
+            await _step(record, "needs_input")
         else:
             delay = float(record.arguments.get("seconds", 0.05))
             record.runner = asyncio.create_task(self._finish(record, delay))
@@ -203,12 +240,12 @@ class MCPTasksExtension(Extension):
     async def _update(self, ctx: Any, params: UpdateTaskParams) -> dict[str, Any]:
         self._require_tasks(ctx)
         record = self._record(params.task_id)
-        if record.status == "input_required" and record.input_requests is not None:
+        answered_all = record.input_requests is not None and set(record.input_requests) <= set(params.input_responses)
+        if (await _step(record, "answer_all" if answered_all else "answer_partial"))[0] != "ignored":
             for key in params.input_responses:
-                record.input_requests.pop(key, None)
-            if not record.input_requests:
+                record.input_requests.pop(key, None)  # type: ignore[union-attr]
+            if answered_all:
                 record.input_requests = None
-                record.status = "completed"
                 record.result = {
                     "resultType": "complete",
                     "content": [{"type": "text", "text": "Input accepted"}],
@@ -220,9 +257,6 @@ class MCPTasksExtension(Extension):
     async def _cancel(self, ctx: Any, params: CancelTaskRequestParams) -> dict[str, Any]:
         self._require_tasks(ctx)
         record = self._record(params.task_id)
-        if record.status not in {"completed", "failed", "cancelled"}:
-            record.status = "cancelled"
+        if (await _step(record, "cancel"))[0] == "cancel_runner":
             record.last_updated_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-            if record.runner is not None:
-                record.runner.cancel()
         return self._ack()

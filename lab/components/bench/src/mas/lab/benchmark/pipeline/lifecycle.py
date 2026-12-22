@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from mas.lab.benchmark.pipeline.channel import get_channel, get_stream_id, set_stream_id
+from mas.lab.benchmark.pipeline.channel import get_channel, set_stream_id
 from mas.lab.benchmark.pipeline.counters import counters
 from mas.lab.benchmark.pipeline.keys import RunKey
 
@@ -84,7 +84,3 @@ def terminal_run(key: RunKey, status: str, **extra: Any) -> None:
             )
         except Exception:
             logger.debug("demo-ui seal ingest skipped", exc_info=True)
-
-
-def current_run_stream() -> str | None:
-    return get_stream_id()

@@ -36,8 +36,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -56,6 +55,8 @@ class ToolProviderSubject:
     hang: Callable[[], tuple[Any, str, dict[str, Any]]] | None = None
     # how many resources (a session, a process, a connection) a provider still holds; None when it cannot say
     held: Callable[[Any], int] | None = None
+    # a provider whose server is down (a refused connection), built with or without typed errors; None when it has none
+    down: Callable[[bool], Any] | None = None
 
     def provider(self) -> Any:
         return self.make()
@@ -350,7 +351,7 @@ def _close_releases(s: ToolProviderSubject) -> None:
 )
 def _result_shape(s: ToolProviderSubject) -> None:
     from mas.runtime.contracts.tool_contract import ToolResultEnvelope
-    from mas.runtime.engine.tool_dispatch import format_tool_result
+    from mas.runtime.driver.executors.tool import format_tool_result
 
     if not s.calls:
         raise AssertionError("the subject must give `calls`: a tool name and arguments that succeed")
@@ -486,6 +487,36 @@ class _McpClient:
         return {"content": [{"type": "text", "text": arguments.get("text", "")}]}
 
 
+class _DownClient:
+    """The MCP client wrapper of a server that refuses the connection."""
+
+    def __init__(self) -> None:
+        self.open = False
+
+    async def _refuse(self) -> None:
+        import httpx
+
+        raise httpx.ConnectError("refused", request=httpx.Request("POST", "http://127.0.0.1:9/mcp"))
+
+    async def list_tools(self, **_kw):
+        await self._refuse()
+
+    async def call_tool(self, tool_name: str, arguments: dict, **_kw):
+        await self._refuse()
+
+    def invalidate_list_cache(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+def stub_mcp_down(typed: bool = False) -> Any:
+    from library_ioa.plugins.mcp.provider import MCPToolProvider
+
+    return MCPToolProvider(_DownClient(), provider_name="stub", tools_claim="*", typed_errors=typed)
+
+
 def stub_mcp(claim: Any = "*") -> Any:
     from library_ioa.plugins.mcp.provider import MCPToolProvider
 
@@ -511,7 +542,11 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> ToolProviderSubjec
         "ClaimedMcp": lambda: (stub_mcp(("echo", "stall")), "stall", {}),
     }.get(plugin_name)
     held = {"mcp": lambda p: int(p._client.open), "ClaimedMcp": lambda p: int(p._client.open)}.get(plugin_name)
-    return ToolProviderSubject(make, plugin_name, STUB_CALLS, hang, held)
+    down = {
+        "mcp": stub_mcp_down,
+        "ClaimedMcp": stub_mcp_down,
+    }.get(plugin_name)
+    return ToolProviderSubject(make, plugin_name, STUB_CALLS, hang, held, down)
 
 
 def declared(subject: ToolProviderSubject) -> set[str]:
@@ -529,21 +564,105 @@ def declared(subject: ToolProviderSubject) -> set[str]:
         found.add("claim")
     if any(spec.get("read_only") is True for spec in _specs(p)):
         found.add("read_only_tool")
+    if has("listing"):
+        found.add("listing")
+    if has("probe"):
+        found.add("probe")
+    if hasattr(p, "typed_errors"):
+        found.add("typed_errors")
     return found
 
 
-def run_invariants(subject: ToolProviderSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("tool_provider", declared(subject)))
+@invariant(
+    "TP-18",
+    "listing() answers the names of the tools it serves: the same names list_tools gives, distinct, stable between "
+    "asks, and inside its claim when it has one.",
+)
+def _listing_names(s: ToolProviderSubject) -> None:
+    p = s.provider()
+    names = _run(p.listing())
+    assert isinstance(names, tuple) and all(isinstance(n, str) for n in names), f"listing() answered {names!r}"
+    assert len(set(names)) == len(names), f"listing() names a tool twice: {names}"
+    assert set(names) == set(_served(p)), f"listing() says {sorted(names)}, list_tools says {sorted(_served(p))}"
+    assert _run(p.listing()) == names, "listing() changed between two asks"
+    claim = getattr(p, "tools_claim", "*")
+    if isinstance(claim, tuple):
+        assert set(names) <= set(claim), f"listing() names {sorted(set(names) - set(claim))}, outside the claim"
 
 
-class ToolProviderConformance:
+@invariant(
+    "TP-19",
+    "probe() answers a Probe and never raises: ok for a provider whose server answers, not ok, with a reason, for one "
+    "whose server is down.",
+)
+def _probe_answers(s: ToolProviderSubject) -> None:
+    from mas.runtime.reliability.provider_caps import Probe
+
+    if s.down is None:
+        raise AssertionError("the subject has no provider whose server is down")
+    up = _run(s.provider().probe())
+    assert isinstance(up, Probe) and up.ok is True, f"a live provider probed as {up!r}"
+    try:
+        down = _run(s.down(False).probe())
+    except Exception as exc:  # noqa: BLE001
+        raise AssertionError(f"probe() of a provider that is down raised {type(exc).__name__}") from exc
+    assert down.ok is False and down.error, f"a provider that is down probed as {down!r}"
+
+
+@invariant(
+    "TP-20",
+    "Typed errors are opt-in: off, a call to a server that is down answers an error result; on, it raises a "
+    "ClassifiedFailure with sent=False (the request never left), and listing() raises the same either way.",
+)
+def _typed(s: ToolProviderSubject) -> None:
+    from mas.runtime.reliability.classes import ClassifiedFailure
+
+    if s.down is None:
+        raise AssertionError("the subject has no provider whose server is down")
+    refused, said = _refused(s.down(False), "echo", {"text": "x"})
+    assert refused, f"a call to a server that is down was answered: {said[:120]}"
+    try:
+        _run(s.down(False).acall_tool("echo", {"text": "x"}, ctx=None, user=""))
+    except ClassifiedFailure:
+        raise AssertionError(
+            "with typed errors off a failed call raised: the default must stay an error result"
+        ) from None
+    except Exception:  # noqa: BLE001 - not the typed failure; any other raise is the provider's own
+        pass
+    try:
+        _run(s.down(True).acall_tool("echo", {"text": "x"}, ctx=None, user=""))
+    except ClassifiedFailure as exc:
+        assert exc.sent is False, "a refused connection says the request left"
+    except Exception as exc:  # noqa: BLE001
+        raise AssertionError(
+            f"with typed errors on a failed call raised {type(exc).__name__}, not ClassifiedFailure"
+        ) from exc
+    else:
+        raise AssertionError("with typed errors on a call to a server that is down returned an answer")
+    if "listing" in declared(s):
+        try:
+            _run(s.down(False).listing())
+        except ClassifiedFailure as exc:
+            assert exc.sent is False, "listing() of a server that refused the connection says the request left"
+        else:
+            raise AssertionError("listing() of a server that is down returned names")
+
+
+KIT = Kit(INVARIANTS, "tool_provider", declared)
+run_invariants = KIT.run
+
+
+class ToolProviderConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class`` or override ``make_plugin``, and every invariant runs."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
     calls: dict[str, dict[str, Any]] = {}  # noqa: RUF012
     make_hanging: Callable[[], tuple[Any, str, dict[str, Any]]] | None = None
     held_by: Callable[[Any], int] | None = None
+    make_down: Callable[[bool], Any] | None = None
 
     def make_plugin(self):
         assert self.plugin_class is not None, "set plugin_class or override make_plugin"
@@ -556,15 +675,5 @@ class ToolProviderConformance:
             self.calls,
             self.make_hanging,
             self.held_by,
+            self.make_down,
         )
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("tool_provider", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

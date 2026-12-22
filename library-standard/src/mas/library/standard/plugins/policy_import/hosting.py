@@ -27,15 +27,15 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain, egress_from_config
 from mas.runtime.contracts.policy_importer import PolicyImporter
+from mas.runtime.edge.gov_chain import GovernancePluginChain
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.machines.policy import STRICTNESS, Facts, PolicySet, compile_when
 from mas.runtime.machines.spec import Machine, from_dict
 from mas.runtime.spec.yaml_errors import safe_yaml_load
 
 if TYPE_CHECKING:
-    from mas.runtime.boundary.gov.policy import EgressIntentView
+    from mas.runtime.contracts.governance import EgressIntentView
     from mas.runtime.kernel.config import KernelConfig
 
 #: A document is read whole; a customer's policy is not megabytes, and an alias bomb is not a policy.
@@ -319,13 +319,6 @@ class ImportedGovernance:
         return None
 
 
-class _Profile:
-    plugin_id = "governance-profile"
-
-    def evaluate_egress(self, intent: EgressIntentView, *, config: KernelConfig) -> tuple[Any, str, str]:
-        return egress_from_config(intent, config=config)
-
-
 def attach(kernel: Any) -> ImportedPolicies:
     """Make ``kernel`` run the tables of importers: its policy set becomes an :class:`ImportedPolicies` and its
     governance chain gets :class:`ImportedGovernance`. Call it before the first table is added (``add_policy``)."""
@@ -335,7 +328,7 @@ def attach(kernel: Any) -> ImportedPolicies:
         raise ValueError("attach the importer's policy set before any policy table is added")
     policies = ImportedPolicies(services=kernel.policies.services)
     inner = kernel.config.egress_governance_plugin
-    rest = list(inner.plugins) if isinstance(inner, GovernancePluginChain) else [inner or _Profile()]
+    rest = list(inner.plugins) if isinstance(inner, GovernancePluginChain) else ([inner] if inner is not None else [])
     chain = GovernancePluginChain([ImportedGovernance(policies), *rest])
     kernel.policies = policies
     kernel.config = replace(kernel.config, egress_governance_plugin=chain)

@@ -26,20 +26,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-import pytest
-from mas.runtime.boundary.send_api import AddressView
-from mas.runtime.boundary.turn_end import ERROR, NO_SEND, EndCall, Stop, TurnContext, TurnEndError
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.runtime.contracts.send_api import AddressView
+from mas.runtime.contracts.turn_end import ERROR, NO_SEND, EndCall, Stop, TurnContext, TurnEndError
+from mas.testkit.contracts.base import Conformance, Kit, make_registry, unwrap_factory
 
 INVARIANTS, invariant = make_registry()
-
-
-def _unwrap(make: Callable[..., Any]) -> Callable[..., Any] | None:
-    """The class and params a ``lambda: cls(**params)`` closes over, so arguments can be added to the call."""
-    cells = [c.cell_contents for c in (getattr(make, "__closure__", None) or ())]
-    cls = next((c for c in cells if isinstance(c, type)), None)
-    params = next((c for c in cells if isinstance(c, dict)), {})
-    return (lambda **kw: cls(**{**params, **kw})) if cls is not None else None
 
 
 @dataclass
@@ -52,7 +43,7 @@ class TurnEndSubject:
         try:
             return self.make(**kw)
         except TypeError:
-            base = _unwrap(self.make)
+            base = unwrap_factory(self.make)
             if base is None or not kw:
                 raise
             return base(**kw)
@@ -287,7 +278,7 @@ def _configured(s: TurnEndSubject, **kw: Any) -> Any:
 def _resolved(call: EndCall, who: str) -> None:
     """What the send APIs of an agent make of *call*: a send that ends the turn, or a failure of the plugin."""
     from mas.library.standard.plugins.send_api.builtin import Reply
-    from mas.runtime.boundary.send_api import build_send_api
+    from mas.runtime.contracts.send_api import build_send_api
 
     apis = [*build_send_api(_SEND_SPEC), Reply()]
     api = next((a for a in apis if a.owns(call.name)), None)
@@ -402,7 +393,7 @@ class _Host:
         from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
         from mas.library.standard.lib.comm.receive_host import ReceiveHost
         from mas.library.standard.plugins.send_api.builtin import Reply
-        from mas.runtime.boundary.send_api import build_send_api
+        from mas.runtime.contracts.send_api import build_send_api
 
         self.sent: list[tuple[str, bool]] = []
         self.plugin = plugin
@@ -426,7 +417,7 @@ class _Host:
         return "ok"
 
     def turn(self, run: Callable[[str], Any], *, delegated: bool = False, sender: str = "b") -> Any:
-        from mas.runtime.boundary.agentcomm.protocol import bound_inbound
+        from mas.runtime.contracts.agent_comm import bound_inbound
 
         with bound_inbound(sender=sender, intent="task"):
             return self.host._run_counted(("a", "s"), run, "go", delegated=delegated, trace="0" * 32)
@@ -443,7 +434,7 @@ class _Host:
 )
 def _one_termination(s: TurnEndSubject) -> None:
     from mas.library.standard.lib.comm.turn_end import END_HEADER, check_end, note_end
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     chosen = s.plugin()
     if "end_call" in declared(s):
@@ -529,7 +520,7 @@ def _one_termination(s: TurnEndSubject) -> None:
 )
 def _delegation_bounds(s: TurnEndSubject) -> None:
     from mas.library.standard.lib.comm.receive_host import sender_waits
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError, bound_depth
+    from mas.runtime.contracts.agent_comm import AgentCommError, bound_depth
 
     def waits(h: _Host, n: int) -> None:
         from contextlib import ExitStack
@@ -587,12 +578,14 @@ def declared(subject: TurnEndSubject) -> set[str]:
     return out
 
 
-def run_invariants(subject: TurnEndSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("turn_end", declared(subject)))
+KIT = Kit(INVARIANTS, "turn_end", declared)
+run_invariants = KIT.run
 
 
-class TurnEndConformance:
+class TurnEndConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -600,14 +593,3 @@ class TurnEndConformance:
     def _subject(self) -> TurnEndSubject:
         assert self.plugin_class is not None, "set plugin_class"
         return TurnEndSubject(self.plugin_class, self.plugin_name or self.plugin_class.__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("turn_end", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

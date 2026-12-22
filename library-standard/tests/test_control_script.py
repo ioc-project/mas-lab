@@ -6,15 +6,15 @@ from types import SimpleNamespace
 import pytest
 from mas.ctl.session.controller import SessionController
 from mas.ctl.session.manager import SessionManager
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.library.standard.plugins.control.script import (
     parse_control_chain,
     parse_control_script,
     resolve_curl_data,
 )
 from mas.library.standard.plugins.governance.debug_script import DebugScriptPlugin
-from mas.runtime.boundary.control.contract import ControlCapability, SessionNotStopped
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.runtime.contracts.control import ControlCapability, SessionNotStopped
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 from mas.runtime.schema.observability import ObsEventKind
 from mas.runtime.session.snapshot import SnapshotTree
 
@@ -128,7 +128,7 @@ def test_debug_script_at_file_is_the_same_as_script_file() -> None:
 
 def test_backtrack_records_a_sibling_on_the_snapshot_tree(tmp_path: Path) -> None:
     from mas.ctl.adapters.checkpoint import JsonCheckpointStore
-    from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
+    from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
     from mas.runtime.session import ManifestRef, Session, SessionLineage
 
     store = JsonCheckpointStore(tmp_path)

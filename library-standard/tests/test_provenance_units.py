@@ -15,7 +15,7 @@ from mas.library.standard.lib.observability.native.emit_transition import projec
 from mas.library.standard.lib.observability.native.project import boundary_dict_from_transition
 from mas.library.standard.lib.observability.native.transform import TransformContext
 from mas.library.standard.lib.stack import Envelope, Stack, StackError
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.contracts.observability import TransitionEvent
 from mas.runtime.transport import emit
 from mas.testkit.mocks.layer import MockLower
 

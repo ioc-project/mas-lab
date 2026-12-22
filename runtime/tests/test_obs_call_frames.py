@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 from mas.runtime.aio import new_thread
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 
 
 @pytest.mark.asyncio

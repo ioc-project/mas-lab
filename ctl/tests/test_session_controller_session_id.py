@@ -6,10 +6,10 @@ from __future__ import annotations
 
 import pytest
 from mas.ctl.session.controller import ConversationConfig, SessionController
-from mas.runtime.boundary.control.contract import SessionBusy
-from mas.runtime.boundary.gov.transition import GovTransition
+from mas.runtime.contracts.control import SessionBusy
+from mas.runtime.contracts.governance import GovTransition
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.schema.ingress import EngineIoReturn

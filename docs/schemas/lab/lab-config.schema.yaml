@@ -3,6 +3,8 @@
 $schema: "http://json-schema.org/draft-07/schema#"
 $id: "mas-lab/lab-config/v1"
 title: "mas-lab lab-config manifest (v1)"
+# The name this schema answers to in the kind index (a manifest names its kind in `kind:` or by shape).
+x-kind: "lab-config"
 description: >
   Schema for lab-config.yaml — interactive MAS demo configuration.
   Top-level key must be 'lab:'.  All relative paths are resolved from

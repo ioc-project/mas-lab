@@ -9,9 +9,9 @@ from unittest.mock import MagicMock
 
 import pytest
 from ci_llm import web_search_engine
-from mas.runtime.boundary.context.assemble import assemble_llm_messages
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
+from mas.runtime.contracts.context_assembly import assemble_llm_messages
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.schema.ingress import HitlResolve
 from mas.runtime.schema.observability import ObsEventKind

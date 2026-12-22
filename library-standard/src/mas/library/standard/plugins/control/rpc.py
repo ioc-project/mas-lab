@@ -17,7 +17,7 @@ from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any
 
-from mas.runtime.boundary.control.contract import ControlDenied, SessionNotStopped, SessionPaused
+from mas.runtime.contracts.control import ControlDenied, SessionNotStopped, SessionPaused
 
 _KWARGS_METHODS = frozenset(
     {

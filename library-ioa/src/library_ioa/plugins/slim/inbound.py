@@ -17,9 +17,17 @@ from mas.library.standard.lib.comm.payload import PUBLISH_INTENT, inbound_payloa
 from mas.library.standard.lib.stack import StackError
 from mas.library.standard.lib.stack.agent_comm import inbound_envelope
 from mas.runtime.aio import acall
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, bound_inbound
+from mas.runtime.contracts.agent_comm import AgentCommError, bound_inbound
+from mas.runtime.driver.tables import Driven
 
+from library_ioa.plugins.slim import machines
 from library_ioa.plugins.slim.actor import MAX_READ_ERRORS, SlimBindingError
+
+# When a link drops its connection after read failures in a row is the machine ``slim_link``; the link holds the count
+# and the flag as attributes (``_read_errors``, ``_need_reconnect``) and the machine says what changes; E-SLIM calls
+# ``close_connection`` of the link when the table asks to drop the connection.
+_LINK = Driven(machines.LINK, machines.TABLE)
+_LIMIT = _LINK.machine.params_for(limit=MAX_READ_ERRORS)
 
 logger = logging.getLogger(__name__)
 # What a peer sees when a request or a reply could not be handled. It never carries the failure's text.
@@ -40,6 +48,17 @@ class SlimInbound:
 
     _host: Any = None  # the session's inbox host; a link made without one builds its own on the first request
     session: str = ""
+
+    def _link(self, event: str) -> str:
+        """One step of ``slim_link`` from the link's count and flag; the link takes the new ones; returns its output."""
+        state = (self._read_errors, "yes" if self._need_reconnect else "no")
+        nxt, out, _ = _LINK.fire(state, event, self, _LIMIT, keep=self._keep_link)
+        self._keep_link(nxt)
+        return out
+
+    def _keep_link(self, state: tuple) -> None:
+        self._read_errors, flag = state
+        self._need_reconnect = flag == "yes"
 
     async def _on_inbound(self, msg: Any) -> bytes | None:
         token = HANDLING_LINK.set(self)
@@ -207,7 +226,7 @@ class SlimInbound:
             host.note_received()
             from mas.library.standard.lib.comm.headers import get_headers
             from mas.library.standard.lib.comm.message import message_envelope
-            from mas.runtime.boundary.agentcomm.protocol import current_session, inbound_send
+            from mas.runtime.contracts.agent_comm import current_session, inbound_send
 
             rec = inbound_send()
             env, _ignored = message_envelope(
@@ -264,7 +283,7 @@ class SlimInbound:
                     if _is_session_gone(exc):
                         return
                     if _is_idle_timeout(exc):
-                        self._read_errors = 0
+                        self._link("read_ok")
                         continue
                     self._note_read_error()
                     logger.exception("slim listen failed")
@@ -272,7 +291,7 @@ class SlimInbound:
                     continue
                 except asyncio.CancelledError:
                     return
-                self._read_errors = 0
+                self._link("read_ok")
                 if session.is_initiator():
                     continue
                 self._adopt_session(session)
@@ -298,7 +317,7 @@ class SlimInbound:
                 if self._stopped or _is_session_gone(exc):
                     return
                 if _is_idle_timeout(exc):
-                    self._read_errors = 0
+                    self._link("read_ok")
                     continue
                 self._note_read_error()
                 logger.exception("slim inbound read failed")
@@ -308,7 +327,7 @@ class SlimInbound:
                 continue
             except asyncio.CancelledError:
                 return
-            self._read_errors = 0
+            self._link("read_ok")
             # A handler runs a whole turn and may send to another agent, so each frame is served by its own
             # task and a worker thread: on this loop a handler would freeze every agent of the process and
             # could not wait for a reply. The lock keeps one session's frames in order.
@@ -342,10 +361,10 @@ class SlimInbound:
             await self._astop()
 
     def _note_read_error(self) -> None:
-        self._read_errors += 1
-        if self._read_errors < MAX_READ_ERRORS:
-            return
-        self._need_reconnect = True
+        self._link("read_failed")
+
+    def close_connection(self) -> None:
+        """E-SLIM: the ``close_connection`` command of ``slim_link`` (a closed connection stays closed)."""
         logger.warning("slim dropping the connection after %s read failures", MAX_READ_ERRORS)
         service, conn_id = self._service, self._conn_id
         if service is None:

@@ -8,11 +8,17 @@ from collections.abc import Sequence
 from typing import Any
 
 from mas.library.standard.lib.comm.capabilities import merge_capabilities
+from mas.library.standard.lib.stack import machines
 from mas.library.standard.lib.stack.envelope import Envelope
 from mas.library.standard.lib.stack.errors import StackError
 from mas.library.standard.lib.stack.layer import Handler, Layer
 from mas.library.standard.lib.stack.trace import child_traceparent
-from mas.runtime.boundary.agentcomm.protocol import ambient_traceparent, bound_send_traceparent, current_span
+from mas.runtime.contracts.agent_comm import ambient_traceparent, bound_send_traceparent, current_span
+from mas.runtime.driver.tables import Driven
+
+# Whether the stack runs its layers' start and stop is the machine ``stack_lifecycle``, driven by the loop: E-STACK
+# calls ``start_layers`` and ``stop_layers`` below, and tells the table how the start ended.
+_LIFE = Driven(machines.LIFECYCLE, machines.TABLE)
 
 
 class Stack:
@@ -46,8 +52,13 @@ class Stack:
             layer.bind(self._layers[index - 1])
         for index, layer in enumerate(self._layers):
             layer.bind_above(self._layers[index + 1 :])
-        self._started = False
-        self._stopped = False
+        self._life: tuple[str, str] = ("no", "no")  # (started, stopped), the state of ``stack_lifecycle``
+
+    def _step(self, event: str) -> None:
+        self._life, _out, _ = _LIFE.fire(self._life, event, self, keep=self._keep)
+
+    def _keep(self, state: tuple[str, str]) -> None:
+        self._life = state
 
     @property
     def layers(self) -> tuple[Layer, ...]:
@@ -85,25 +96,20 @@ class Stack:
 
     def start(self) -> None:
         """Start every layer, bottom first. A layer that fails to start stops the stack, then its error is raised."""
-        if self._started:
-            return
-        try:
-            for layer in self._layers:
-                layer.start()
-        except BaseException:
-            try:
-                self.stop()
-            except Exception:  # the start error is the one to report
-                pass
-            raise
-        self._started = True
+        self._step("start")
 
     def stop(self) -> None:
         """Stop every layer, top first. A layer that fails to stop does not keep the ones below it running:
         the first error is raised after the last layer stopped."""
-        if self._stopped:
-            return
-        self._stopped = True
+        self._step("stop")
+
+    def start_layers(self) -> None:
+        """E-STACK: the ``start_layers`` command of ``stack_lifecycle``."""
+        for layer in self._layers:
+            layer.start()
+
+    def stop_layers(self) -> None:
+        """E-STACK: the ``stop_layers`` command of ``stack_lifecycle``."""
         first: Exception | None = None
         for layer in reversed(self._layers):
             try:

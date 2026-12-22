@@ -9,8 +9,10 @@ from mas.library.standard.lib.comm.context import outgoing_context
 from mas.library.standard.lib.comm.headers import merge_headers
 from mas.library.standard.lib.stack import Carrier, Unauthenticated
 from mas.library.standard.lib.stack.layer import LinkIdentity
-from mas.runtime.boundary.agentcomm.carried import UNSUPPORTED, CarriedRefusal, Offer, Packet, Profile
-from mas.runtime.boundary.agentcomm.protocol import AgentCommContract, AgentCommError, SendContext, current_session
+from mas.runtime.contracts.agent_comm import AgentCommContract, AgentCommError, SendContext, current_session
+from mas.runtime.contracts.carried import UNSUPPORTED, CarriedRefusal, Offer, Packet, Profile
+from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
+from mas.runtime.reliability.provider_caps import Probe, timed_probe, typed_failure, typed_requested
 
 from library_ioa.plugins.a2a.carried_state import (
     activation_header,
@@ -34,6 +36,27 @@ def extension_uris(card: Mapping[str, Any]) -> list[str]:
 def skill_ids(card: Mapping[str, Any]) -> list[str]:
     """The ids of the skills an agent card declares."""
     return [str(item["id"]) for item in card.get("skills") or [] if isinstance(item, Mapping) and item.get("id")]
+
+
+def peer_failure(exc: BaseException) -> BaseException:
+    """*exc* of a failed A2A call as a typed :class:`ClassifiedFailure`, with ``sent`` from where it happened.
+
+    The text is :func:`peer_error`'s (a closed reason, never the peer's words). A card that could not be read failed
+    before the message was built (``sent`` False); a timeout is transient and sent unless it was the connect that timed
+    out; an answer from the peer is an application failure. Our own refusals (``AgentCommError``) stay as they are:
+    they are not the transport's."""
+    from a2a.client.errors import A2AClientTimeoutError, AgentCardResolutionError
+
+    named = peer_error(exc)
+    if named is exc and not isinstance(exc, ClassifiedFailure):
+        return exc
+    failure = typed_failure(exc, message=str(named))
+    if isinstance(exc, A2AClientTimeoutError) and failure.code == "ERROR":
+        failure = ClassifiedFailure(str(named), failure_class=FailureClass.TRANSIENT, code="TIMEOUT")
+        failure.sent = typed_failure(exc).sent
+    if isinstance(exc, AgentCardResolutionError):
+        failure.sent = False
+    return failure
 
 
 class A2AAgentComm(LinkIdentity, AgentCommContract):
@@ -82,7 +105,11 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
         services: Mapping[str, str] | None = None,
         carried_state: bool = False,
         signed_only: bool = True,
+        typed_errors: bool = False,
     ) -> None:
+        # off: a failed send raises ``AgentCommError``. on: a failure of the transport is raised as a
+        # ``ClassifiedFailure`` whose ``sent`` says whether the message left (a route stage fails over on it).
+        self.typed_errors = bool(typed_errors)
         self.carried_state = bool(carried_state)
         self.signed_only = bool(signed_only)
         # service name -> the media type of the part that carries it; the peer's card lists the same types
@@ -126,6 +153,36 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
             self._client.reset()
             raise peer_error(exc) from None
         return True
+
+    async def listing(self) -> tuple[str, ...]:
+        """The skill ids the peer's agent card declares (the card is fetched afresh). A failure is typed."""
+        try:
+            card = await self._client.aget_agent_card(fresh=True)
+        except Exception as exc:
+            self._client.reset()
+            failure = peer_failure(exc)
+            raise (
+                failure if isinstance(failure, ClassifiedFailure) else typed_failure(exc, message=str(failure))
+            ) from None
+        return tuple(dict.fromkeys(skill_ids(card)))
+
+    async def alist_agents(self) -> list[str]:
+        """The agent ids this link serves, for ``scan_peers``: the name of the peer's agent card (fetched afresh). A
+        card that cannot be read is a typed failure (``sent`` False); a card with no name serves none."""
+        try:
+            card = await self._client.aget_agent_card(fresh=True)
+        except Exception as exc:
+            self._client.reset()
+            failure = peer_failure(exc)
+            raise (
+                failure if isinstance(failure, ClassifiedFailure) else typed_failure(exc, message=str(failure))
+            ) from None
+        name = str(card.get("name") or "").strip()
+        return [name] if name else []
+
+    async def probe(self) -> Probe:
+        """Whether the peer answers for its agent card. Never raises."""
+        return await timed_probe(lambda: self.aprobe(""))
 
     def stop(self) -> None:
         self._client.close()
@@ -199,6 +256,8 @@ class A2AAgentComm(LinkIdentity, AgentCommContract):
         except Unauthenticated:
             raise  # a layer above answers the challenge; it is not a failure of the send
         except Exception as exc:
+            if self.typed_errors or typed_requested():
+                raise peer_failure(exc) from None
             raise peer_error(exc) from None
 
         status = str(response.get("status") or "").lower()

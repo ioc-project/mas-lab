@@ -9,11 +9,13 @@ import time
 from collections.abc import Mapping
 from typing import Any, Hashable
 
+from mas.runtime.machines import spec as _machines
 from mas.runtime.secrets.errors import SecretMissing
 from mas.runtime.secrets.ref import SecretRef, is_ref, parse_secret_ref
 from mas.runtime.secrets.store import SecretInfo, SecretStore
 from mas.runtime.secrets.value import SecretValue
 
+_CACHE = _machines.load("secret_cache")
 _PROCESS: list[SecretResolver] = []
 MAX_TTL_S = 300.0
 
@@ -70,14 +72,19 @@ class SecretResolver:
         with self._cache_lock:
             self._evict_expired(now)
             cached = self._cache.pop(key, None)
-            if cached is not None and token is not None and cached[1] == token:
-                self._cache[key] = cached
-                return cached[2]
+            same = "none" if token is None else "same" if cached is not None and cached[1] == token else "other"
+            if self._decide("lookup", cached is not None, same) == "serve":
+                self._cache[key] = cached  # type: ignore[assignment]
+                return cached[2]  # type: ignore[index]
         value = self._store.get(ref)
-        if token is not None and self._ttl_s > 0:
+        if self._decide("keep", False, "none" if token is None else "other") == "cache":
             with self._cache_lock:
                 self._cache[key] = (now, token, value)
         return value
+
+    def _decide(self, event: str, held: bool, token: str) -> str:
+        """One step of ``secret_cache``: ``lookup`` says ``serve`` or ``fetch``, ``keep`` says ``cache`` or ``skip``."""
+        return _machines.step(_CACHE, ("yes" if held else "no", token, "on" if self._ttl_s > 0 else "off"), event)[1]
 
     def _evict_expired(self, now: float) -> None:
         for key in [key for key, (ts, _, _) in self._cache.items() if now - ts >= self._ttl_s]:

@@ -4,23 +4,20 @@
 
 from __future__ import annotations
 
-import copy
 import json
 
 import pytest
-from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
-from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain, evaluate_egress_at_chokepoint
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView, IngressGovDecision
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
+from mas.runtime.edge.gov_chain import GovernancePluginChain, RegisteredIngressPlugin, evaluate_egress_at_chokepoint
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.kernel.egress_gate import authorize_scheduled_egress
 from mas.runtime.kernel.state import DpState, LifecycleState, QProduct, RunLedger
 from mas.runtime.machines.gov import gov_first_hold_id
 from mas.runtime.schema.egress import NoOp
-from mas.runtime.schema.governance import GovernanceAction, GovIngressProfile
+from mas.runtime.schema.governance import GovernanceAction
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.schema.ingress import (
     EngineIoReturn,
@@ -29,6 +26,7 @@ from mas.runtime.schema.ingress import (
     OperatorSteerReceived,
     ToolCallSpec,
 )
+from mas.testkit.contracts.design_pattern_world import on_error
 
 
 def _ret(io, **kw):
@@ -186,7 +184,7 @@ def _no_waits(inst) -> None:
 def test_a_blocked_ingress_error_ends_the_turn_clean() -> None:
     # Kills: ingress BLOCK leaving the failed call's wait open, so the next turn is never answered.
     inst = RuntimeInstance.from_parts(
-        engine=ErrorOnce(), config=KernelConfig(gov_ingress_profile=GovIngressProfile.BLOCK_ON_ERROR)
+        engine=ErrorOnce(), config=KernelConfig(ingress_governance_plugins=on_error(GovernanceAction.BLOCK))
     )
     first = inst.run_user_text("one")
     assert [e.code for e in first.boundary_errors]
@@ -198,7 +196,7 @@ def test_a_blocked_ingress_error_ends_the_turn_clean() -> None:
 def test_a_retried_ingress_error_is_answered_and_the_next_turn_runs() -> None:
     # Kills: ingress RETRY leaving the first call's wait open, or retrying the wrong call.
     inst = RuntimeInstance.from_parts(
-        engine=ErrorOnce(), config=KernelConfig(gov_ingress_profile=GovIngressProfile.RETRY_ON_ERROR)
+        engine=ErrorOnce(), config=KernelConfig(ingress_governance_plugins=on_error(GovernanceAction.RETRY))
     )
     first = inst.run_user_text("one")
     assert [r.content for r in first.client_responses] == ["answer-2"]
@@ -260,8 +258,8 @@ def test_a_steer_from_idle_starts_a_clean_turn() -> None:
     inst = RuntimeInstance.from_parts(engine=ScriptedEngine(), config=KernelConfig())
     inst.run_user_text("one")
     q = inst.kernel.q
-    q.hitl_tools_approved_turn = True
-    q.gov_retry_count = 2
+    q.assign("hitl_tools_approved_turn", True)
+    q.assign("gov_retry_count", 2)
     inst.feed(OperatorSteerReceived(steer_id="s1", context_text="again"))
     assert (q.hitl_tools_approved_turn, q.gov_retry_count) == (False, 0)
 
@@ -369,7 +367,7 @@ def test_a_retried_tool_of_a_parallel_batch_stays_a_tool_call() -> None:
     inst = RuntimeInstance.from_parts(
         engine=engine,
         config=KernelConfig(
-            parallel_tool_calls=True, gov_ingress_profile=GovIngressProfile.RETRY_ON_ERROR, max_gov_retries=2
+            parallel_tool_calls=True, ingress_governance_plugins=on_error(GovernanceAction.RETRY), max_gov_retries=2
         ),
     )
     t = inst.run_user_text("go")
@@ -685,7 +683,7 @@ class _ProbeInflight(ScriptedEngine):
         self.entry: dict[str, list[bool]] = {"LLM_CALL": [], "TOOL_CALL": []}
 
     async def ainvoke(self, io):
-        from mas.runtime.engine.inflight_llm import has_inflight
+        from mas.runtime.driver.inflight import has_inflight
 
         self.entry[io.op].append(has_inflight(self.inst.driver.session_id))
         return await super().ainvoke(io)
@@ -702,41 +700,41 @@ async def test_only_a_model_call_registers_as_the_interruptible_task_of_a_sessio
 
 
 def _failing_pattern(inst):
+    """The kernel's ask of the pattern writes the state and the ledger and then raises (a defect of the ask)."""
     from mas.runtime.kernel.state import RunEvent
+    from mas.testkit.contracts.pattern_seam import around
 
-    def failing(q, run, event, *, config):  # noqa: ARG001
-        q.hitl_tools_approved_turn = True
+    def failing(_real, _plugin, q, run, _event, _config):
+        q.assign("hitl_tools_approved_turn", True)
         q.dp = DpState.EVALUATING
         run.append(RunEvent(correlation_id=run.allocate_correlation_id(), response_kind="MODEL_TEXT", next_step="STOP"))
         raise RuntimeError("pattern bug")
 
-    inst.kernel.plugin.handle_event = failing
+    return around(only=inst.kernel.plugin, handle=failing)
 
 
 def test_a_pattern_that_fails_midway_leaves_neither_state_nor_ledger_half_applied() -> None:
     # Kills: a pattern error reported as PLUGIN_ERROR while its writes (a ledger row, a changed machine state,
     # a spent correlation id) stayed, so the next event met an inconsistent kernel.
-    from mas.runtime.kernel.state_serialize import run_to_dict
+    from mas.runtime.edge.state_serialize import run_to_dict
 
     inst = RuntimeInstance.from_parts(engine=ScriptedEngine(), config=KernelConfig())
     inst.run_user_text("one")
-    real = inst.kernel.plugin.handle_event
     ledger_before = run_to_dict(inst.kernel.run)
-    _failing_pattern(inst)
-    failed = inst.run_user_text("two", turn_id="u2")
+    with _failing_pattern(inst):
+        failed = inst.run_user_text("two", turn_id="u2")
     assert [e.code for e in failed.boundary_errors] == ["PLUGIN_ERROR"]
     q = inst.kernel.q
     assert (q.dp, q.hitl_tools_approved_turn) == (DpState.IDLE, False)
     assert run_to_dict(inst.kernel.run) == ledger_before
-    inst.kernel.plugin.handle_event = real
     assert [r.content for r in inst.run_user_text("three", turn_id="u3").client_responses] == ["answer-2"]
 
 
 def test_a_transition_that_raises_restores_the_state_and_the_ledger(monkeypatch) -> None:
     # Kills: an unexpected exception inside a step leaving the state and the ledger half applied.
+    from mas.runtime.edge.state_serialize import q_product_to_dict, run_to_dict
     from mas.runtime.kernel import orchestrator
     from mas.runtime.kernel.state import RunEvent
-    from mas.runtime.kernel.state_serialize import q_product_to_dict, run_to_dict
     from mas.runtime.schema.ingress import UserInputReceived
 
     inst = RuntimeInstance.from_parts(engine=ScriptedEngine(), config=KernelConfig())
@@ -744,7 +742,7 @@ def test_a_transition_that_raises_restores_the_state_and_the_ledger(monkeypatch)
     kernel = inst.kernel
 
     def broken(self, event, rollback):  # noqa: ARG001
-        self.q.hitl_tools_approved_turn = True
+        self.q.assign("hitl_tools_approved_turn", True)
         self.q.dp = DpState.EVALUATING
         self.run.append(
             RunEvent(correlation_id=self.run.allocate_correlation_id(), response_kind="MODEL_TEXT", next_step="STOP")
@@ -882,7 +880,7 @@ def test_an_egress_retry_inside_a_parallel_batch_runs_every_call_and_ends_the_tu
 
 
 def _transcript(inst):
-    from mas.runtime.boundary.context.working_memory import WorkingMemoryStore
+    from mas.library.standard.lib.context.working_memory_store import WorkingMemoryStore
 
     wm = WorkingMemoryStore()
     wm.project_new(sorted(inst.kernel.run.events, key=lambda r: r.seq))
@@ -1048,17 +1046,19 @@ def test_a_model_call_hold_survives_a_pause_and_runs_once_after_the_approval() -
     assert engine.llm_calls == 1 and [r.content for r in done.client_responses] == ["answer-1"]
 
 
-def _fail_once(inst, when) -> None:
-    real = inst.kernel.plugin.handle_event
+def _fail_once(inst, when):
+    """A context in which the kernel's ask of the pattern raises, once, for the first event ``when`` accepts."""
+    from mas.testkit.contracts.pattern_seam import around
+
     state = {"armed": True}
 
-    def failing(q, run, event, *, config):
+    def failing(real, plugin, q, run, event, config):
         if state["armed"] and when(event):
             state["armed"] = False
             raise RuntimeError("pattern bug")
-        return real(q, run, event, config=config)
+        return real(plugin, q, run, event, config)
 
-    inst.kernel.plugin.handle_event = failing
+    return around(only=inst.kernel.plugin, handle=failing)
 
 
 @pytest.mark.parametrize("kind", ["tool-result", "ctx-assembly"])
@@ -1068,10 +1068,11 @@ def test_a_pattern_that_raises_in_a_turn_in_progress_ends_that_turn_and_the_next
 
     inst = RuntimeInstance.from_parts(engine=ScriptedEngine(["t"]), config=KernelConfig())
     if kind == "tool-result":
-        _fail_once(inst, lambda e: isinstance(e, EngineIoReturn) and e.response_kind == "TOOL_RESULT")
+        failing = _fail_once(inst, lambda e: isinstance(e, EngineIoReturn) and e.response_kind == "TOOL_RESULT")
     else:
-        _fail_once(inst, lambda e: isinstance(e, CtxAssemblyComplete))
-    failed = inst.run_user_text("go")
+        failing = _fail_once(inst, lambda e: isinstance(e, CtxAssemblyComplete))
+    with failing:
+        failed = inst.run_user_text("go")
     assert [e.code for e in failed.boundary_errors] == ["PLUGIN_ERROR"]
     q = inst.kernel.q
     assert q.dp is DpState.IDLE
@@ -1086,15 +1087,15 @@ def test_a_pattern_error_while_a_hold_is_pending_keeps_the_hold() -> None:
     inst = RuntimeInstance.from_parts(
         engine=engine, config=KernelConfig(egress_governance_plugin=HoldTool("held"), parallel_tool_calls=True)
     )
-    _fail_once(inst, lambda e: isinstance(e, EngineIoReturn) and e.response_kind == "TOOL_RESULT")
-    failed = inst.run_user_text("go")
+    with _fail_once(inst, lambda e: isinstance(e, EngineIoReturn) and e.response_kind == "TOOL_RESULT"):
+        failed = inst.run_user_text("go")
     assert [e.code for e in failed.boundary_errors] == ["PLUGIN_ERROR"]
     assert len(inst.kernel.q.hitl_holds) == 1 and failed.awaiting_hitl
 
 
 def test_a_checkpoint_with_fields_this_version_does_not_know_is_refused_not_trimmed() -> None:
     # Kills: HitlHold(**row) failing with a bare TypeError, or unknown top-level fields silently dropped.
-    from mas.runtime.kernel.state_serialize import CheckpointVersionError, q_product_from_dict
+    from mas.runtime.edge.state_serialize import CheckpointVersionError, q_product_from_dict
 
     _engine, inst = _held_tool()
     data = json.loads(json.dumps(inst.kernel.snapshot()))["q"]
@@ -1104,8 +1105,8 @@ def test_a_checkpoint_with_fields_this_version_does_not_know_is_refused_not_trim
         q_product_from_dict(newer_hold)
     with pytest.raises(CheckpointVersionError, match="new_state"):
         q_product_from_dict({**data, "new_state": 1})
-    retired = {**data, "hitl_request_id": 7, "hitl_pending_ingress": ""}
-    assert q_product_from_dict(retired).hitl_holds.keys() == inst.kernel.q.hitl_holds.keys()
+    with pytest.raises(CheckpointVersionError, match="cannot be loaded"):
+        q_product_from_dict({**data, "hitl_request_id": 7})  # a field an older version wrote
 
 
 def test_a_pause_answers_the_tool_calls_it_interrupts_as_unknown_not_as_a_result() -> None:
@@ -1119,7 +1120,7 @@ def test_a_pause_answers_the_tool_calls_it_interrupts_as_unknown_not_as_a_result
     cid = kernel.run.allocate_correlation_id()
     kernel.q.apply("calls", "register", cid=cid, kind="TOOL", op="TOOL_CALL")
     kernel.q.apply("calls", "bind", cid=cid, name="slow_tool", args={"n": 1})
-    kernel.q.call_slots = {cid: "call_1_0"}
+    kernel.q.assign("call_slots", {cid: "call_1_0"})
     kernel.transition(LifecyclePause())
     (row,) = [r for r in kernel.run.events if r.correlation_id == cid]
     assert (row.response_kind, row.tool_name, row.tool_arguments, row.call_id, row.placeholder) == (
@@ -1170,7 +1171,7 @@ class ArgBatch(SimulatedEngine):
 
 
 def _declared_binds(inst):
-    from mas.runtime.boundary.context.working_memory import WorkingMemoryStore
+    from mas.library.standard.lib.context.working_memory_store import WorkingMemoryStore
 
     wm = WorkingMemoryStore()
     wm.project_new(sorted(inst.kernel.run.events, key=lambda r: r.seq))
@@ -1412,105 +1413,6 @@ def test_a_pause_that_lands_while_the_driver_is_between_steps_does_not_dispatch_
     _no_waits(inst)
 
 
-# --- Checkpoints written by the earlier tips (one hold slot, a session-wide blacklist flag) ----------------
-
-_LEGACY = json.loads(
-    (__import__("pathlib").Path(__file__).parent / "data" / "legacy_checkpoints_27744303.json").read_text()
-)
-
-
-def _legacy_instance(name: str):
-    inst = RuntimeInstance.from_parts(engine=ScriptedEngine(["lookup"]), config=KernelConfig())
-    inst.kernel.restore(copy.deepcopy(_LEGACY[name]))
-    return inst
-
-
-def test_an_older_idle_checkpoint_loads_and_the_session_goes_on() -> None:
-    # Kills: the retired fields making every older checkpoint unloadable.
-    inst = _legacy_instance("idle")
-    assert inst.kernel.q.hitl_holds == {} and inst.kernel.q.gov_state == "IDLE"
-    assert [r.content for r in inst.run_user_text("again", turn_id="u9").client_responses]
-
-
-def test_an_older_checkpoint_taken_at_a_hold_keeps_the_question_under_its_request_id() -> None:
-    # Kills: a hold lost in the migration (HITL_PENDING with nobody to answer) or answered under a new id.
-    request_id = _LEGACY["egress_hold"]["q"]["hitl_request_id"]
-    inst = _legacy_instance("egress_hold")
-    q = inst.kernel.q
-    assert list(q.hitl_holds) == [request_id] and q.gov_state == "HITL_PENDING"
-    hold = q.hitl_holds[request_id]
-    assert (hold.pending_schedule, hold.tool_name, hold.tool_arguments) == ("TOOL_CALL", "lookup", {"k": 1})
-    done = _answer(inst, request_id)
-    assert done.client_responses and done.boundary_errors == []
-    assert q.hitl_holds == {}
-    _no_waits(inst)
-
-
-def test_an_older_checkpoint_with_a_session_wide_blacklist_is_refused() -> None:
-    # Kills: loading it with the blacklist silently dropped (tools the session had blacklisted would run).
-    from mas.runtime.kernel.state_serialize import CheckpointVersionError
-
-    with pytest.raises(CheckpointVersionError, match="blacklist"):
-        _legacy_instance("blacklisted")
-
-
-def test_an_older_checkpoint_taken_while_a_result_was_held_is_refused() -> None:
-    # Kills: loading it into HITL_PENDING with no hold: the earlier versions did not save the held result.
-    from mas.runtime.kernel.state_serialize import CheckpointVersionError
-
-    with pytest.raises(CheckpointVersionError, match="did not save the result"):
-        _legacy_instance("result_hold")
-
-
-def test_an_older_checkpoint_that_saved_the_held_result_is_rebuilt_as_a_result_hold() -> None:
-    # Kills: a migration that drops a parked result it was given.
-    from mas.runtime.kernel.state_serialize import q_product_from_dict
-
-    old = json.loads(json.dumps(_LEGACY["egress_hold"]["q"]))
-    request_id = old["hitl_request_id"]
-    old["hitl_pending_schedule"] = "NONE"
-    old["pending_ingress_return"] = {
-        "correlation_id": 1,
-        "response_kind": "TOOL_RESULT",
-        "next_step": "LLM_CALL",
-        "text": "r",
-    }
-    (hold,) = q_product_from_dict(old).hitl_holds.values()
-    assert hold.is_ingress and hold.request_id == request_id
-
-
-@pytest.mark.no_cassette  # it runs another plugin than the one its tape was recorded with
-def test_a_state_that_cannot_be_copied_does_not_stop_the_kernel(caplog) -> None:
-    # Kills: a design pattern keeping a lock (or any object deepcopy refuses) in dp_data making every step raise.
-    import threading
-
-    from mas.library.standard.plugins.design_patterns.react import ReactPlugin
-    from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin
-
-    class FirstApi(DesignPatternPlugin):  # moves the state itself: its data is copied for the rollback
-        plugin_id = "first_api"
-        USES = ReactPlugin.USES
-
-        def __init__(self) -> None:
-            self.real = ReactPlugin()
-
-        def handle_event(self, q, run, event, *, config):
-            return self.real.handle_event(q, run, event, config=config)
-
-        def evaluate_next(self, q, run, *, config):
-            return self.real.evaluate_next(q, run, config=config)
-
-    inst = RuntimeInstance.from_parts(engine=ScriptedEngine(), config=KernelConfig())
-    inst.kernel.plugin = FirstApi()
-    inst.kernel.q.dp_data["handle"] = threading.Lock()
-    with caplog.at_level("WARNING"):
-        first = inst.run_user_text("one")
-        second = inst.run_user_text("two", turn_id="u2")
-    assert [r.content for r in first.client_responses] == ["answer-1"]
-    assert [r.content for r in second.client_responses] == ["answer-2"]
-    assert sum("cannot be copied" in rec.message for rec in caplog.records) == 1  # said once, not per step
-
-
 def test_the_snapshot_of_a_step_is_not_shared_with_a_nested_step() -> None:
     # Kills: the snapshot kept on the kernel, so a transition inside a transition restored the wrong state.
     from mas.runtime.schema.ingress import UserInputReceived
@@ -1524,10 +1426,12 @@ def test_the_snapshot_of_a_step_is_not_shared_with_a_nested_step() -> None:
         def __init__(self, real):
             self.real = real
 
-        def handle_event(self, q, run, event, *, config):
+        def start(self, turn, event):
             if not inner_done:
                 inner_done.append(True)
-                q.hitl_tools_approved_turn = True  # a write of the outer step, before the nested one runs
+                kernel.q.assign(
+                    "hitl_tools_approved_turn", True
+                )  # a write of the outer step, before the nested one runs
                 kernel.transition(UserInputReceived(user_turn_id="inner", text="inner"))
             raise RuntimeError("outer step fails after the nested one")
 
@@ -1546,8 +1450,8 @@ def test_a_restored_deterministic_pattern_reads_only_this_turns_results() -> Non
     # Kills: the turn state (ledger mark included) living only on the plugin instance, so a restored kernel (new
     # plugin, same checkpoint) sees every earlier result and a pattern that reads the current turn mixes turns.
     from mas.library.standard.plugins.design_patterns.linear import DeterministicLinearPlugin
+    from mas.runtime.edge.state_serialize import q_product_from_dict, q_product_to_dict, run_from_dict, run_to_dict
     from mas.runtime.kernel.state import RunEvent
-    from mas.runtime.kernel.state_serialize import q_product_from_dict, q_product_to_dict, run_from_dict, run_to_dict
 
     q = QProduct()
     run = RunLedger()
@@ -1568,8 +1472,8 @@ def test_a_restored_deterministic_pattern_reads_only_this_turns_results() -> Non
 def test_a_result_row_says_whether_it_is_an_answer_a_failure_or_a_refusal() -> None:
     # Kills: the ledger dropping the engine's failure class, so a failed call (a TOOL_RESULT with an error text)
     # read as an answer, also after a checkpoint.
+    from mas.runtime.edge.state_serialize import run_from_dict, run_to_dict
     from mas.runtime.kernel.run_event import from_engine_return
-    from mas.runtime.kernel.state_serialize import run_from_dict, run_to_dict
 
     run = RunLedger()
     kind = {"response_kind": "TOOL_RESULT", "next_step": "STOP"}
@@ -1601,7 +1505,7 @@ def test_an_abort_answers_the_tool_call_it_interrupts_as_unknown_like_a_pause() 
     cid = kernel.run.allocate_correlation_id()
     kernel.q.apply("calls", "register", cid=cid, kind="TOOL", op="TOOL_CALL")
     kernel.q.apply("calls", "bind", cid=cid, name="slow_tool", args={"n": 1})
-    kernel.q.call_slots = {cid: "call_1_0"}
+    kernel.q.assign("call_slots", {cid: "call_1_0"})
     kernel.transition(LifecycleAbort())
     (row,) = [r for r in kernel.run.events if r.correlation_id == cid]
     assert (row.response_kind, row.tool_name, row.tool_arguments, row.call_id, row.placeholder) == (
@@ -1727,7 +1631,7 @@ def _inflight_kernel():
     cid = kernel.run.allocate_correlation_id()
     kernel.q.apply("calls", "register", cid=cid, kind="TOOL", op="TOOL_CALL")
     kernel.q.apply("calls", "bind", cid=cid, name="slow_tool", args={"n": 1})
-    kernel.q.call_slots = {cid: "call_1_0"}
+    kernel.q.assign("call_slots", {cid: "call_1_0"})
     return kernel, cid
 
 
@@ -1839,7 +1743,7 @@ def test_a_model_return_that_was_preempted_or_replaced_does_not_end_the_turn_as_
 
 def test_a_turn_that_passed_its_token_drops_the_tool_calls_queued_behind_it() -> None:
     # Kills: the queue of a batch (parallel calls off) surviving a turn that ended: its calls ran in the next turn.
-    from mas.runtime.boundary.turn_end import PASSED, bound_turn_passed
+    from mas.runtime.contracts.turn_end import PASSED, bound_turn_passed
 
     engine = BatchEngine(["a", "b", "c"])
     inst = RuntimeInstance.from_parts(engine=engine, config=KernelConfig(parallel_tool_calls=False))

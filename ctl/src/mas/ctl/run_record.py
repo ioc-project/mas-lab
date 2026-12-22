@@ -22,6 +22,9 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from mas.runtime.driver.obs_sinks import sink_losses_total
+from mas.runtime.registry import route_state
+
 UNKNOWN = "unknown"
 
 
@@ -104,6 +107,10 @@ class RunFolder:
         self.path = Path(path).expanduser().resolve()
         self.info = info
         self._started = datetime.now(timezone.utc)
+        self._losses_before = sink_losses_total()  # the process total when the run began; ``finish`` reports the rest
+        # the routing this run announces is its own (a command that keeps the run gives it its log when it opens it)
+        self.routing = route_state.RoutingLog()
+        route_state.bind(self.routing)
 
     @property
     def events_file(self) -> Path:
@@ -152,7 +159,68 @@ class RunFolder:
             "elapsed_ms": round((now - self._started).total_seconds() * 1000, 1),
             "executed_at": _stamp(now),
         }
+        lost = _lost_since(self._losses_before)
+        if lost:
+            result["sink_drops"] = lost  # sinks that dropped, failed on or timed out on records: never silent
+        routing = self._keep_routing()
+        if routing:
+            result["routing"] = routing
         (self.path / "result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+
+    def _keep_routing(self) -> dict[str, Any]:
+        """The routing the run was announced under: the last state's record, the count, and the blobs in ``routing/``.
+
+        Additive: a run that announced none writes nothing. The folder ``routing/`` is an object store, so a replay
+        opens it with :func:`routing_store`."""
+        states = self.routing.states()
+        if not states:
+            return {}
+        store = routing_store(self.path)
+        for state in states:
+            store.put(state.blob)
+        return {**states[-1].record, "states": len(states)}
+
+
+ROUTING_DIR = "routing"
+
+
+def routing_store(run_dir: Path | str) -> Any:
+    """The object store of a run folder's routing snapshots (a folder ``routing/``)."""
+    from mas.runtime.contracts.object_store import new_object_store
+
+    return new_object_store({"type": "filesystem", "params": {"path": str(Path(run_dir) / ROUTING_DIR)}})
+
+
+def routing_of(run_dir: Path | str) -> dict[str, Any] | None:
+    """The ``routing`` record of a run folder's ``result.json``, or ``None`` when the run recorded none."""
+    try:
+        data = json.loads((Path(run_dir) / "result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    record = data.get("routing") if isinstance(data, dict) else None
+    return record if isinstance(record, dict) else None
+
+
+def restore_routing(run_dir: Path | str, state: route_state.RouteState) -> Any:
+    """Put *state* back on the routing a run folder recorded, with no provider asked: the replay path of a route.
+
+    Raises :class:`~mas.runtime.registry.route_state.RouteStateMismatch` when the run recorded none, or when the
+    snapshot or the table version cannot be reproduced."""
+    record = routing_of(run_dir)
+    if record is None:
+        raise route_state.RouteStateMismatch(f"{run_dir} recorded no routing")
+    return state.restore(record, routing_store(run_dir))
+
+
+def _lost_since(before: Mapping[str, Mapping[str, int]]) -> dict[str, dict[str, int]]:
+    """What the sinks lost since the reading ``before`` of ``sink_losses_total``, by sink then counter."""
+    out: dict[str, dict[str, int]] = {}
+    for sink, counts in sink_losses_total().items():
+        grown = {k: n - before.get(sink, {}).get(k, 0) for k, n in counts.items()}
+        grown = {k: n for k, n in grown.items() if n > 0}
+        if grown:
+            out[sink] = grown
+    return out
 
 
 _ACTIVE: ContextVar[RunFolder | None] = ContextVar("mas_run_folder", default=None)
@@ -174,10 +242,13 @@ class _Slot:
         self.off = off
         self.info = dict(info)
         self.folder: RunFolder | None = None
+        self.routing = route_state.RoutingLog()
         self._token: Any = None
 
     def open(self, folder: RunFolder) -> None:
         self.folder = folder
+        folder.routing = self.routing  # what was announced before the folder opened belongs to it
+        route_state.bind(self.routing)
         self._token = _ACTIVE.set(folder)
 
     def close(self, code: int) -> None:
@@ -193,6 +264,7 @@ def _keeping(slot: _Slot) -> Iterator[None]:
 
     The exit code is the one the block exits with (``SystemExit``); an exception is an error, a plain return is ok."""
     token = _PENDING.set(slot)
+    log_token = route_state.bind(slot.routing)
     code = 1
     try:
         yield
@@ -201,6 +273,7 @@ def _keeping(slot: _Slot) -> Iterator[None]:
         code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
         raise
     finally:
+        route_state.unbind(log_token)
         _PENDING.reset(token)
         slot.close(code)
 

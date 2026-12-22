@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-import mas.third_party_otel  # noqa: F401  # isort: skip -- must import before anything that imports a2a
+import mas.third_party_otel  # noqa: F401  # isort: skip -- before anything that imports the observe SDK
 
 import importlib
 from pathlib import Path

@@ -41,7 +41,7 @@ from mas.library.standard.lib.identity.contract import (
 )
 from mas.library.standard.lib.identity.principal import current_principal
 from mas.library.standard.lib.identity.refusal import denial
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 PLACE_KEY = "mas.identity.place"
 _MAX_PARAM = 256

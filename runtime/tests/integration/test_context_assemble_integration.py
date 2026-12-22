@@ -4,9 +4,9 @@
 
 from types import SimpleNamespace
 
-from mas.runtime.boundary.context.assemble import assemble_llm_messages, has_tool_results
-from mas.runtime.boundary.context.working_memory import WorkingMemoryStore
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
+from mas.library.standard.lib.context.working_memory_store import WorkingMemoryStore
+from mas.runtime.contracts.context_assembly import assemble_llm_messages
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 from mas.runtime.schema.observability import ObsEventKind
 
 
@@ -41,8 +41,3 @@ async def test_assemble_llm_messages_includes_user_turn():
     assert (
         event.payload["context_usage"]["estimated_prompt_tokens"] == ctx.last_context_usage["estimated_prompt_tokens"]
     )
-
-
-def test_has_tool_results_detects_tool_role():
-    assert has_tool_results([{"role": "tool", "content": "x"}])
-    assert not has_tool_results([{"role": "user", "content": "x"}])

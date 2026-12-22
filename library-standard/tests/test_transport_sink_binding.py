@@ -4,16 +4,16 @@
 
 from __future__ import annotations
 
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
 from mas.runtime.schema.transport import MESSAGE_SENT, SOURCE_HOOK, TransportEvent
-from mas.runtime.trace_io import read_trace_text
 from mas.runtime.transport import emit
 from mas.runtime.transport.config import ProtocolTransportConfig, TransportObservabilityConfig
 from mas.runtime.transport.emit import emit_transport
 
 
 def _sinks() -> list:
-    return list(emit._fanout._sinks)  # noqa: SLF001
+    return list(emit.bound_sinks())
 
 
 def test_plugin_joins_the_bus_and_close_leaves() -> None:
@@ -32,7 +32,7 @@ def test_emit_writes_a_native_record_and_from_binding_reads_the_path(tmp_path) -
     from types import SimpleNamespace
 
     from mas.library.standard.lib.observability.emit import JsonlFileEmitter
-    from mas.runtime.boundary.obs.binding import ObservabilityBinding
+    from mas.runtime.spec.obs import ObservabilityBinding
 
     path = tmp_path / "events.jsonl"
     emit.reset()

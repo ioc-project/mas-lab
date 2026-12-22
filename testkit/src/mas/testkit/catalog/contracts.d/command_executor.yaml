@@ -1,0 +1,19 @@
+spec:
+  kinds:
+    command_executor:
+      category: command_executor
+      resource: the code that serves a command the kernel gives and answers it as messages
+      contract: mas.runtime.driver.loop:Executor
+      machine: function
+      slots: []
+      plugins: [reference]
+      checks: command_executor
+      kit: {module: command_executor, subject: CommandExecutorSubject, kernel: [runtime/src/mas/runtime/driver]}
+      properties:
+        - {id: declares_its_kinds, class: structure, tier: sanity, severity: medium, composes: true, invariants: [CX-01], statement: "It declares the kinds of command it serves, each one the kernel can give, and answers of ingress types; a kind of the kernel with no executor is refused when the loop is built."}
+        - {id: closed_answers, class: safety, tier: contract, severity: high, composes: true, invariants: [CX-02], statement: "Every answer is of a type the executor declares, whatever the command; an answer outside the set is refused by the loop."}
+        - {id: answers_are_paired, class: safety, tier: contract, severity: high, composes: true, invariants: [CX-03], statement: "An answer carries the id of the command it answers, so the machine pairs them and never takes one for another."}
+        - {id: command_is_a_value, class: isolation, tier: contract, severity: medium, composes: true, invariants: [CX-04], statement: "The command is the same value after the call; an executor never rewrites what the machine gave it."}
+        - {id: deterministic, class: determinism, tier: invariant, severity: medium, composes: true, invariants: [CX-05], statement: "Two fresh executors given the same world and commands give the same answers, so a recorded run can stand in for them."}
+        - {id: wire_values, class: structure, tier: contract, severity: medium, composes: true, invariants: [CX-06], statement: "Every answer is canonical JSON on the wire and reads back as itself."}
+        - {id: failure_is_a_value, class: resilience, tier: contract, severity: high, composes: true, invariants: [CX-07], statement: "A call whose engine raises is answered as an ERROR return that names it; the executor does not raise, so the kernel never waits for a call nobody answers."}

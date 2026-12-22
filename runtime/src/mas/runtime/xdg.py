@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from mas.runtime import hostenv
-from mas.runtime.constants import USER_CONFIG_FILENAME
+from mas.runtime.constants import WORKSPACE_CONFIG_FILENAME
 
 _APP = "mas"
 
@@ -52,7 +52,7 @@ def mas_config_dir() -> Path:
 
 
 def mas_user_config_file() -> Path:
-    return mas_config_dir() / USER_CONFIG_FILENAME
+    return mas_config_dir() / WORKSPACE_CONFIG_FILENAME
 
 
 def mas_data_root() -> Path:

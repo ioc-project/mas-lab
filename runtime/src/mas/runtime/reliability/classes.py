@@ -38,6 +38,10 @@ class FailureClass(str, Enum):
 class ClassifiedFailure(RuntimeError):
     """Exception that already knows its :class:`FailureClass`."""
 
+    #: Whether the request left the caller before it failed. A failure that says ``False`` (a refused connection, an
+    #: open circuit) ran nothing at the peer, so even a call that must not run twice may go to another route.
+    sent: bool = True
+
     def __init__(
         self,
         message: str,
@@ -55,17 +59,21 @@ class ClassifiedFailure(RuntimeError):
         self.retry_after_s = retry_after_s
 
     def with_attempts(self, attempts: int) -> ClassifiedFailure:
-        return ClassifiedFailure(
+        again = ClassifiedFailure(
             str(self),
             failure_class=self.failure_class,
             code=self.code,
             attempts=attempts,
             retry_after_s=self.retry_after_s,
         )
+        again.sent = self.sent
+        return again
 
 
 class CircuitOpenError(ClassifiedFailure):
     """Circuit breaker is open — fail fast, do not hit the peer."""
+
+    sent = False
 
     def __init__(self, target: str, *, reset_timeout_s: float) -> None:
         super().__init__(
@@ -74,3 +82,70 @@ class CircuitOpenError(ClassifiedFailure):
             code="CIRCUIT_OPEN",
         )
         self.target = target
+
+
+class RetryExhausted(ClassifiedFailure):
+    """Every try the retry policy allowed failed: ``attempts`` tries, ``cause`` the last failure.
+
+    It keeps the class, code and ``sent`` of the failure that ended the tries, so what handled that failure before still
+    handles this one; it adds that the tries are used up, which is what a breaker above retry counts once per call."""
+
+    def __init__(self, cause: ClassifiedFailure, *, attempts: int) -> None:
+        super().__init__(
+            str(cause),
+            failure_class=cause.failure_class,
+            code=cause.code,
+            attempts=attempts,
+            retry_after_s=cause.retry_after_s,
+        )
+        self.cause = cause
+        self.sent = cause.sent
+        self.__cause__ = cause
+
+
+class RouteFailed(ClassifiedFailure):
+    """The route ``route`` of a name failed: ``cause`` is what left its stack, ``sent`` whether the request went out.
+
+    The route stage raises it so the fallback layer can tell which route failed and whether trying another can run the
+    call twice. The class and code are the cause's."""
+
+    def __init__(self, route: str, cause: ClassifiedFailure, *, sent: bool | None = None) -> None:
+        super().__init__(
+            f"route {route!r} failed: {cause}",
+            failure_class=cause.failure_class,
+            code=cause.code,
+            attempts=cause.attempts,
+            retry_after_s=cause.retry_after_s,
+        )
+        self.route = route
+        self.cause = cause
+        self.sent = cause.sent if sent is None else sent
+        self.__cause__ = cause
+
+
+class RoutesExhausted(ClassifiedFailure):
+    """Every route of the name that could be tried failed; ``failures`` holds each :class:`RouteFailed`, in order.
+
+    The class is the failures' when they agree, else ``unavailable``: the name, not one route, is down."""
+
+    def __init__(self, name: str, failures: tuple[RouteFailed, ...]) -> None:
+        classes = {f.failure_class for f in failures}
+        super().__init__(
+            f"every route of {name!r} failed: " + "; ".join(f"{f.route}: {f.cause}" for f in failures),
+            failure_class=classes.pop() if len(classes) == 1 else FailureClass.UNAVAILABLE,
+            code="ROUTES_EXHAUSTED",
+            attempts=sum(f.attempts for f in failures),
+        )
+        self.name = name
+        self.failures = failures
+        self.sent = any(f.sent for f in failures)
+
+
+class NoRoute(ClassifiedFailure):
+    """No route is left for the name: it has none, or every one it has was tried or skipped."""
+
+    sent = False
+
+    def __init__(self, name: str) -> None:
+        super().__init__(f"no route serves {name!r}", failure_class=FailureClass.UNAVAILABLE, code="NO_ROUTE")
+        self.name = name

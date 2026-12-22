@@ -12,13 +12,13 @@ from pathlib import Path
 from library_ioa.plugins.a2a.classifier import A2ATransportClassifier
 from mas.library.kg.pipeline import build_kg_document
 from mas.library.telemetry.transport.projector import project
+from mas.runtime.contracts.transport_classifier import Drop, Emit, SpanView
 from mas.runtime.schema.transport import (
     INTERNAL,
     MESSAGE_SENT,
     SOURCE_HOOK,
     TransportEvent,
 )
-from mas.runtime.transport.classifier import Drop, Emit, SpanView
 
 
 def _sent() -> TransportEvent:
@@ -142,8 +142,8 @@ def test_invariant_2_sdk_span_is_not_a_message_event() -> None:
 
 def test_invariant_3_projection_is_stateless() -> None:
     """Mutation: the projector keeps a cache between events, so a stream differs from its parts."""
-    from mas.runtime.transport.classifier import Alias as AliasSpec
-    from mas.runtime.transport.classifier import AliasTable
+    from mas.runtime.contracts.transport_classifier import Alias as AliasSpec
+    from mas.runtime.contracts.transport_classifier import AliasTable
 
     table = AliasTable(events={MESSAGE_SENT: AliasSpec(event="x.sent", attributes={"source": "source.agent"})})
     events = [_sent(), _sent()]

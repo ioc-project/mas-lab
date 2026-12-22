@@ -169,35 +169,6 @@ CLI_INSPECTION_COMMANDS: tuple[str, ...] = (
 )
 
 
-def shortcut_pipeline_refs() -> tuple[str, ...]:
-    seen: list[str] = []
-    for item in CLI_PIPELINE_SHORTCUTS:
-        if item.pipeline_ref not in seen:
-            seen.append(item.pipeline_ref)
-    return tuple(seen)
-
-
 def library_root_for_shortcut(item: CliPipelineShortcut, repo_root: Path) -> Path:
     """On-disk library root claimed by *item* (first path component of ``source_path``)."""
     return (repo_root / Path(item.source_path).parts[0]).resolve()
-
-
-def resolve_shortcut_pipeline(item: CliPipelineShortcut, repo_root: Path) -> Path:
-    """Resolve *item.pipeline_ref* against the catalogued library root.
-
-    Uses the same candidate rules as :func:`mas.runtime.package_refs.resolve_path_ref`
-    (optional ``pipelines/`` prefix and ``.yaml`` suffix) so a renamed or deleted
-    YAML fails even when the library scheme is not installed in the environment.
-    """
-    from mas.runtime.package_refs import resolve_in_library
-    from mas.version_spec import split_library_prefix
-
-    scheme, rel = split_library_prefix(item.pipeline_ref)
-    if scheme is None or not rel:
-        raise LookupError(f"{item.command}: {item.pipeline_ref!r} is not a library ref")
-    path = resolve_in_library(library_root_for_shortcut(item, repo_root), rel)
-    if not path.is_file():
-        raise FileNotFoundError(
-            f"{item.command}: {item.pipeline_ref} did not resolve under {library_root_for_shortcut(item, repo_root)}"
-        )
-    return path

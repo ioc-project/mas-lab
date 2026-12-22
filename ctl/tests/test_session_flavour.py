@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 from mas.ctl.session import flavour as flavour_mod
-from mas.ctl.session.flavour import DEFAULT_FLAVOUR, FlavourError, resolve_flavour, validate_flavour
+from mas.ctl.session.flavour import DEFAULT_FLAVOUR, FlavourError, resolve_flavour
 
 
 def test_default_flavour_is_local() -> None:
@@ -14,20 +14,20 @@ def test_default_flavour_is_local() -> None:
 
 
 def test_validate_local_ok() -> None:
-    validate_flavour("local")  # bundled + valid -> no raise
+    resolve_flavour("local")  # bundled + valid -> no raise
 
 
 def test_validate_none_defaults_to_local() -> None:
-    validate_flavour(None)
+    resolve_flavour(None)
 
 
 def test_validate_is_case_insensitive() -> None:
-    validate_flavour("LOCAL")
+    resolve_flavour("LOCAL")
 
 
 def test_unsupported_flavour_raises_with_guidance() -> None:
     with pytest.raises(FlavourError) as exc:
-        validate_flavour("remote")
+        resolve_flavour("remote")
     msg = str(exc.value)
     assert "not supported" in msg and "local" in msg
     assert "llm_cache" in msg  # points offline users at replay, not a fake model
@@ -37,7 +37,7 @@ def test_missing_library_degrades_to_noop(monkeypatch) -> None:
     # If the bundled flavour can't be loaded (library-standard absent), a
     # supported name is a no-op rather than a hard failure.
     monkeypatch.setattr(flavour_mod, "_load_bundled_flavour", lambda _name: {})
-    validate_flavour("local")
+    resolve_flavour("local")
 
 
 def test_invalid_manifest_raises_flavour_error(monkeypatch) -> None:
@@ -50,7 +50,7 @@ def test_invalid_manifest_raises_flavour_error(monkeypatch) -> None:
     monkeypatch.setattr("mas.ctl.validate.validation_enabled", lambda: True)
     monkeypatch.setattr("mas.ctl.validate.validate_data", lambda data, kind: _Result())
     with pytest.raises(FlavourError, match="manifest is invalid"):
-        validate_flavour("local")
+        resolve_flavour("local")
 
 
 class TestResolveFlavour:
@@ -65,7 +65,7 @@ class TestResolveFlavour:
         with pytest.raises(FlavourError, match=unsupported):
             resolve_flavour("mcp")
         with pytest.raises(FlavourError, match="bundled names: local, prod, prod-hardened"):
-            validate_flavour("mcp")
+            resolve_flavour("mcp")
 
     def test_cli_override_applies_to_bundled_flavour(self, monkeypatch) -> None:
         monkeypatch.setattr(
@@ -86,13 +86,3 @@ class TestResolveFlavour:
     def test_unsupported_name_raises(self) -> None:
         with pytest.raises(FlavourError):
             resolve_flavour("remote")
-
-    def test_validate_flavour_is_a_thin_wrapper(self, monkeypatch) -> None:
-        calls: list[str] = []
-        monkeypatch.setattr(
-            flavour_mod,
-            "resolve_flavour",
-            lambda _name=None: calls.append(_name) or {},
-        )
-        flavour_mod.validate_flavour("local")
-        assert calls == ["local"]

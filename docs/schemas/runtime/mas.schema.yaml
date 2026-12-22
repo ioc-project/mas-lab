@@ -228,6 +228,14 @@ properties:
               declared in `groups`). An agent's send API entry shows them only with `groups: all` or a `groups` list naming them.
             items:
               type: string
+          discover_peers:
+            type: boolean
+            default: false
+            description: >
+              Ask the peer links of the infra Application rows which agents they serve, once at startup, and add a
+              route for each answer (claim `discovered`: below an explicit link, above the in-process one). Off by
+              default: the routes are what the manifest and the infra list. A link that cannot list its agents (it has
+              no `alist_agents()`) keeps only its manifest route, and a scan that fails is logged, not fatal.
           agents:
             type: array
             description: "Ordered list of agent participants and delegation targets."

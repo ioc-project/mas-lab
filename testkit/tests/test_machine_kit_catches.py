@@ -626,11 +626,12 @@ def test_a_pause_that_resets_the_queue_of_a_held_batch_is_caught(monkeypatch) ->
     def forgetful(q, *, keep_holds=False):
         queued = list(q.queued_tools)
         real(q, keep_holds=keep_holds)
-        q.queued_tools = [] if queued else q.queued_tools
+        q.assign("queued_tools", [] if queued else q.queued_tools)
 
-    from mas.runtime.kernel import orchestrator
+    from mas.runtime.kernel import actions, orchestrator
 
     monkeypatch.setattr(orchestrator, "end_turn", forgetful)
+    monkeypatch.setattr(actions, "end_turn", forgetful)  # the steps ``end_turn*`` of kernel.yaml run it from here
     assert verdict(_batch_subject(), "MC-01") == "fail"
 
 
@@ -721,6 +722,16 @@ def test_the_specs_are_part_of_what_a_certificate_hashes() -> None:
     hashed = {p.name for p in certify.tree_of("machines", Path(mas.runtime.__file__).parent)}
     assert {f"{n}.yaml" for n in machines.NAMES} <= hashed
     assert "host.yaml" in hashed  # the coupling too
+
+
+def test_the_machine_files_a_module_ships_are_hashed_too(tmp_path) -> None:
+    """A plugin's ``*.machine.yaml`` (and a package's ``machine.yaml``) is code like a spec: a change to it must make
+    the certificate of whatever ran against it stale; other YAML next to the sources is not."""
+    from mas.testkit import certify
+
+    for name in ("tasks.py", "task.machine.yaml", "machine.yaml", "library.yaml", "notes.txt"):
+        (tmp_path / name).write_text("x")
+    assert {p.name for p in certify._tree(tmp_path)} == {"tasks.py", "task.machine.yaml", "machine.yaml"}
 
 
 def test_a_rule_that_can_never_fire_is_caught() -> None:

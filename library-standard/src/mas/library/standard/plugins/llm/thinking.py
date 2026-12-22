@@ -19,7 +19,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from mas.runtime.engine.llm_reasoning import ReasoningSettings
+from mas.library.standard.lib.llm.reasoning import ReasoningSettings
 
 _DISABLED = frozenset({"none", "disable"})
 _EFFORT = {"minimal": "low", "low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}
@@ -29,9 +29,9 @@ MIN_ANSWER_TOKENS = 1024
 
 
 def thinking_mode(model: str, reasoning: ReasoningSettings) -> str:
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.contracts.model_catalog import current_catalog
 
-    info = default_model_catalog().get(model)
+    info = current_catalog().info(model)
     if info is not None and info.thinking_mode:
         return info.thinking_mode
     return "budget" if reasoning.budget_tokens else "adaptive"
@@ -104,11 +104,11 @@ def anthropic_thinking(model: str, reasoning: ReasoningSettings, *, max_tokens: 
 
 def gemini_thinking_config(model: str, reasoning: ReasoningSettings) -> dict[str, Any] | None:
     """``generationConfig.thinkingConfig`` for a Gemini-shaped model, or ``None`` to send nothing."""
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.contracts.model_catalog import current_catalog
 
     mode = thinking_mode(model, reasoning)
     include = {} if reasoning.exclude else {"includeThoughts": True}
-    info = default_model_catalog().get(model)
+    info = current_catalog().info(model)
     if not wants_thinking(reasoning):
         if reasoning.effort in _DISABLED and mode == "budget":
             setting = info.setting("reasoning.budget_tokens") if info is not None else None

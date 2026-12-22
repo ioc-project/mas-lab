@@ -5,15 +5,17 @@
 from __future__ import annotations
 
 import time
-from typing import Any
 
 from mas.library.standard.lib.limits import number_limit
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
+from mas.runtime.contracts.governance_judge import Verdict
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
+from mas.runtime.reliability.tables import step
 from mas.runtime.state.accounting import ACCOUNTING_MAP
 
 PLUGIN_ID = "budget"
+_NONE = float("inf")  # a ceiling nobody set
 
 
 def _limit(name: str, raw: object) -> float | None:
@@ -95,54 +97,63 @@ class BudgetPlugin:
             return self.max_tool_calls, "tool calls"
         return None
 
-    def _usage_refusal(self, accounting: Any, agent: str) -> str | None:
-        """The reason tokens or cost used so far are over their limit, or ``None``. Holds no value of the call."""
-        if self.max_tokens is not None:
-            used = int(accounting.usage.get((agent, "total_tokens"), 0))
-            if used >= self.max_tokens:
-                return f"budget exceeded: {used} of {self.max_tokens} tokens used"
-        if self.max_cost_usd is not None:
-            unpriced = int(accounting.usage.get((agent, "unpriced_calls"), 0))
-            if unpriced:
-                return (
-                    f"budget cannot check max_cost_usd: {unpriced} LLM calls had no known price "
-                    "(set the model pricing, or drop max_cost_usd)"
-                )
-            spent = float(accounting.usage.get((agent, "cost_usd"), 0))
-            if spent >= self.max_cost_usd:
-                return f"budget exceeded: ${spent:.4f} of ${self.max_cost_usd:.4f} used"
-        return None
-
-    def _session_over(self) -> bool:
-        return self.max_session_s is not None and self._clock() - self._started >= self.max_session_s
-
     def admission_refusal(
         self, op: str, cid: int | None, *, config: KernelConfig, internal: bool = False
     ) -> str | None:
-        """The reason one more call of *op* is over the ceiling, or ``None``. A call counted under *cid* is not."""
+        """The reason one more call of *op* is over the ceiling, or ``None``. A call counted under *cid* is not.
+
+        Which ceiling is reached first is the table ``budget.machine.yaml``; this reads the numbers (the accounting
+        map and the session clock), and words the refusal."""
         slot = self._cap(op)
         if slot is None:
             return None
         accounting = config.state.view(ACCOUNTING_MAP)
         if cid is not None and (op, cid) in accounting.seen:
             return None
+        agent = config.agent_id
+        cap, label = slot
+        usage = op == "LLM_CALL"
+        used_tokens = (
+            int(accounting.usage.get((agent, "total_tokens"), 0)) if usage and self.max_tokens is not None else 0
+        )
+        spent = float(accounting.usage.get((agent, "cost_usd"), 0)) if usage and self.max_cost_usd is not None else 0.0
+        unpriced = (
+            int(accounting.usage.get((agent, "unpriced_calls"), 0)) if usage and self.max_cost_usd is not None else 0
+        )
+        used = int(accounting.calls.get((agent, op), 0))
+        elapsed = self._clock() - self._started if self.max_session_s is not None else 0.0
+        out = step(
+            "budget",
+            "idle",
+            "admit",
+            elapsed,
+            _NONE if self.max_session_s is None else self.max_session_s,
+            used_tokens,
+            _NONE if not usage or self.max_tokens is None else self.max_tokens,
+            unpriced,
+            spent,
+            _NONE if not usage or self.max_cost_usd is None else self.max_cost_usd,
+            used,
+            _NONE if cap is None else cap,
+        )[1]
+        if out == "ok":
+            return None
         respond = self.on_exceeded == "respond"
-        if self._session_over():
+        if out == "session":
             if respond:
                 return _RESPOND_INTERNAL_SESSION if internal else _RESPOND_TEXT_SESSION
             return f"{SESSION_DEADLINE}: the session reached its time limit of {self.max_session_s:g} s"
-        if op == "LLM_CALL" and (self.max_tokens is not None or self.max_cost_usd is not None):
-            over = self._usage_refusal(accounting, config.agent_id)
-            if over is not None:
-                if respond:
-                    return _RESPOND_INTERNAL_USAGE if internal else _RESPOND_TEXT_USAGE
-                return over
-        cap, label = slot
-        if cap is None:
-            return None
-        used = int(accounting.calls.get((config.agent_id, op), 0))
-        if used < cap:
-            return None
+        if out in ("tokens", "unpriced", "cost"):
+            if respond:
+                return _RESPOND_INTERNAL_USAGE if internal else _RESPOND_TEXT_USAGE
+            if out == "tokens":
+                return f"budget exceeded: {used_tokens} of {self.max_tokens} tokens used"
+            if out == "unpriced":
+                return (
+                    f"budget cannot check max_cost_usd: {unpriced} LLM calls had no known price "
+                    "(set the model pricing, or drop max_cost_usd)"
+                )
+            return f"budget exceeded: ${spent:.4f} of ${self.max_cost_usd:.4f} used"
         if respond:
             return _RESPOND_INTERNAL_TEXT if internal else _RESPOND_TEXT[op]
         return f"budget exceeded: {used} of {cap} {label} used"
@@ -157,5 +168,6 @@ class BudgetPlugin:
             return GovDecision.ALLOW, PLUGIN_ID, "this call was already counted"
         refusal = self.admission_refusal(intent.op, intent.correlation_id, config=config)
         if refusal is not None:
-            return GovDecision.TERMINATE, PLUGIN_ID, refusal
+            # A ceiling's refusal is what the client is told; any other plugin's reason stays in the event.
+            return Verdict(GovDecision.TERMINATE, PLUGIN_ID, refusal, client_text=True)
         return GovDecision.ALLOW, PLUGIN_ID, f"{slot[1]} within budget"

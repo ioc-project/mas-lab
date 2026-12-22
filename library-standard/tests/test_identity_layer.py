@@ -46,7 +46,7 @@ from mas.library.standard.plugins.identity.layer import (
     owner_key,
     reset_shared,
 )
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from mas.runtime.secrets import SecretRef
 from mas.testkit.mocks.identity import MockChannel, bound_secrets
 from mas.testkit.mocks.scripted import MockScripted

@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from enum import Enum
 from typing import Any
 
+from mas.runtime.session.rules import delta_verdict
 from mas.runtime.session.state import SessionStatus
 
 
@@ -53,14 +54,7 @@ def spec_on_delta(
     guarded: bool = False,
     invalid: bool = False,
 ) -> SpecVerdict:
-    """The verdict on one delta. *guarded* deltas apply only to the state they expected (``None`` is ``{}``).
-
-    *invalid* is the result of the shared check on the spec the delta would produce.
-    """
-    if lifecycle in _CLOSED:
-        return SpecVerdict.BUSY
-    if invalid:
-        return SpecVerdict.REJECT
-    if guarded and (current or {}) != (expected or {}):
-        return SpecVerdict.CONFLICT
-    return SpecVerdict.APPLY
+    """The verdict on one delta, from the table ``spec_delta``. *guarded* deltas apply only to the state they
+    expected (``None`` is ``{}``). *invalid* is the result of the shared check on the spec the delta would produce."""
+    stale = guarded and (current or {}) != (expected or {})
+    return SpecVerdict(delta_verdict(closed=lifecycle in _CLOSED, invalid=invalid, stale=stale))

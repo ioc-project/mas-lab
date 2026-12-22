@@ -20,7 +20,8 @@ import logging
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
-from mas.runtime.boundary.control.contract import ControlDenied
+from mas.runtime.contracts.control import ControlDenied
+from mas.runtime.contracts.session_handles import handles_of
 from mas.runtime.session.spec_machine import SpecConflict, SpecVerdict, spec_on_delta
 from mas.runtime.session.state import SessionStatus
 
@@ -213,20 +214,18 @@ class SessionSpecPort:
 
 def spec_port_for(ctx: Any) -> RunningSpecPort | None:
     """The running-spec port of the session *ctx* belongs to, or ``None`` outside a managed session."""
-    from mas.runtime.driver.mocks import AutoCtxAssembler
-
-    if not isinstance(ctx, AutoCtxAssembler) or ctx.layer_control is None or not ctx.session_id:
+    handles = handles_of(ctx)
+    if handles is None or handles.layer_control is None or not handles.session_id:
         return None
-    return SessionSpecPort(ctx.layer_control, ctx.session_id, ctx)
+    return SessionSpecPort(handles.layer_control, handles.session_id, ctx)
 
 
 def running_spec_of(ctx: Any) -> dict[str, Any]:
     """The spec a call runs under: the session's running spec, else the bound manifest's spec, else empty."""
-    from mas.runtime.driver.mocks import AutoCtxAssembler
-
-    if not isinstance(ctx, AutoCtxAssembler):
+    handles = handles_of(ctx)
+    if handles is None:
         return {}
-    if ctx.current_spec is not None:
-        return ctx.current_spec
+    if handles.current_spec is not None:
+        return handles.current_spec
     spec = (ctx.manifest or {}).get("spec")
     return spec if isinstance(spec, dict) else {}

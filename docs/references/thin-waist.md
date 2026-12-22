@@ -27,7 +27,7 @@ spec:
 - Skills use `skill_impl` rows in `library.yaml`.
 - `SkillPluginRegistry` (library-skills) is a facade over `resolve_by_type("skill_impl", ...)`. It is not a second table.
 
-*Boundary slots* are the plugin types that the kernel envelope calls at fixed points. See [Contracts](contracts.md). They form a closed set. `register_type(..., layer="boundary")` raises `UnknownBoundarySlotError` for a type outside that set.
+*Envelope slots* are the plugin types that the kernel envelope calls at fixed points. See [Contracts](contracts.md). They form a closed set, the types the runtime registers with `PluginRegistry.register_type`.
 
 Library types are not envelope slots. Examples: `related_state`, `execute_sandbox`, `circuit_breaker`, `retry`, `skill_*`, and lab steps.
 

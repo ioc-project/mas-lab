@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from mas.runtime.engine.tool_routing import SYSTEM_TOOL_NAMES, is_star_claim
+from mas.runtime.registry.tool_routes import SYSTEM_TOOL_NAMES, is_star_claim
 
 
 def _is_star_tools(tools: Any) -> bool:

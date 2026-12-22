@@ -3,8 +3,7 @@
 """Skill manifest spec reader — parse skill refs from an agent manifest dict.
 
 This is the only place that knows about the agent manifest structure.
-It reads ``spec.context_manager.skills`` (preferred) or the legacy
-``spec.skills`` key.
+It reads ``spec.skills``, the key the manifest documents.
 
 No runtime import is needed — this is pure dict parsing.
 """
@@ -15,16 +14,12 @@ from __future__ import annotations
 def skill_refs_from_manifest(manifest: dict | None) -> list[str]:
     """Return the list of skill refs declared in the agent manifest spec.
 
-    Reads from ``spec.context_manager.skills`` (preferred) or ``spec.skills``
-    (legacy fallback).  Returns an empty list when no skills are declared.
+    Reads ``spec.skills``.  Returns an empty list when no skills are declared.
     """
     if not manifest:
         return []
     spec = manifest.get("spec") or {}
-    cm = spec.get("context_manager") or {}
-    skills = cm.get("skills")
-    if skills is None:
-        skills = spec.get("skills")
+    skills = spec.get("skills")
     if not skills:
         return []
     if isinstance(skills, list):

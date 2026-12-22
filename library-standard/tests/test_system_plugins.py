@@ -9,11 +9,13 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from mas.library.standard.lib.system_plugin_host import load_system_plugins
 from mas.library.standard.plugins.hitl.contracts import AutoResolveHitlContract
 from mas.library.standard.plugins.system_tools.control import ControlTools, PauseSessionPlugin
 from mas.library.standard.plugins.system_tools.inform_user import InformUserPlugin
 from mas.library.standard.plugins.system_tools.request_human_input import RequestHumanInputPlugin
 from mas.library.standard.plugins.system_tools.send import SendPlugin, SendTool
+from mas.library.standard.plugins.system_tools.spawn_ledger import SpawnLedger
 from mas.library.standard.plugins.system_tools.spawn_subagent import (
     SpawnSubagentTool,
     SubagentsPlugin,
@@ -24,15 +26,14 @@ from mas.library.standard.plugins.system_tools.wrappers import (
     SystemToolUserUpdateWrapper,
     SystemToolWrapperBase,
 )
-from mas.library.standard.plugins.tools.local import LocalToolProvider, _wrap_legacy_communication
+from mas.library.standard.plugins.tools.local import LocalToolProvider
+from mas.runtime.contracts.session_handles import SessionHandles
 from mas.runtime.system_plugins import (
     CallContext,
     SessionContext,
-    SpawnLedger,
     SystemPluginBase,
     ToolDefinition,
     UnknownSystemToolError,
-    load_system_plugins,
 )
 
 
@@ -110,7 +111,7 @@ async def test_pause_session_plugin_runs_every_control_tool() -> None:
     plugin = PauseSessionPlugin()
     state = plugin.bind(SessionContext(session_id="s"))
     assert isinstance(state, ControlTools)
-    ctx = SimpleNamespace(control=control, allow_control_tools=True, session_id="s")
+    ctx = SimpleNamespace(handles=SessionHandles(allow_control_tools=True, session_id="s"), control=control)
     call = CallContext(ctx=ctx)
 
     async def run(tool: str, **args: Any) -> str:
@@ -124,7 +125,7 @@ async def test_pause_session_plugin_runs_every_control_tool() -> None:
     assert '"ran": "go"' in await run("run_control_script", script="go", auto_stop=True)
     assert "unsupported" in state.on_execute_tool("other", {}, ctx=ctx)
     assert len(plugin.tools(ctx)) == 6
-    assert plugin.tools(SimpleNamespace(allow_control_tools=False)) == ()
+    assert plugin.tools(SimpleNamespace(handles=SessionHandles(allow_control_tools=False))) == ()
     with pytest.raises(UnknownSystemToolError):
         await run("not_a_control_tool")
 
@@ -132,7 +133,7 @@ async def test_pause_session_plugin_runs_every_control_tool() -> None:
 def test_pause_session_without_a_control_contract_is_unavailable() -> None:
     tools = ControlTools()
     assert "unavailable" in tools.on_execute_tool("pause_session", {"reason": "r"}, ctx=SimpleNamespace())
-    assert tools.on_collect_tools(ctx=SimpleNamespace(allow_control_tools=True)) == []
+    assert tools.on_collect_tools(ctx=SimpleNamespace(handles=SessionHandles(allow_control_tools=True))) == []
 
 
 def test_send_tool_wiring_and_offers() -> None:
@@ -197,7 +198,7 @@ async def test_subagents_plugin_advertises_and_fails_closed_without_a_spawner() 
     with pytest.raises(UnknownSystemToolError):
         await plugin.acall("other", {}, state=state, context=CallContext())
     assert SpawnSubagentTool().on_execute_tool("other", {}).startswith("[spawn_subagent] unsupported")
-    ctx = SimpleNamespace(allow_subagent_spawning=True, subagent_templates=_TEMPLATES)
+    ctx = SimpleNamespace(handles=SessionHandles(allow_subagent_spawning=True, subagent_templates=_TEMPLATES))
     assert [s["name"] for s in SpawnSubagentTool().on_collect_tools(ctx=ctx)] == ["create_subagent"]
     assert [s["name"] for s in SpawnSubagentTool(keep=True).on_collect_tools(ctx=ctx)] == [
         "create_subagent",
@@ -264,15 +265,6 @@ def test_wrapper_base_forwards_collection_and_legacy_tools() -> None:
     assert SystemToolWrapperBase._extract_context(None) == ("unknown", "unknown", 0)
 
 
-def test_legacy_communication_wraps_the_tool_by_attribute() -> None:
-    tool = object()
-    assert _wrap_legacy_communication(tool, None, hitl_contract=None, user_io_contract=None) is tool
-    hitl = _wrap_legacy_communication(tool, "hitl", hitl_contract=AutoResolveHitlContract(), user_io_contract=None)
-    assert isinstance(hitl, SystemToolHitlWrapper)
-    user_io = _wrap_legacy_communication(tool, "user_io", hitl_contract=None, user_io_contract=_UserIO())
-    assert isinstance(user_io, SystemToolUserUpdateWrapper)
-
-
 def test_local_provider_serves_system_plugins_before_application_tools() -> None:
     local = LocalToolProvider()
     assert not local.has_tools()
@@ -285,7 +277,7 @@ def test_local_provider_serves_system_plugins_before_application_tools() -> None
 
 def test_local_provider_executes_a_tool_offered_only_from_the_live_ctx() -> None:
     """``activate_skill`` is offered from the turn ctx; the provider must claim and run it, sync and async."""
-    from mas.runtime.system_plugins.load import BoundSystemPlugins, _Bound
+    from mas.library.standard.lib.system_plugin_host import Bound, BoundSystemPlugins
 
     class _PerTurn(SystemPluginBase):
         def tools(self, ctx: Any | None = None):
@@ -299,7 +291,7 @@ def test_local_provider_executes_a_tool_offered_only_from_the_live_ctx() -> None
 
     bound = BoundSystemPlugins()
     plugin = _PerTurn()
-    bound.add(_Bound(name="per_turn", urn="per_turn", plugin=plugin, state=plugin.bind(None), settings={}))
+    bound.add(Bound(name="per_turn", urn="per_turn", plugin=plugin, state=plugin.bind(None), settings={}))
     local = LocalToolProvider()
     local.system_plugins = bound
     ctx = SimpleNamespace(session_id="s", enabled=True)

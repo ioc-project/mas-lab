@@ -13,7 +13,7 @@ from library_ioa.plugins.a2a.carrier import A2A_CARRIER
 from mas.library.standard.lib.identity import observe
 from mas.library.standard.lib.identity.principal import bind
 from mas.library.standard.lib.stack import Envelope, PeerChallenge, Stack
-from mas.library.standard.lib.stack.legacy import LinkLayer
+from mas.library.standard.lib.stack.link import LinkLayer
 from mas.library.standard.plugins.identity.layer import IdentityLayer
 from test_wiring_inbound import AUD, KEY
 from wiring_builders import a2a_stack, close, envelope, identity_step, key_ref, mcp_provider

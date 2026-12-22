@@ -16,7 +16,7 @@ from contextvars import ContextVar, Token
 from typing import TYPE_CHECKING, Iterator
 
 if TYPE_CHECKING:
-    from mas.runtime.boundary.obs.operator import ObservabilityOperator
+    from mas.runtime.driver.obs_tap import ObservabilityOperator
     from mas.runtime.kernel.coord_hook import CoordHook
 
 _coord: ContextVar[CoordHook | None] = ContextVar("_coord", default=None)

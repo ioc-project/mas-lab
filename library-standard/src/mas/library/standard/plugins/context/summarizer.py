@@ -22,9 +22,9 @@ import math
 from typing import Any
 
 from mas.runtime.aio import settle
-from mas.runtime.boundary.apis import Api
-from mas.runtime.boundary.model_doors import engine_model_name, summarizer_api
+from mas.runtime.contracts.apis import Api
 from mas.runtime.contracts.content_types import text_of
+from mas.runtime.doors import engine_model_name, summarizer_api
 
 _log = logging.getLogger(__name__)
 
@@ -78,14 +78,14 @@ def derived_input_tokens(model: str | None) -> int | None:
     if not name or name.lower() in {"any", "default"}:
         return None
     from mas.library.standard.lib.context.history_budget import DEFAULT_CONTEXT_SAFETY_MARGIN_RATIO
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
-    from mas.runtime.engine.llm_model_data import known_context_window
+    from mas.library.standard.lib.llm.model_data import known_context_window
+    from mas.runtime.contracts.model_catalog import current_catalog
     from mas.runtime.spec.schema_defaults_generated import DEFAULT_MODEL_MAX_TOKENS
 
     window = known_context_window(name)
     if not window:
         return None
-    info = default_model_catalog().get(name)
+    info = current_catalog().info(name)
     answer = int(info.max_output_tokens) if info is not None and info.max_output_tokens else DEFAULT_MODEL_MAX_TOKENS
     room = window - answer - math.ceil(window * DEFAULT_CONTEXT_SAFETY_MARGIN_RATIO)
     return room if room >= 1 else None
@@ -250,7 +250,7 @@ class LlmSummarizer:
         """What the call sends: the whole view, or the newest part that fits the input limit. Every decision the
         limit makes (a trim, a drop, no cap for an unknown model) is recorded as an event; ``on_overflow: error``
         raises :class:`SummaryInputOverflow` instead of trimming or dropping."""
-        from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
+        from mas.runtime.contracts.content_types import estimate_prompt_tokens
 
         source = "explicit"
         limit = self.max_input_tokens
@@ -293,7 +293,7 @@ class LlmSummarizer:
         if self.on_overflow == "error":
             window = ""
             if source == "derived":
-                from mas.runtime.engine.llm_model_data import known_context_window
+                from mas.library.standard.lib.llm.model_data import known_context_window
 
                 window = f", window {known_context_window(self.model)}"
             raise SummaryInputOverflow(

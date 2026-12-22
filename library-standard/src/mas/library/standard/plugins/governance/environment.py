@@ -14,9 +14,7 @@ from typing import Mapping
 
 from mas.library.standard.lib.environment_port import get_environment_port
 from mas.library.standard.lib.triggers import Trigger
-from mas.runtime.boundary.gov.filter import GovTransitionFilter
-from mas.runtime.boundary.gov.policy import EgressIntentView
-from mas.runtime.boundary.gov.transition import GovTransition
+from mas.runtime.contracts.governance import EgressIntentView, GovTransition, GovTransitionFilter
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 

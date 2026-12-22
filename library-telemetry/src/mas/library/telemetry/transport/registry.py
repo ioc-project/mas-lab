@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from mas.runtime.transport.classifier import TransportClassifier
+from mas.runtime.contracts.transport_classifier import TransportClassifier
 
 
 @dataclass

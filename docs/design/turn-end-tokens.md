@@ -34,7 +34,7 @@ send anything more.
 
 ## The turn end call
 
-`turn_end` is a plugin slot over one contract (`mas.runtime.boundary.turn_end`), bound like `receive_api`:
+`turn_end` is a plugin slot over one contract (`mas.runtime.contracts.turn_end`), bound like `receive_api`:
 `{type, params}` or a name, `default` when `type` is left out. When a turn finished with no termination, the inbox
 asks the plugin `end(ctx)` for the call to make, once; `ctx` holds facts the inbox owns (the outcome, the sender,
 the error). The plugin returns a call or nothing. `stop(done, elapsed_s)` says whether a request has reached its

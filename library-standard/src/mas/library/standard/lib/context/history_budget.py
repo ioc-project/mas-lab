@@ -16,7 +16,7 @@ import logging
 import math
 from typing import Any
 
-from mas.runtime.engine.llm_output_limits import warn_window_fallback
+from mas.library.standard.lib.llm.output_limits import warn_window_fallback
 from mas.runtime.spec.defaults import (
     DEFAULT_CONTEXT_RESERVE_TOKENS,
     DEFAULT_CONTEXT_SAFETY_MARGIN_RATIO,
@@ -24,32 +24,9 @@ from mas.runtime.spec.defaults import (
     DEFAULT_KEEP_TURNS,
     DEFAULT_MODEL_MAX_TOKENS,
 )
+from mas.runtime.spec.model_ref import primary_model_binding, spec_of
 
 _log = logging.getLogger(__name__)
-
-
-def _spec(manifest_or_spec: dict[str, Any] | None) -> dict[str, Any]:
-    raw = manifest_or_spec or {}
-    if "spec" in raw or str(raw.get("kind", "")).lower() == "agent":
-        spec = raw.get("spec")
-        return spec if isinstance(spec, dict) else {}
-    return raw if isinstance(raw, dict) else {}
-
-
-def _typed_models(manifest_or_spec: dict[str, Any] | None) -> list[dict[str, Any]]:
-    models = _spec(manifest_or_spec).get("models") or []
-    if not isinstance(models, list):
-        return []
-    return [m for m in models if isinstance(m, dict)]
-
-
-def primary_model_binding(manifest_or_spec: dict[str, Any] | None) -> dict[str, Any]:
-    """First ``spec.models[]`` entry, preferring ``id: main``."""
-    typed = _typed_models(manifest_or_spec)
-    for model in typed:
-        if str(model.get("id") or "main") == "main":
-            return model
-    return typed[0] if typed else {}
 
 
 def model_context_window(
@@ -79,7 +56,7 @@ def model_context_window(
     binding = primary_model_binding(manifest_or_spec)
     model = str(resolved_model or binding.get("model") or "").strip()
     if model and model.lower() not in {"any", "default"}:
-        from mas.runtime.engine.llm_model_data import known_context_window
+        from mas.library.standard.lib.llm.model_data import known_context_window
 
         known = known_context_window(model)
         if known:
@@ -120,9 +97,9 @@ def model_completion_tokens(
 
     model = str(resolved_model or binding.get("model") or "").strip()
     if model and model.lower() not in {"any", "default"}:
-        from mas.runtime.engine.llm_model_catalog import default_model_catalog
+        from mas.runtime.contracts.model_catalog import current_catalog
 
-        info = default_model_catalog().get(model)
+        info = current_catalog().info(model)
         if info is not None and info.max_output_tokens:
             return int(info.max_output_tokens)
     return DEFAULT_MODEL_MAX_TOKENS
@@ -136,7 +113,7 @@ DEFAULT_ON_PROVIDER_OVERFLOW = "retry"
 
 def compaction_params(manifest_or_spec: dict[str, Any] | None) -> dict[str, Any]:
     """``spec.context_manager.params.compaction`` with the defaults filled in."""
-    cm = _spec(manifest_or_spec).get("context_manager") or {}
+    cm = spec_of(manifest_or_spec).get("context_manager") or {}
     params = cm.get("params") if isinstance(cm, dict) else {}
     raw = params.get("compaction") if isinstance(params, dict) else None
     raw = raw if isinstance(raw, dict) else {}
@@ -149,7 +126,7 @@ def compaction_params(manifest_or_spec: dict[str, Any] | None) -> dict[str, Any]
 
 
 def explicit_trimmer(manifest_or_spec: dict[str, Any] | None) -> dict[str, Any]:
-    cm = _spec(manifest_or_spec).get("context_manager") or {}
+    cm = spec_of(manifest_or_spec).get("context_manager") or {}
     params = cm.get("params") if isinstance(cm, dict) else {}
     trimmer = params.get("trimmer") if isinstance(params, dict) else None
     return trimmer if isinstance(trimmer, dict) else {}
@@ -261,7 +238,7 @@ def context_manager_history_budget_hint(
     fixed_context_tokens: int = 0,
 ) -> int:
     """Token hint for history: explicit threshold or the resolved model budget."""
-    cm = _spec(manifest).get("context_manager") or {}
+    cm = spec_of(manifest).get("context_manager") or {}
     cm_params = cm.get("params") if isinstance(cm, dict) else {}
     if not isinstance(cm_params, dict):
         cm_params = {}

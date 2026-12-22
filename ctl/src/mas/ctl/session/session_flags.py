@@ -5,9 +5,26 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from typing import Any
 
 import click
+from mas.runtime.machines.spec import load_file
+
+# Which combination is refused is the table ``chat_flags``; the words it says are the messages below.
+_FLAGS = load_file(Path(__file__).with_name("chat_flags.machine.yaml"))
+_REFUSALS = {
+    "interactive_needs_tty": "-i/--interactive requires a TTY, or provide input via -q/-p or stdin pipe.",
+    "hitl_needs_tty": (
+        "spec.governance.hitl_mode is 'interactive' but stdin is not a TTY. "
+        "Use hitl_mode: auto-approve in the Control for CI/batch runs, "
+        "or pass -q with a scripted query."
+    ),
+    "hitl_single_turn": (
+        "Non-interactive single-turn run with hitl_mode: interactive will block "
+        "without an operator. Set hitl_mode: auto-approve in the Control."
+    ),
+}
 
 
 def validate_chat_session(
@@ -30,21 +47,16 @@ def validate_chat_session(
         entry_id=entry_id,
     )
 
-    if interactive and not tty and not scripted_turns:
-        raise click.UsageError("-i/--interactive requires a TTY, or provide input via -q/-p or stdin pipe.")
-
-    if hitl_mode == "interactive" and not tty and not scripted_turns:
-        raise click.UsageError(
-            "spec.governance.hitl_mode is 'interactive' but stdin is not a TTY. "
-            "Use hitl_mode: auto-approve in the Control for CI/batch runs, "
-            "or pass -q with a scripted query."
-        )
-
-    if hitl_mode == "interactive" and single_turn and scripted_turns and not tty:
-        raise click.UsageError(
-            "Non-interactive single-turn run with hitl_mode: interactive will block "
-            "without an operator. Set hitl_mode: auto-approve in the Control."
-        )
+    flags = _FLAGS.params_for(
+        interactive=int(bool(interactive)),
+        tty=int(bool(tty)),
+        scripted=int(bool(scripted_turns)),
+        hitl=int(hitl_mode == "interactive"),
+        single=int(bool(single_turn)),
+    )
+    out = _FLAGS.run(_FLAGS.initial(), "check", flags)[1]
+    if out != "ok":
+        raise click.UsageError(_REFUSALS[out])
 
 
 def _hitl_mode(

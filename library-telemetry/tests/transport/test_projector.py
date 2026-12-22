@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 
 from mas.library.telemetry.transport.projector import project
+from mas.runtime.contracts.transport_classifier import Alias as AliasSpec
+from mas.runtime.contracts.transport_classifier import AliasTable
 from mas.runtime.schema.transport import DISCOVERY, MESSAGE_SENT, SOURCE_HOOK, TransportEvent
-from mas.runtime.transport.classifier import Alias as AliasSpec
-from mas.runtime.transport.classifier import AliasTable
 
 
 def _table() -> AliasTable:

@@ -2,7 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 """Kernel-owned typed state maps, serialized with the checkpoint."""
 
-from mas.runtime.state.accounting import ACCOUNTING_MAP, Accounting, ensure_accounting, record_admitted
+from mas.runtime.state.accounting import ACCOUNTING_MAP, Accounting, ensure_accounting
 from mas.runtime.state.codec import StateCodecError, UnsupportedStateTypeError
 from mas.runtime.state.fields import PluginState, Stateful, state_field
 from mas.runtime.state.kernel_maps import (
@@ -51,6 +51,5 @@ __all__ = [
     "ensure_permits",
     "plugin_map_name",
     "store_of",
-    "record_admitted",
     "state_field",
 ]

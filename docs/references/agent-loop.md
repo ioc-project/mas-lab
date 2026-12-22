@@ -49,7 +49,7 @@ class AgentLoop(Protocol):
     def close(self) -> None: ...
 ```
 
-It lives in `mas.runtime.boundary.loop` and is under eighty lines of types.
+It lives in `mas.runtime.contracts.agent_loop` and is under eighty lines of types.
 
 | `LoopTask` field | Meaning |
 | --- | --- |

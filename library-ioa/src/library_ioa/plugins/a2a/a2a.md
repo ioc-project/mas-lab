@@ -32,7 +32,7 @@ peer's agent card (`capabilities.extensions`), puts the offer, the fields and th
 under the extension's keys, and names the extension in `A2A-Extensions`. With `signed_only: true` (the default once `carried_state` is on) the link sends carried state only when the negotiated
 hop is signed; `signed_only: false` allows an unsigned hop for fields the receiving table treats as unverified. The receiving side refuses carried keys that
 the request did not activate. `library_ioa.plugins.a2a.carried_state` maps these places and nothing else; the contract
-is `mas.runtime.boundary.agentcomm.carried`, which knows no protocol.
+is `mas.runtime.contracts.carried`, which knows no protocol.
 
 `a2a` is this link, a transport, so it is only the bottom of a chain. The layer
 that runs A2A over a SLIM node is a different id,

@@ -246,7 +246,7 @@ Run `mas-lab config` to confirm paths. To change them:
 | ---- | ---- | ------ |
 | `mas-lab benchmark run` | `-o` / `--output-dir PATH` | Write the experiment under `PATH` |
 | `mas-lab benchmark run` | `--trace-cache PATH` | Use a separate trace cache |
-| `mas-ctl chat` | `--events-file PATH` | Write `events.jsonl` to `PATH` |
+| `mas-ctl chat` | `--run-dir DIR` | Keep the run, with `traces/events.jsonl`, in `DIR` |
 
 For per-project defaults, set `paths.labs_dir`, `paths.cache_dir`, and `paths.runs_dir` in the workspace `config.yaml`.
 On `mas-ctl`, `-o` / `--overlay` applies an overlay (a small YAML file that changes a manifest at run time). It is not an output path.

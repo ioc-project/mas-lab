@@ -200,7 +200,7 @@ async def run_mas_benchmark(experiment_yaml: Path, *, demo_ui: Optional[dict] = 
     from mas.ctl.workspace.config import bind_infra_refs
     from mas.ctl.workspace.user_connections import load_user_connections
     from mas.lab.connections import bind_user_connections, reset_user_connections
-    from mas.runtime.engine.llm_cache import bind_paths
+    from mas.library.standard.lib.llm.cache import bind_paths
 
     ui = demo_ui or {}
     with ExitStack() as stack:

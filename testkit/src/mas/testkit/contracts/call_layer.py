@@ -29,11 +29,10 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-import pytest
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -102,6 +101,13 @@ def declared(s: CallLayerSubject) -> set[str]:
         return {"binds_identity"}
     kinds = _kinds(s.cls)
     out = {"wraps_calls"}
+    if getattr(s.cls, "falls_back", False):
+        out.add("falls_back")
+        out.update(
+            feature
+            for feature, name in (("max_routes", "max_routes"), ("deadline", "deadline_s"))
+            if _fb_param(s, name)
+        )
     if any(k in kinds for k in OPS):
         out.add("applies_to_calls")
     if any(k not in kinds for k in OPS):
@@ -397,7 +403,7 @@ def _in_checkpoint(s: CallLayerSubject) -> None:
 
 
 def _refused(exc: BaseException) -> bool:
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     return isinstance(exc, AgentCommError)
 
@@ -510,12 +516,191 @@ def _no_request_after_revocation(s: CallLayerSubject) -> None:
             assert c.left == served, f"a request left after the identity was revoked ({how}), request {n}"
 
 
-def run_invariants(subject: CallLayerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("call_layer", declared(subject)))
+KIT = Kit(INVARIANTS, "call_layer", declared)
+run_invariants = KIT.run
 
 
-class CallLayerConformance:
+class Routes:
+    """The route stage below a fallback layer, scripted: each route behaves as its word says (``ok``, ``transient``,
+    ``unavailable``, ``fatal``, ``never_sent`` or ``sleep``) and counts the calls it got. It passes over the routes the
+    call skips, as the real stage does, and says :class:`NoRoute` when none is left."""
+
+    def __init__(self, **routes: str) -> None:
+        self.behaviour, self.calls, self.deadlines = dict(routes), {name: 0 for name in routes}, []
+
+    async def ainvoke(self, io: InvokeEngineIo) -> EngineIoReturn:
+        from mas.runtime.layers.call import CALL, skipped_routes
+        from mas.runtime.reliability.classes import NoRoute, RouteFailed
+
+        call = CALL.get()
+        self.deadlines.append(call.meta.get("deadline_s") if call is not None else None)
+        left = [name for name in self.behaviour if name not in skipped_routes()]
+        if not left:
+            raise NoRoute("kit")
+        name, how = left[0], self.behaviour[left[0]]
+        self.calls[name] += 1
+        if how == "sleep":
+            await asyncio.sleep(0.08)
+            how = "transient"
+        if how == "ok":
+            return EngineIoReturn(correlation_id=io.correlation_id, text=name)
+        classes = {"transient": FailureClass.TRANSIENT, "fatal": FailureClass.FATAL}
+        cause = ClassifiedFailure(
+            f"{name} failed", failure_class=classes.get(how, FailureClass.UNAVAILABLE), code=how.upper()
+        )
+        cause.sent = how != "never_sent"
+        raise RouteFailed(name, cause)
+
+
+def _fb_call(kind: str, *, idempotent: bool = True) -> Any:
+    from mas.runtime.layers.call import Call, send_call_of, tool_call_of
+
+    if kind == "llm":
+        return Call("llm", {"model": "kit"}, "llm:kit")
+    if kind == "tool":
+        return tool_call_of("kit_tool", {}, owner=1, cid=7)
+    return send_call_of("kit-peer", "hi", idempotent=idempotent)
+
+
+def _fb_run(
+    s: CallLayerSubject, routes: Routes, kind: str = "llm", *, idempotent: bool = True, **params: Any
+) -> Answer:
+    """One call of *kind* through the layer over *routes*: its answer, or the typed failure it raised."""
+    from mas.runtime.layers.call import CALL, announce
+
+    layer = s.cls.wrap(routes, {**s.params, **params})
+    token = announce(_fb_call(kind, idempotent=idempotent))
+    try:
+        return asyncio.run(_answer(layer, _io(OPS.get(kind, "TRANSPORT_MSG"), 7), s.timeout_s))
+    finally:
+        CALL.reset(token)
+
+
+@invariant("FB-01", "It tries the routes in the order the stage gives them, each at most once, and stops at the last.")
+def _fb_order(s: CallLayerSubject) -> None:
+    from mas.runtime.reliability.classes import RoutesExhausted
+
+    routes = Routes(a="transient", b="unavailable", c="transient")
+    answer = _fb_run(s, routes, max_routes=3) if _fb_param(s, "max_routes") else _fb_run(s, routes)
+    assert isinstance(answer, RoutesExhausted), f"every route failed and it answered {answer!r}"
+    assert [f.route for f in answer.failures] == ["a", "b", "c"], f"it tried {[f.route for f in answer.failures]}"
+    assert routes.calls == {"a": 1, "b": 1, "c": 1}, f"a route was called more than once: {routes.calls}"
+    ok = Routes(a="unavailable", b="ok", c="ok")
+    got = _fb_run(s, ok)
+    assert isinstance(got, EngineIoReturn) and got.text == "b", f"it did not go to the next route: {got!r}"
+    assert ok.calls == {"a": 1, "b": 1, "c": 0}, f"a route after the answer was called: {ok.calls}"
+
+
+def _fb_param(s: CallLayerSubject, name: str) -> bool:
+    return name in (getattr(s.cls, "PARAMS_SCHEMA", {}).get("properties") or {})
+
+
+@invariant(
+    "FB-02", "Only a failure of a class it moves on from moves the call on; a fatal one is raised as it was, untouched."
+)
+def _fb_classes(s: CallLayerSubject) -> None:
+    routes = Routes(a="fatal", b="ok")
+    answer = _fb_run(s, routes)
+    assert isinstance(answer, ClassifiedFailure) and answer.failure_class is FailureClass.FATAL, (
+        f"a fatal failure answered {answer!r}"
+    )
+    assert answer.code == "FATAL", "the fatal failure was wrapped, not raised as it was"
+    assert routes.calls["b"] == 0, "a fatal failure went on to the next route"
+
+
+@invariant("FB-03", "A success on the first route passes through as it came, with nothing added to it.")
+def _fb_clean(s: CallLayerSubject) -> None:
+    got = _fb_run(s, Routes(a="ok", b="ok"))
+    assert got == EngineIoReturn(correlation_id=7, text="a"), f"a first-route success came back changed: {got!r}"
+
+
+@invariant(
+    "FB-04", "A success after a failed route says which route failed and why, in cache_events, once per failed route."
+)
+def _fb_stamps(s: CallLayerSubject) -> None:
+    got = _fb_run(s, Routes(a="transient", b="unavailable", c="ok"))
+    assert isinstance(got, EngineIoReturn) and got.text == "c", f"it did not reach the third route: {got!r}"
+    stamps = [(e.get("route"), e.get("failure")) for e in got.cache_events]
+    assert stamps == [("a", "TRANSIENT"), ("b", "UNAVAILABLE")], f"the failed routes are stamped {stamps}"
+
+
+@invariant("FB-05", "When every route failed it raises RoutesExhausted carrying each route's failure, in order.")
+def _fb_exhausted(s: CallLayerSubject) -> None:
+    from mas.runtime.reliability.classes import RouteFailed, RoutesExhausted
+
+    answer = _fb_run(s, Routes(a="transient", b="transient"))
+    assert isinstance(answer, RoutesExhausted), f"every route failed and it answered {answer!r}"
+    assert all(isinstance(f, RouteFailed) for f in answer.failures) and len(answer.failures) == 2
+    assert answer.failure_class is FailureClass.TRANSIENT, "the failures agree and the class is not theirs"
+
+
+@invariant(
+    "FB-06", "It never retries inside a route and never waits between routes: each route is called once, at once."
+)
+def _fb_no_retry(s: CallLayerSubject) -> None:
+    import time
+
+    routes = Routes(a="transient", b="transient")
+    start = time.monotonic()
+    _fb_run(s, routes)
+    assert time.monotonic() - start < 0.5, "it waited between routes"
+    assert set(routes.calls.values()) == {1}, f"a route was called more than once: {routes.calls}"
+
+
+@invariant("FB-07", "It tries at most max_routes routes.")
+def _fb_bound(s: CallLayerSubject) -> None:
+    routes = Routes(a="transient", b="transient", c="transient", d="transient")
+    _fb_run(s, routes, max_routes=2)
+    assert routes.calls == {"a": 1, "b": 1, "c": 0, "d": 0}, f"max_routes: 2 tried {routes.calls}"
+
+
+@invariant("FB-08", "One deadline covers every route: the time a route used is taken from what the next one gets.")
+def _fb_deadline(s: CallLayerSubject) -> None:
+    routes = Routes(a="sleep", b="ok")
+    answer = _fb_run(s, routes, deadline_s=0.05)
+    assert routes.calls["b"] == 0, "a spent deadline went on to the next route"
+    assert isinstance(answer, ClassifiedFailure), f"a spent deadline answered {answer!r}"
+    given = Routes(a="transient", b="ok")
+    _fb_run(s, given, deadline_s=30)
+    assert given.deadlines[0] is not None and given.deadlines[1] <= given.deadlines[0] <= 30, (
+        f"the routes were given the deadlines {given.deadlines}"
+    )
+
+
+@invariant("FB-09", "A name with no route is raised as NoRoute, not as every route failing.")
+def _fb_no_route(s: CallLayerSubject) -> None:
+    from mas.runtime.reliability.classes import NoRoute
+
+    answer = _fb_run(s, Routes())
+    assert isinstance(answer, NoRoute), f"a name with no route answered {answer!r}"
+
+
+@invariant(
+    "FB-10",
+    "A tool or send that must not run twice never runs on two routes: after its request left, no class moves it on; "
+    "when the request never left, it does.",
+)
+def _fb_once(s: CallLayerSubject) -> None:
+    for kind in ("tool", "send"):
+        for how in ("transient", "unavailable"):
+            routes = Routes(a=how, b="ok")
+            answer = _fb_run(s, routes, kind, idempotent=False)
+            assert routes.calls["b"] == 0, f"a {kind} that failed ({how}) after it was sent ran on a second route"
+            assert isinstance(answer, ClassifiedFailure), f"a failed {kind} answered {answer!r}"
+        routes = Routes(a="never_sent", b="ok")
+        answer = _fb_run(s, routes, kind, idempotent=False)
+        assert isinstance(answer, EngineIoReturn) and answer.text == "b", (
+            f"a {kind} whose request never left did not go to the next route: {answer!r}"
+        )
+    repeatable = Routes(a="transient", b="ok")
+    answer = _fb_run(s, repeatable, "send", idempotent=True)
+    assert isinstance(answer, EngineIoReturn), f"a send that says it may repeat did not go on: {answer!r}"
+
+
+class CallLayerConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     params: dict | None = None
@@ -536,13 +721,3 @@ class CallLayerConformance:
             refusing=refusing if refuses else None,
             timeout_s=self.timeout_s,
         )
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        if why := Applies("call_layer", declared(self._subject())).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

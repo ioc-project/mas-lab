@@ -14,6 +14,7 @@ import click
 from mas.ctl.cli.bind_flags import (
     listen_option,
     no_control_dir_option,
+    replay_run_option,
     with_connects,
 )
 from mas.ctl.cli.common_flags import flavour_option, session_configs, session_inputs
@@ -29,7 +30,7 @@ from mas.ctl.session.flavour import FlavourError, resolve_session_flavour
 from mas.ctl.session.infra_resolve import resolve_session_infra
 from mas.ctl.session.loop import loop_binding, loop_from_spec
 from mas.ctl.session.manifest_config import require_agent_id_from_manifest
-from mas.ctl.session.observability import cli_replaced_plugin_set, obs_config_to_binding, setup_observability
+from mas.ctl.session.observability import setup_observability
 
 
 @click.command(name="serve")
@@ -48,6 +49,7 @@ from mas.ctl.session.observability import cli_replaced_plugin_set, obs_config_to
     help="Answer only from the recorded answers: never call the LLM, never write the cache, "
     "fail at once on an unrecorded prompt. Needs no API key.",
 )
+@replay_run_option
 @flavour_option
 @click.option(
     "--control-dir",
@@ -69,13 +71,10 @@ def serve_agent_cmd(
     listens: tuple[str, ...],
     infra_refs_cli: tuple[str, ...],
     cache_read_only: bool,
+    replay_run: Path | None,
     flavour: str | None,
     control_dir: Path | None,
     no_control: bool,
-    events: bool | None,
-    events_file: str | None,
-    events_stdout: bool,
-    events_format: str | None,
     transport_observability: tuple[str, ...] = (),
 ) -> None:
     """Serve an agent through the agent_expose plugin selected by its infra endpoint.
@@ -131,10 +130,10 @@ def serve_agent_cmd(
         )
         agent_id = require_agent_id_from_manifest(manifest)
         from mas.ctl.infra.bind import BindError, bind_session
-        from mas.ctl.session.flavour_control import ControlError, attach_overlay_controls
+        from mas.ctl.session.flavour_control import ControlError, apply_session_overlays
 
         try:
-            attach_overlay_controls(flavour_spec, tuple(str(path) for path in session.overlays))
+            apply_session_overlays(flavour_spec, tuple(str(path) for path in session.overlays))
             from mas.ctl.executor.mas_session import standalone_peer_ids
 
             peers = standalone_peer_ids(manifest, agent_id)
@@ -159,10 +158,6 @@ def serve_agent_cmd(
             )
 
         obs_config = resolve_observability_config(
-            events=events,
-            events_file=events_file,
-            events_stdout=events_stdout,
-            events_format=events_format,
             transport_observability=transport_observability,
             agent_id=agent_id,
             manifest=manifest,
@@ -170,7 +165,6 @@ def serve_agent_cmd(
             resolved_infra=infra,
             entry_id=agent_id,
         )
-        replaced = cli_replaced_plugin_set(events, events_format)
         if on_chain and loop_binding(manifest) is not None:
             raise click.ClickException(
                 f"Agent {agent_id!r} has spec.loop, which serve cannot host on a Flavour chain yet"
@@ -199,7 +193,6 @@ def serve_agent_cmd(
                 session=session,
                 flavour_spec=flavour_spec,
                 obs_config=obs_config,
-                replaced=replaced,
                 infra=infra,
                 agent_id=agent_id,
             )
@@ -226,10 +219,9 @@ def serve_agent_cmd(
                         resolved_infra=infra,
                         workspace=workspace,
                         cache_read_only=cache_read_only,
+                        replay_run=replay_run,
                         flavour_spec=flavour_spec,
                         events_file=obs_config.events_file,
-                        obs_from_cli=replaced,
-                        obs_binding_override=obs_config_to_binding(obs_config) if replaced else None,
                         obs_config=obs_config,
                     )
                 )
@@ -291,17 +283,13 @@ def stop_on_signals() -> Iterator[threading.Event]:
             signal.signal(sig, handler)
 
 
-def _serve_with_loop(
-    manifest, endpoint, *, session, flavour_spec, obs_config, replaced, infra=None, agent_id=""
-) -> None:
+def _serve_with_loop(manifest, endpoint, *, session, flavour_spec, obs_config, infra=None, agent_id="") -> None:
     """Serve an agent whose ``spec.loop`` names an agent_loop: no kernel, the same listener and boundary."""
     try:
         host = loop_from_spec(
             manifest,
             manifest_dir=session.manifest_dir,
             flavour_spec=flavour_spec,
-            obs_binding_override=obs_config_to_binding(obs_config) if replaced else None,
-            obs_from_cli=replaced,
         )
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc

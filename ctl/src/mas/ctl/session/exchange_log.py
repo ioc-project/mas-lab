@@ -20,13 +20,9 @@ import sys
 from dataclasses import dataclass
 from typing import Any
 
-from mas.runtime.boundary.obs.exchange_plugin import ExchangePlugin
+from mas.runtime.contracts.observability import ExchangePlugin
 from mas.runtime.driver.driver import ExchangeKind, ExchangeRecord
-from mas.runtime.engine.exchange_preview import (
-    format_llm_messages,
-    format_llm_response,
-    format_tool_invoke,
-)
+from mas.runtime.driver.obs_tap import format_llm_messages, format_llm_response, format_tool_invoke
 
 _COLORS = {
     "agent": "\033[36m",  # cyan
@@ -268,7 +264,7 @@ def _format_dump(agent_id: str, ex: ExchangeRecord, opts: TraceFormatOptions) ->
 def _pretty_body(ex: ExchangeRecord) -> str:
     if ex.kind == "llm_request":
         if ex.messages:
-            return format_llm_messages(ex.messages, tools=ex.tools, tools_note=ex.tools_note)
+            return format_llm_messages(ex.messages, tools=ex.tools)
         return ex.text
     if ex.kind == "tool_call":
         return format_tool_invoke(ex.tool_name or "tool", ex.tool_arguments)

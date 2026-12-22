@@ -16,8 +16,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from mas.library.standard.lib.comm_pattern import CommPatternError, build_pattern, policy_deadline
-from mas.runtime.boundary.agentcomm.protocol import Declined, PeerBusy
-from mas.runtime.boundary.delegation.policy import reachable_peers, unavailable_peers
+from mas.runtime.contracts.agent_comm import Declined, PeerBusy
+from mas.runtime.contracts.delegation import reachable_peers, unavailable_peers
 
 FAILED = "[send]"
 

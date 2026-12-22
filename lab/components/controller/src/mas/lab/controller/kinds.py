@@ -134,16 +134,5 @@ KIND_CATALOG: dict[str, dict[str, Any]] = {
 }
 
 
-def kind_info(kind: str) -> dict[str, Any]:
-    info = KIND_CATALOG.get(kind)
-    if info is None:
-        raise KeyError(kind)
-    return dict(info)
-
-
 def list_kinds() -> list[dict[str, Any]]:
     return [dict(KIND_CATALOG[k]) for k in KIND_CATALOG]
-
-
-def path_for_kind(kind: str) -> str:
-    return str(KIND_CATALOG.get(kind, {}).get("plural") or f"{kind}s")

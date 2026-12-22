@@ -183,11 +183,11 @@
     "decision": "ALLOW",
     "hook": "egress",
     "op": "LLM_CALL",
-    "policy_name": "block-destructive",
-    "reason": "action is non-destructive; the block-destructive policy only acts on destructive calls"
+    "policy_name": "governance-chain",
+    "reason": "all governance plugins passed this call"
    },
    "phase": "AUTHZ",
-   "policy_name": "block-destructive",
+   "policy_name": "governance-chain",
    "seq": 10
   },
   {
@@ -466,7 +466,7 @@
     "hook": "ingress",
     "op": "LLM_CALL",
     "policy_name": "sample_governance",
-    "reason": "permissive profile allows every engine response"
+    "reason": "no ingress governance plugin judged this response"
    },
    "phase": "VALID",
    "policy_name": "sample_governance",
@@ -727,11 +727,11 @@
     "decision": "ALLOW",
     "hook": "egress",
     "op": "LLM_CALL",
-    "policy_name": "block-destructive",
-    "reason": "action is non-destructive; the block-destructive policy only acts on destructive calls"
+    "policy_name": "governance-chain",
+    "reason": "all governance plugins passed this call"
    },
    "phase": "AUTHZ",
-   "policy_name": "block-destructive",
+   "policy_name": "governance-chain",
    "seq": 39
   },
   {
@@ -1010,7 +1010,7 @@
     "hook": "ingress",
     "op": "LLM_CALL",
     "policy_name": "sample_governance",
-    "reason": "permissive profile allows every engine response"
+    "reason": "no ingress governance plugin judged this response"
    },
    "phase": "VALID",
    "policy_name": "sample_governance",

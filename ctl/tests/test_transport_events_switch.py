@@ -10,9 +10,9 @@ from pathlib import Path
 import pytest
 from mas.ctl.session.manifest_config import observability_config_from_manifest
 from mas.ctl.session.observability import setup_instance_obs
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
+from mas.library.standard.lib.observability.trace_io import load_events
+from mas.runtime.driver.obs_tap import ObservabilityOperator
 from mas.runtime.schema.transport import MESSAGE_SENT, SOURCE_HOOK, TransportEvent
-from mas.runtime.trace_io import load_events
 from mas.runtime.transport import emit
 
 
@@ -44,7 +44,7 @@ def test_events_file_exists_and_only_transport_events_follow_the_switch(tmp_path
         "spec": {"observability": [{"native": {"transport": {"defaults": {"enabled": transport_on}}}}]},
     }
     events = tmp_path / "run" / "traces" / "events.jsonl"
-    config = observability_config_from_manifest(manifest, cli_events_file=str(events))
+    config = observability_config_from_manifest(manifest, events_file=str(events))
     plugin_set = setup_instance_obs(_Instance(), config, base_dir=tmp_path, agent_id="a")
     assert plugin_set is not None
     emit.emit_transport(

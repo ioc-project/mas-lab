@@ -4,6 +4,8 @@ features:
   group: "the group capability"
   stacks: "that it is a stack of layers over a link (a plugin that composes the link it sends through)"
   remote: "a peer on another process or host (a link that sets IN_PROCESS = True declares it has none)"
+  listing: "an alist_agents() of the agent ids it serves"
+  probe: "a probe() health check of its peer or node"
 requires:
   AC-04: sender
   AC-07: headers
@@ -12,3 +14,5 @@ requires:
   AC-17: remote
   AC-22: headers
   AC-23: stacks
+  AC-24: listing
+  AC-25: probe

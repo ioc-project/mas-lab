@@ -165,8 +165,7 @@ def test_registered_plugin_holds_its_limits(name: str) -> None:
 @pytest.mark.parametrize(
     ("name", "method"),
     [
-        ("budget", "_usage_refusal"),
-        ("budget", "_session_over"),
+        ("budget", "admission_refusal"),
         ("resource_limit", "refusal"),
     ],
 )
@@ -174,6 +173,16 @@ def test_the_registered_plugin_with_its_enforcement_removed_is_caught(
     name: str, method: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cls = get_registry().resolve_by_type("governance", name).load_class()
-    monkeypatch.setattr(cls, method, lambda self, *a, **k: False if method == "_session_over" else None)
+    monkeypatch.setattr(cls, method, lambda self, *a, **k: None)
     rows = {r[0]: r[2] for r in run_invariants(GovernanceSubject(lambda **kw: cls(**kw), name), ["GV-19"])}
+    assert rows["GV-19"] in ("fail", "error")
+
+
+def test_the_budget_table_answering_ok_to_every_call_is_caught(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The ceiling is decided by the table ``budget.machine.yaml``: a table that always says ``ok`` is no budget."""
+    from mas.library.standard.plugins.governance import budget
+
+    cls = get_registry().resolve_by_type("governance", "budget").load_class()
+    monkeypatch.setattr(budget, "step", lambda *a, **k: ("idle", "ok"))
+    rows = {r[0]: r[2] for r in run_invariants(GovernanceSubject(lambda **kw: cls(**kw), "budget"), ["GV-19"])}
     assert rows["GV-19"] in ("fail", "error")

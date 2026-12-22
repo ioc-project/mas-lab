@@ -12,7 +12,7 @@ from mas.library.standard.lib.context.pinned_history import (
     is_retained_instruction,
     split_pinned_tool_groups,
 )
-from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens, estimate_tool_tokens
+from mas.runtime.contracts.content_types import estimate_prompt_tokens, estimate_tool_tokens
 
 __all__ = ["estimate_tokens", "estimate_tool_tokens", "trim_messages_to_budget"]
 

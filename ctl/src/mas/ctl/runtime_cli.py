@@ -132,17 +132,3 @@ def load_merged_agent_manifest(
             validate_data(data, source="CLI overrides", kind="agent").raise_if_failed()
     plugin = pattern or pattern_from_manifest(data)
     return data, plugin
-
-
-def run_headless_agent(instance, *, query: tuple[str, ...], interactive: bool) -> None:
-    """Programmatic headless session (tests / embedders)."""
-    from mas.ctl.session.controller import ConversationConfig, SessionController, run_session_loop
-    from mas.ctl.ui.stdout import StdoutConversationDisplay
-
-    scripted = list(query)
-    controller = SessionController(
-        instance=instance,
-        display=StdoutConversationDisplay(agent_label="Agent"),
-        config=ConversationConfig(single_turn=not interactive and len(scripted) <= 1),
-    )
-    run_session_loop(controller, interactive=interactive, scripted=scripted)

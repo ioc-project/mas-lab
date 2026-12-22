@@ -368,3 +368,18 @@ def test_artifact_path_template_is_confined() -> None:
     with pytest.warns(DeprecationWarning):
         spec = ArtifactSpec.from_entry("fig", {"type": "plot", "path": "{output_dir}/a.png"})
     assert spec.path == "a.png"
+
+
+def test_pipeline_run_serves_its_stream_only_where_it_may(tmp_path: Path, _registered_writer) -> None:
+    from click.testing import CliRunner
+    from mas.lab.cli.commands.benchmark.pipeline import pipeline_group
+
+    path = _write_pipeline(tmp_path, [{"name": "w", "type": "_confined_writer", "config": {}}])
+    runner = CliRunner()
+    open_bind = runner.invoke(
+        pipeline_group, ["run", str(path), "-o", str(tmp_path / "o1"), "--stream-port", "0", "--stream-host", "0.0.0.0"]
+    )
+    assert open_bind.exit_code != 0 and "needs a token" in open_bind.output
+    served = runner.invoke(pipeline_group, ["run", str(path), "-o", str(tmp_path / "o2"), "--stream-port", "0"])
+    assert served.exit_code == 0, served.output
+    assert "telemetry stream (mas-stream/1) on ws://127.0.0.1:" in served.output

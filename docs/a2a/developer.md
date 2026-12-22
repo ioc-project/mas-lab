@@ -12,8 +12,8 @@ Terms: a *contract* is a fixed interface the runtime checks. A *plugin* implemen
 
 Two contracts split the work.
 
-- `DelegationContract` (`mas.runtime.boundary.delegation`) owns the LLM-visible `delegate_to_<agent>` tool surface.
-- `AgentCommContract` (`mas.runtime.boundary.agentcomm`) owns only the low-level send, after delegation is decided.
+- `DelegationContract` (`mas.runtime.contracts.delegation`) owns the LLM-visible `delegate_to_<agent>` tool surface.
+- `AgentCommContract` (`mas.runtime.contracts.agent_comm`) owns only the low-level send, after delegation is decided.
 
 The runtime registry selects `AgentCommContract` implementations (category `agent_comm`):
 

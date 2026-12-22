@@ -7,11 +7,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
 from mas.library.standard.plugins.governance.budget import BudgetPlugin
-from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
-from mas.runtime.boundary.gov.plugin import admit_internal_llm, evaluate_egress_at_chokepoint
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.driver.instance import RuntimeInstance
+from mas.runtime.edge.gov_chain import admit_internal_llm, evaluate_egress_at_chokepoint
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.session import ManifestRef, Session, SessionLineage

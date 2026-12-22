@@ -30,8 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 _INVARIANTS, _register = make_registry()
 INVARIANTS = _INVARIANTS
@@ -81,6 +80,8 @@ class KitApp:
     events: list[str] = field(default_factory=list)
     release: threading.Event = field(default_factory=threading.Event)
     """What ``/slow`` waits for (at most ``SLOW_CAP`` seconds): the kit sets it once the fast requests are answered."""
+    slow_started: threading.Event = field(default_factory=threading.Event)
+    """Set when ``/slow`` begins to wait: the kit sends the fast requests only after, so they overlap it."""
     echo: bool = False
     """Print each lifespan event on a line of its own (for a child process whose events the kit reads)."""
 
@@ -106,6 +107,7 @@ class KitApp:
         if scope["path"] == "/slow":
             import asyncio
 
+            self.slow_started.set()
             await asyncio.get_running_loop().run_in_executor(None, self.release.wait, SLOW_CAP)
         from urllib.parse import unquote
 
@@ -316,7 +318,8 @@ def _concurrent(s: WebserverSubject) -> None:
     try:
         _wait_up(port)
         with ThreadPoolExecutor(12) as pool:
-            slow = pool.submit(_get, port, "/slow?v=s")
+            slow = pool.submit(_get, port, "/slow?v=s", 2 * SLOW_CAP)
+            assert app.slow_started.wait(2 * SLOW_CAP), "the slow request never reached the application"
             got = list(pool.map(lambda i: _get(port, f"/echo?v=q{i}"), range(40)))
             # The slow request is held until the fast ones are answered, so this does not depend on how fast the
             # machine is: a server that serves one request at a time answers the fast ones after the slow one gave up.
@@ -584,12 +587,14 @@ def _interfaces_and_tls(s: WebserverSubject) -> None:
         _close(handle)
 
 
-def run_invariants(subject: WebserverSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+KIT = Kit(INVARIANTS)
+run_invariants = KIT.run
 
 
-class WebserverConformance:
+class WebserverConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -600,11 +605,3 @@ class WebserverConformance:
 
     def _subject(self) -> WebserverSubject:
         return WebserverSubject(self.make_plugin, self.plugin_name or self.plugin_class.__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

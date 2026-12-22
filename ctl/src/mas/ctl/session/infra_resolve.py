@@ -33,8 +33,8 @@ def resolve_session_infra(
     """
     from mas.ctl.infra.resolve import resolve_infra_refs
     from mas.ctl.workspace.config import (
-        merge_infra_interceptors,
         merge_infra_refs,
+        merge_middleware_refs,
     )
 
     merged = merge_infra_refs(
@@ -46,9 +46,9 @@ def resolve_session_infra(
     kwargs: dict[str, Any] = {"anchor": anchor, "workspace": workspace, "user": user}
     cli_middleware = list(middleware_refs)
     if with_interceptors or cli_middleware:
-        kwargs["interceptors"] = merge_infra_interceptors(
-            workspace_interceptors=list(workspace.infra_interceptors) if with_interceptors else [],
-            cli_interceptors=cli_middleware,
+        kwargs["interceptors"] = merge_middleware_refs(
+            workspace_refs=list(workspace.middleware_refs) if with_interceptors else [],
+            cli_refs=cli_middleware,
         )
     kwargs["runtime_refs"] = list(runtime_refs_cli)
     from mas.runtime.spec.path_parser import parse_override

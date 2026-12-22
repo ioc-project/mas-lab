@@ -8,8 +8,8 @@ from library_ioa.plugins.mcp.contract import (
     as_mcp_tool_result,
     mas_tool_document_to_mcp,
 )
+from mas.library.standard.lib.tool_document import ToolDocument
 from mas.runtime.contracts.tool_contract import ToolResultEnvelope
-from mas.runtime.manifest.schema.tool import ToolDocument
 from mcp.types import CallToolResult
 
 

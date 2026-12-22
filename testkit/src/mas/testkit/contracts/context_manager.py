@@ -25,8 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Kit, PluginConformance, chat_turn, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -40,33 +39,14 @@ class ContextManagerSubject:
     name: str
 
 
-def _turn(n: int, *, tools: int = 0, text: str = "x") -> list[dict]:
-    """One user turn: the question, then an assistant answer, with ``tools`` calls asked and answered in between."""
-    out: list[dict] = [{"role": "user", "content": f"question {n} {text}"}]
-    if tools:
-        ids = [f"call-{n}-{i}" for i in range(tools)]
-        out.append(
-            {
-                "role": "assistant",
-                "content": None,
-                "tool_calls": [
-                    {"id": i, "type": "function", "function": {"name": "t", "arguments": "{}"}} for i in ids
-                ],
-            }
-        )
-        out += [{"role": "tool", "tool_call_id": i, "content": f"result {i} {text}"} for i in ids]
-    out.append({"role": "assistant", "content": f"answer {n} {text}"})
-    return out
-
-
 def _histories() -> list[list[dict]]:
     long_text = "word " * 400
     return [
         [],
-        _turn(1),
-        [m for n in range(1, 6) for m in _turn(n)],
-        [m for n in range(1, 7) for m in _turn(n, tools=n % 3)],
-        [m for n in range(1, 5) for m in _turn(n, tools=2, text=long_text)],
+        chat_turn(1),
+        [m for n in range(1, 6) for m in chat_turn(n)],
+        [m for n in range(1, 7) for m in chat_turn(n, tools=n % 3)],
+        [m for n in range(1, 5) for m in chat_turn(n, tools=2, text=long_text)],
     ]
 
 
@@ -189,7 +169,7 @@ def declared(s: ContextManagerSubject) -> set[str]:
     "A manager that counts tokens returns what fits the token budget, or says it cannot (the trim error).",
 )
 def _fits_budget(s: ContextManagerSubject) -> None:
-    from mas.runtime.engine.llm_output_limits import estimate_prompt_tokens
+    from mas.runtime.contracts.content_types import estimate_prompt_tokens
 
     for past in _histories():
         for budget in TOKEN_BUDGETS:
@@ -202,29 +182,13 @@ def _fits_budget(s: ContextManagerSubject) -> None:
             assert size <= budget, f"budget {budget}: {len(past)} messages became {len(got)} of about {size} tokens"
 
 
-def run_invariants(subject: ContextManagerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("context_manager", declared(subject)))
+KIT = Kit(INVARIANTS, "context_manager", declared)
+run_invariants = KIT.run
 
 
-class ContextManagerConformance:
+class ContextManagerConformance(PluginConformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
 
-    plugin_class: type | None = None
-    plugin_name: str | None = None
+    kit = KIT
 
-    def make_plugin(self):
-        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
-        return self.plugin_class()
-
-    def _subject(self) -> ContextManagerSubject:
-        return ContextManagerSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        if why := Applies("context_manager", declared(self._subject())).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+    subject_type = ContextManagerSubject

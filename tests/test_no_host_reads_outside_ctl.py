@@ -26,6 +26,7 @@ ENTRY_POINTS = {
     "runtime/src/mas/runtime/entrypoint.py": "what every console entry point calls first",
     "testkit/src/mas/testkit/hostenv.py": "the test harness's host is os.environ",
     "runtime/src/mas/third_party_otel.py": "pins third-party SDK flags, which they read only from os.environ",
+    "library-ioa/src/library_ioa/plugins/a2a/otel_pin.py": "pins the SDK's flag, which it reads only from os.environ",
 }
 _LAB = "lab/components/bench/src/mas/lab/"
 _CTRL = "lab/components/controller/src/mas/lab/controller/"
@@ -40,7 +41,7 @@ SPAWNS = {
     "library-standard/src/mas/library/standard/plugins/hooks/command.py": "env is ctx.host_env, built by ctl",
     "library-ioa/src/library_ioa/plugins/identity_service/badge.py": "env is ctx.host_env, built by ctl",
     "library-skills/src/sandbox/runner.py": "the sandbox process's own _SAFE_ENV_KEYS allowlist",
-    "runtime/src/mas/runtime/boundary/host_doors.py": "the process.start door: only the env its caller gives",
+    "runtime/src/mas/runtime/doors.py": "the process.start door: only the env its caller gives",
 }
 YAML_READERS = dict.fromkeys(
     [
@@ -64,7 +65,6 @@ YAML_READERS = dict.fromkeys(
         f"{_LAB}manifests/validator.py",
         f"{_LAB}plots/topology.py",
         f"{_LAB}labs.py",
-        f"{_LAB}verification/contracts/loader.py",
         f"{_CTRL}routes/health.py",
         f"{_CTRL}routes/libraries.py",
         f"{_CTRL}routes/benchmark.py",
@@ -81,15 +81,15 @@ YAML_READERS = dict.fromkeys(
         "library-kg/src/mas/library/kg/observability/native/validate.py",
         "library-telemetry/src/mas/library/telemetry/verification/spanspec.py",
         "library-skills/src/agentskills/parsing.py",
-        "library-skills/src/mas/library/skills/lib/frontmatter.py",
         "runtime/src/mas/library_roots.py",
-        "runtime/src/mas/runtime/engine/llm_model_catalog.py",
-        "runtime/src/mas/runtime/engine/tools.py",
+        "library-standard/src/mas/library/standard/lib/llm/catalog.py",
+        "runtime/src/mas/runtime/spec/tool_refs.py",
+        "runtime/src/mas/runtime/deprecation.py",
         "runtime/src/mas/runtime/registry/",
         "runtime/src/mas/runtime/spec/yaml_errors.py",
     ],
     "reads names, schemas, catalogs, metadata, library paths, datasets or artefacts: never a credential",
-) | {"runtime/src/mas/runtime/engine/textual_tool_calls.py": "parses model output, not a file"}
+) | {"library-standard/src/mas/library/standard/lib/llm/textual_tool_calls.py": "parses model output, not a file"}
 HTTP_SENDERS = {
     f"{_LAB}benchmark/pipeline/ui_bridge.py": "the demo UI's own ingest token, to its configured ingest URL",
     f"{_LAB}benchmark/pipeline/ws.py": "the demo UI's own stream token",

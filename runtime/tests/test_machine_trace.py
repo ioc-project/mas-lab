@@ -96,7 +96,7 @@ def test_an_event_holds_the_variables_of_the_machine_and_no_text(events) -> None
 
 
 def test_the_event_goes_through_the_event_stream_when_no_sink_takes_it(monkeypatch) -> None:
-    from mas.runtime.boundary.obs import event_stream
+    from mas.runtime.contracts import events as event_stream
 
     seen: list[dict] = []
     monkeypatch.setattr(event_stream, "publish_event", seen.append)

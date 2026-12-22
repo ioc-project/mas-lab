@@ -218,20 +218,6 @@ class TwoDoors(Counter):
         return state["n"]
 
 
-class SideDoor(Counter):
-    """Wraps its tool again at every call, through the handle the session gave it for binding."""
-
-    def bind(self, session):
-        return {"n": 0, "wrap": session.wrap_system_tool}
-
-    async def acall(self, tool, args, *, state, context):
-        state["wrap"](object(), "user_io")
-        return await super().acall(tool, args, state=state, context=context)
-
-    def snapshot(self, state):
-        return {"n": state["n"]}
-
-
 class HalfApplied(Counter):
     """Takes the effect in two steps with a wait between them: an interrupt leaves it half done."""
 
@@ -254,7 +240,6 @@ MUTANTS = [
     (LeaksTheEnvironment, "SP-11"),
     (LeaksTheSpec, "SP-11"),
     (TwoDoors, "SP-12"),
-    (SideDoor, "SP-12"),
     (HalfApplied, "SP-13"),
     (ActsWhenListed, "SP-08"),
     (ActsWhenAsked, "SP-08"),

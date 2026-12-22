@@ -7,18 +7,18 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
+from mas.library.standard.lib.governance.error_recovery import ErrorRecoveryAction, IngressErrorContext
 from mas.library.standard.lib.identity import permits
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.library.standard.plugins.governance.backtrack_on_error import BacktrackOnErrorPlugin
 from mas.library.standard.plugins.governance.debug_script import DebugScriptPlugin
 from mas.library.standard.plugins.hitl.responders import MultiOperatorHitlResponder, OperatorPersona
-from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
-from mas.runtime.boundary.gov.error_recovery import ErrorRecoveryAction, IngressErrorContext
-from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
+from mas.runtime.contracts.session_handles import SessionHandles
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.runtime.edge.gov_chain import RegisteredIngressPlugin
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.schema.egress import EmitHitlRequest, RequestCtxAssembly
-from mas.runtime.schema.governance import GovIngressProfile
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.session import ManifestRef, Session, SessionLineage
 from mas.runtime.state.permits import PERMITS_MAP, store_of
@@ -56,7 +56,6 @@ def _error(text: str = "boom", retry_count: int = 1) -> IngressErrorContext:
         error_text=text,
         retry_count=retry_count,
         max_retries=3,
-        profile=GovIngressProfile.PERMISSIVE,
     )
 
 
@@ -124,7 +123,7 @@ def test_a_spent_first_breakpoint_does_not_fire_again_after_load() -> None:
 
 def _permit_session(call: int = 7) -> tuple[KernelConfig, Session]:
     config = KernelConfig(agent_id="desk")
-    session = _session(config, ctx=AutoCtxAssembler(agent_id="desk"))
+    session = _session(config, ctx=AutoCtxAssembler(handles=SessionHandles(agent_id="desk")))
     permits.grant("", "desk", "identity_revoke", call, store=store_of(config.state))
     return config, session
 

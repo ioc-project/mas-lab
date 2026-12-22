@@ -7,14 +7,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from mas.ctl.session.bootstrap import _apply_manifest_context
-from mas.library.skills.lib.resolver import resolve_skill_path
-from mas.library.skills.plugins.sk_catalog import SkillCatalogPlugin
-from mas.runtime.boundary.context.manifest_context import (
+from mas.ctl.manifest.context_chunks import (
     ContextRefNotFoundError,
     resolve_context_chunk,
 )
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.ctl.session.bootstrap import _apply_manifest_context
+from mas.library.skills.lib.resolver import resolve_skill_path
+from mas.library.skills.plugins.sk_catalog import SkillCatalogPlugin
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 
 
 def test_apply_manifest_context_reads_context_role():
@@ -153,23 +153,6 @@ def testresolve_skill_plugin_config_prefers_manifest_entry_over_env(monkeypatch,
     cfg = resolve_skill_plugin_config(manifest, default_base_dir=tmp_path)
     assert cfg.impl == "adk"
     assert cfg.base_dir == (tmp_path / "skills").resolve()
-
-
-def test_auto_inject_skill_tools_is_noop():
-    """YAML mutation is gone; skill tools are system tools at provider load."""
-    from mas.ctl.session.bootstrap import _auto_inject_skill_tools
-
-    manifest = {"spec": {"skills": ["answer-formatting"]}}
-    _auto_inject_skill_tools(manifest)
-    assert "tools" not in manifest["spec"]
-
-
-def test_auto_inject_skill_tools_noop_without_skills():
-    from mas.ctl.session.bootstrap import _auto_inject_skill_tools
-
-    manifest = {"spec": {}}
-    _auto_inject_skill_tools(manifest)
-    assert "tools" not in manifest["spec"]
 
 
 def testresolve_skill_plugin_config_reads_auto_inject_from_context_sources(tmp_path: Path):

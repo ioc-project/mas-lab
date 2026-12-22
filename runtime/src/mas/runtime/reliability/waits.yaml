@@ -1,0 +1,5 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The tables that ask for a wait, and the word each says it with (E-CLOCK waits, the table takes `tick`).
+retry: {wait: clock.wait}
+slot: {sleep: clock.wait}

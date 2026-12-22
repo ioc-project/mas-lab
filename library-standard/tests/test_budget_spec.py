@@ -8,9 +8,10 @@ import logging
 
 import pytest
 from mas.library.standard.plugins.governance.budget import BudgetPlugin
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain, evaluate_egress_at_chokepoint
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.library.standard.plugins.governance.policy import PolicyPlugin
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.deprecation import reset_deprecation_warnings
+from mas.runtime.edge.gov_chain import GovernancePluginChain, evaluate_egress_at_chokepoint
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.spec.gov import SpecBindingError, build_kernel_config, parse_gov_spec
 
@@ -20,7 +21,7 @@ def test_spec_budget_becomes_a_ceiling_outside_the_governance_chain() -> None:
     (plugin,) = config.admission_plugins
     assert isinstance(plugin, BudgetPlugin)
     assert (plugin.max_tool_calls, plugin.max_llm_calls, plugin.on_exceeded) == (3, 5, "respond")
-    assert config.egress_governance_plugin is None
+    assert isinstance(config.egress_governance_plugin, PolicyPlugin)
 
 
 def test_an_empty_spec_budget_adds_nothing() -> None:
@@ -34,7 +35,7 @@ def test_the_default_policy_still_runs_beside_spec_budget() -> None:
 
     verdicts = []
     for spec in ({}, {"budget": {"max_llm_calls": 9}}):
-        config = replace(build_kernel_config(parse_gov_spec(None), agent_spec=spec), hitl_on_tool=True)
+        config = build_kernel_config(replace(parse_gov_spec(None), hitl_on_tool=True), agent_spec=spec)
         intent = EgressIntentView(op="TOOL_CALL", destructive=False, correlation_id=1, tool_name="t")
         verdicts.append(evaluate_egress_at_chokepoint(intent, config=config)[0])
     assert verdicts == [GovDecision.HITL, GovDecision.HITL]

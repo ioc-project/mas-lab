@@ -5,7 +5,7 @@
 from pathlib import Path
 
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 from mas.runtime.schema.ingress import EngineIoReturn
 
 

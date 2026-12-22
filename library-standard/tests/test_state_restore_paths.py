@@ -15,10 +15,10 @@ from mas.library.standard.lib.identity.caller import Caller
 from mas.library.standard.lib.identity.contract import Evidence
 from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentComm, LocalGroupFabric
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.library.standard.plugins.memory.memory_semantic import SemanticMemoryPlugin
 from mas.library.standard.plugins.system_tools.identity import IdentityPlugin
 from mas.library.standard.plugins.tools.local import LocalToolProvider
-from mas.runtime.driver.mocks import AutoCtxAssembler
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.state.registry import StateRegistry
 from mas.runtime.system_plugins import CallContext, SessionContext
@@ -134,6 +134,6 @@ def test_the_identity_tool_reads_the_permits_of_the_session_registry_when_the_ca
     plugin = IdentityPlugin()
     state = plugin.bind(SessionContext(agent_id="desk"))
     ctx = AutoCtxAssembler()
-    ctx.state_registry = StateRegistry()
+    ctx.handles.state_registry = StateRegistry()
     out = asyncio.run(plugin.acall("identity_revoke", {"identity": "x"}, state=state, context=CallContext(ctx=ctx)))
     assert out == "identity: refused:no_guard"  # no guard decided about this call

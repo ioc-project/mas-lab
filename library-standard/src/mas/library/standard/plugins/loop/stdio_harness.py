@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from mas.runtime.aio import new_thread
-from mas.runtime.boundary.apis import Api
-from mas.runtime.boundary.host_doors import api_for
-from mas.runtime.boundary.loop import LoopError, LoopReply, LoopTask
+from mas.runtime.contracts.agent_loop import LoopError, LoopReply, LoopTask
+from mas.runtime.contracts.apis import Api
+from mas.runtime.doors import api_for
 
 FRAMINGS = ("line", "jsonrpc")
 LIFECYCLES = ("per-task", "persistent")

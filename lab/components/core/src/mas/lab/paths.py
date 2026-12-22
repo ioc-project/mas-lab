@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Literal
 
 from mas.runtime import hostenv
-from mas.runtime.constants import LAB_CONFIG_FILENAME, WORKSPACE_CONFIG_FILENAME
+from mas.runtime.constants import WORKSPACE_CONFIG_FILENAME
 from mas.runtime.workspace_config import (
     RuntimeWorkspaceConfig,
     find_workspace_file,
@@ -224,21 +224,6 @@ def _pipeline_cache_under_data_dir(data: Path) -> Path:
     return data / "cache"
 
 
-def data_cache(explicit: str | None = None) -> Path:
-    """Return the directory used for pipeline step caching."""
-    if explicit:
-        return Path(explicit).expanduser()
-    _raw = hostenv.get(MAS_DATA_CACHE_ENV, "").strip()
-    if _raw:
-        return Path(_raw).expanduser()
-    cache = resolve_path("cache_dir")
-    if cache.source != DEFAULT_PATH_SOURCE:
-        return cache.path / "artifacts"
-    if hostenv.get(MAS_DATA_ROOT_ENV) or hostenv.get(MAS_LAB_DATA_ENV):
-        return _pipeline_cache_under_data_dir(data_dir())
-    return mas_cache_root() / "artifacts"
-
-
 def runs_root() -> Path:
     """Return the directory where agent run artefacts are stored."""
     return resolve_path("runs_dir").path
@@ -300,20 +285,6 @@ def _data_root_source() -> str:
     if labs.source != DEFAULT_PATH_SOURCE:
         return f"{labs.source} (parent)"
     return "$XDG_DATA_HOME/mas"
-
-
-def source_tag(
-    *,
-    key: PathKey = "labs_dir",
-    specific_env: str | None = None,
-    lab_config: bool = False,
-) -> str:
-    """Return a short human-readable string describing the path source."""
-    if lab_config:
-        return LAB_CONFIG_FILENAME
-    if specific_env and hostenv.get(specific_env):
-        return f"${specific_env}"
-    return resolve_path(key).source
 
 
 def resolve_run_artifact(

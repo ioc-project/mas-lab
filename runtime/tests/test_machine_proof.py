@@ -115,12 +115,6 @@ def test_require_proofs_lists_what_is_not_proven() -> None:
         proof.enforce(unproven, "sometimes")
 
 
-def test_the_states_of_the_tables_in_a_directory(tmp_path, key) -> None:
-    write(tmp_path, certificate(key))
-    states = proof.states_of([TABLE, spec.load("activation")], tmp_path, key[1])
-    assert {n: p.state for n, p in states.items()} == {"dp_scheduler": "proven", "activation": "unproven"}
-
-
 def test_a_kernel_reports_the_proof_state_and_refuse_stops_one_with_an_unproven_table() -> None:
     seen: list[dict] = []
     old = trace.set_trace(True, sink=seen.append)

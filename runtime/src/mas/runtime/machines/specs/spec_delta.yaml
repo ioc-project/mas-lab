@@ -1,0 +1,45 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The verdict on one change to the running spec of a session.
+#
+# ``apply``: the session is live and, when the change names the state it expects, that is still the state.
+# ``busy``: the session is being checkpointed or is over, so a snapshot never sees a half-revised spec.
+# ``reject``: the shared check found a problem in the spec as it would become. ``conflict``: a guarded change was
+# computed from a state that is no longer current. A closed session answers ``busy`` before anything else, then a
+# rejected change is a ``reject``, then a stale guarded one a ``conflict``.
+#
+# The variables are what the session knows (its lifecycle) and what the proposer's change was compared with (``stale``
+# is "this guarded change expected another state"; ``invalid`` is the result of the shared check); the table decides.
+schema: machine/v1
+name: spec_delta
+doc: "The verdict on one change to the running spec of a session."
+external:
+  "the operator, the model and the layers": [delta, see_closed, see_open, see_invalid, see_valid, see_stale, see_current]
+brought_by: [session_control]
+vars:
+  closed: {domain: ["no", "yes"], init: "no"}
+  invalid: {domain: ["no", "yes"], init: "no"}
+  stale: {domain: ["no", "yes"], init: "no"}
+observe: ["closed"]
+inputs:
+  delta: {doc: "a change to the running spec is proposed"}
+  see_closed: {doc: "the session is being checkpointed or is over"}
+  see_open: {doc: "the session is live"}
+  see_invalid: {doc: "the shared check found a problem"}
+  see_valid: {doc: "the shared check found none"}
+  see_stale: {doc: "a guarded change expected another state"}
+  see_current: {doc: "the state is the one expected"}
+rules:
+  - {input: "delta", guard: "closed == 'yes'", out: "'busy'", accepted: false}
+  - {input: "delta", guard: "closed == 'no' and invalid == 'yes'", out: "'reject'", accepted: false}
+  - {input: "delta", guard: "closed == 'no' and invalid == 'no' and stale == 'yes'", out: "'conflict'", accepted: false}
+  - {input: "delta", guard: "closed == 'no' and invalid == 'no' and stale == 'no'", out: "'apply'"}
+  - {input: "see_closed", set: {closed: "'yes'"}, out: "'noted'"}
+  - {input: "see_open", set: {closed: "'no'"}, out: "'noted'"}
+  - {input: "see_invalid", set: {invalid: "'yes'"}, out: "'noted'"}
+  - {input: "see_valid", set: {invalid: "'no'"}, out: "'noted'"}
+  - {input: "see_stale", set: {stale: "'yes'"}, out: "'noted'"}
+  - {input: "see_current", set: {stale: "'no'"}, out: "'noted'"}
+properties:
+  a_closed_session_takes_no_change: {kind: transition, expr: "out == 'busy'", when: "input == 'delta' and closed == 'yes'", doc: "a session being checkpointed or over takes no change, whatever the change says"}
+  only_a_live_current_valid_change_applies: {kind: transition, expr: "closed == 'no' and invalid == 'no' and stale == 'no'", when: "out == 'apply'", doc: "apply needs all three"}

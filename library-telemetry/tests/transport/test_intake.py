@@ -13,8 +13,8 @@ from mas.library.telemetry.transport.intake import IntakeConfig, _Processor
 from mas.library.telemetry.transport.registry import ClassifierSet
 from mas.library.telemetry.transport.warnings import count
 from mas.library.telemetry.transport.warnings import reset as reset_warnings
+from mas.runtime.contracts.transport_classifier import SpanView
 from mas.runtime.schema.transport import INTERNAL, TransportEvent
-from mas.runtime.transport.classifier import SpanView
 from mas.runtime.transport.config import ProtocolTransportConfig, TransportObservabilityConfig
 from mas.runtime.transport.emit import bind_config, bind_sink
 from mas.runtime.transport.emit import reset as reset_emit
@@ -31,7 +31,7 @@ class _Boom:
         return ("boom",)
 
     def aliases(self):
-        from mas.runtime.transport.classifier import AliasTable
+        from mas.runtime.contracts.transport_classifier import AliasTable
 
         return AliasTable()
 
@@ -139,13 +139,13 @@ class C:
     def supported_sdk_range(self): return ''
     def mapped_span_names(self): return ()
     def aliases(self):
-        from mas.runtime.transport.classifier import AliasTable
+        from mas.runtime.contracts.transport_classifier import AliasTable
         return AliasTable()
     def classify_start(self, span):
-        from mas.runtime.transport.classifier import Drop
+        from mas.runtime.contracts.transport_classifier import Drop
         return Drop()
     def classify_end(self, span):
-        from mas.runtime.transport.classifier import Drop
+        from mas.runtime.contracts.transport_classifier import Drop
         return Drop()
 report = install_intake((C(),), config=IntakeConfig())
 assert report.active is False, report
@@ -253,17 +253,17 @@ def test_expected_name_check_warns_when_mapped_names_are_missing() -> None:
             return ("expected.span",)
 
         def aliases(self):
-            from mas.runtime.transport.classifier import AliasTable
+            from mas.runtime.contracts.transport_classifier import AliasTable
 
             return AliasTable()
 
         def classify_start(self, span):
-            from mas.runtime.transport.classifier import Drop
+            from mas.runtime.contracts.transport_classifier import Drop
 
             return Drop()
 
         def classify_end(self, span):
-            from mas.runtime.transport.classifier import Passthrough
+            from mas.runtime.contracts.transport_classifier import Passthrough
 
             return Passthrough()
 
@@ -288,17 +288,17 @@ def test_intake_swallows_a_broken_span_and_a_start_passthrough() -> None:
             return ()
 
         def aliases(self):
-            from mas.runtime.transport.classifier import AliasTable
+            from mas.runtime.contracts.transport_classifier import AliasTable
 
             return AliasTable()
 
         def classify_start(self, span):
-            from mas.runtime.transport.classifier import Passthrough
+            from mas.runtime.contracts.transport_classifier import Passthrough
 
             return Passthrough()
 
         def classify_end(self, span):
-            from mas.runtime.transport.classifier import Drop
+            from mas.runtime.contracts.transport_classifier import Drop
 
             return Drop()
 

@@ -11,7 +11,7 @@ import traceback
 import pytest
 import slim_node_fake as slim_fake
 from library_ioa.plugins.slim.actor import ConnectionActor, SlimBindingError
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from test_slim_comm import _SECRET, _patch_slim_bindings  # noqa: F401  (autouse fixture patches the bindings)
 
 FakeWorld = slim_fake.FakeWorld

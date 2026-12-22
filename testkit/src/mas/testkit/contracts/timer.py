@@ -36,10 +36,9 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
-import pytest
 from mas.runtime.system_plugins.apis import system_plugin_api
 from mas.runtime.system_plugins.contract import CallContext, SessionContext
-from mas.testkit.contracts.base import Applies, make_registry, probe_undeclared, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry, probe_undeclared
 
 INVARIANTS, invariant = make_registry()
 
@@ -511,7 +510,7 @@ def _real_bound(s: TimerSubject, world: RealInbox) -> _Bound:
     "busy, when the last is cancelled or has fired and its message is served it is quiet, and nothing is lost.",
 )
 def _inbox_stays_busy(s: TimerSubject) -> None:
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     world = RealInbox()
     try:
@@ -629,7 +628,7 @@ def _cancel_races_fire(s: TimerSubject) -> None:
     "cancelled or listed.",
 )
 def _undeclared_api_refused(s: TimerSubject) -> None:
-    from mas.runtime.boundary.apis import declared_uses
+    from mas.runtime.contracts.apis import declared_uses
     from mas.runtime.system_plugins.apis import DOORS
 
     world = s.open()
@@ -661,12 +660,14 @@ def declared(subject: TimerSubject) -> set[str]:
     return {"limits"} if {"max_timers", "max_after_s"} <= set(settings) else set()
 
 
-def run_invariants(subject: TimerSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("timer", declared(subject)))
+KIT = Kit(INVARIANTS, "timer", declared)
+run_invariants = KIT.run
 
 
-class TimerConformance:
+class TimerConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -684,14 +685,3 @@ class TimerConformance:
     def _subject(self) -> TimerSubject:
         name = self.plugin_name or getattr(self.make_plugin(), "name", "") or type(self.make_plugin()).__name__
         return TimerSubject(self.make_plugin, name, self.world, self.set_tool, self.cancel_tool)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("timer", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

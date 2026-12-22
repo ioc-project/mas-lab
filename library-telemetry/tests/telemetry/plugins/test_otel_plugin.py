@@ -7,7 +7,7 @@ from mas.library.standard.lib.observability.native.transform import (
     TransformContext,
 )
 from mas.library.telemetry.plugins.otel_plugin import OtelObservabilityPlugin
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.contracts.observability import TransitionEvent
 
 
 class _DummyConverter:
@@ -217,8 +217,8 @@ def test_alias_table_is_loaded_from_the_classifier_registry(monkeypatch) -> None
 
 
 def test_emit_writes_observe_sdk_alias() -> None:
+    from mas.runtime.contracts.transport_classifier import Alias, AliasTable
     from mas.runtime.schema.transport import MESSAGE_SENT, SOURCE_HOOK, TransportEvent
-    from mas.runtime.transport.classifier import Alias, AliasTable
     from mas.runtime.transport.config import TransportObservabilityConfig
     from mas.runtime.transport.emit import bind_config, reset
 

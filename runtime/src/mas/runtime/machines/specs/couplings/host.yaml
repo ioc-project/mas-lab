@@ -7,6 +7,12 @@ schema: coupling/v1
 name: host
 doc: "The inbox host: the timer, the host flow, the activation slot and the design pattern scheduler."
 machines: [timer_inbox, host_flow, activation, dp_scheduler, dp_batch, dp_batch_retry, children, wallet, checkpoint]
+# The running host takes its timer, queue and slot decisions from ``host_flow``: it projects the timer, the mailbox depth
+# and the busy slots of one agent and session onto the state of the table (``receive_host._flow_facts``), asks ``arm``,
+# ``cancel``, ``fire``/``stale`` for its timers and ``end`` when a turn is over (``batch``: serve what waits, ``drain``:
+# nothing does). No link is added for it: the end of a turn is the host's own call, not an output of another machine, so
+# a link from ``activation`` would feed the product a second ``end``.
+#
 # An operator's steer on an idle agent is a message to it (kernel-invariants#7): the host's slot begins the turn and tells
 # the scheduler, which is then given the steer in place of the user's text. In the middle of a turn the steer is the
 # scheduler's own input (steer_mid, steer_held).

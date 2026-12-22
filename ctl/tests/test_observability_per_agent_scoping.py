@@ -24,10 +24,10 @@ from mas.ctl.session.observability import (
     partition_instances_by_observability,
     setup_shared_obs,
 )
-from mas.runtime.boundary.obs.binding import ObservabilityBinding
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
-from mas.runtime.boundary.obs.plugins import ObsPluginSet, build_observability_plugins
-from mas.runtime.trace_io import read_trace_text
+from mas.library.standard.lib.observability.trace_io import read_trace_text
+from mas.runtime.driver.obs_sinks import ObsPluginSet, build_observability_plugins
+from mas.runtime.driver.obs_tap import ObservabilityOperator
+from mas.runtime.spec.obs import ObservabilityBinding
 
 
 @dataclass
@@ -85,7 +85,7 @@ def test_default_native_plugin_set_joins_shared(tmp_path) -> None:
     assert list(shared) == ["planner"]
     assert list(scoped) == ["specialist"]
     assert planner.obs_plugin_set is None
-    assert planner.driver.observability._subscribers == []
+    assert len(planner.driver.observability.sinks) == 0
 
 
 def test_native_default_relative_path_joins_shared_sink(tmp_path) -> None:
@@ -101,7 +101,7 @@ def test_native_default_relative_path_joins_shared_sink(tmp_path) -> None:
     assert scoped == {}
     assert shared_set is not None
     assert planner.obs_plugin_set is shared_set
-    assert len(planner.driver.observability._subscribers) == len(shared_set.plugins)
+    assert len(planner.driver.observability.sinks) == len(shared_set.plugins)
 
 
 def test_scoped_instance_not_double_subscribed_by_shared_set(tmp_path) -> None:
@@ -123,7 +123,7 @@ def test_scoped_instance_not_double_subscribed_by_shared_set(tmp_path) -> None:
     assert shared_set is not None
     # The scoped instance's operator must still be subscribed to only its own
     # plugin set — the shared set was never attached to it.
-    assert len(scoped_instance.driver.observability._subscribers) == len(own_set.plugins)
+    assert len(scoped_instance.driver.observability.sinks) == len(own_set.plugins)
     assert scoped_instance.obs_plugin_set is own_set
     # The non-scoped instance did join the shared set.
     assert plain_instance.obs_plugin_set is shared_set

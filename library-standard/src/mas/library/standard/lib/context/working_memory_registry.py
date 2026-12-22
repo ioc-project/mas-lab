@@ -1,0 +1,143 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+"""Session-scoped working memory — ``spec.working_memory.persistent`` backing store.
+
+Keyed by ``(key, agent_id)`` (the key is the context id, or the session id when there is none),
+this is what lets a delegated sub-agent's committed turn history survive across two separate ``delegate_to_<agent_id>``
+calls within the same mas-ctl session, instead of starting fresh each time —
+without a second system prompt, since ``injected_context`` (the system prompt)
+is always rebuilt from the manifest at materialize time; only the prior
+user/assistant exchange (the host's committed messages and turn history, see
+``ContextHost.export_state``) is restored here.
+
+Not to be confused with ``WorkingMemoryStore`` (``working_memory.py``) — that
+is the L1 in-turn tool-call scratch buffer, cleared every turn. This registry
+holds the cross-turn conversation buffer instead, scoped to one session.
+
+In-memory and process-lifetime only, per the initial scope: one mas-ctl
+process/run owns one registry. Cross-process/persisted-across-restart storage
+is a follow-up (``spec.memory.persistence`` already reserves the schema shape
+for it).
+"""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from typing import Any
+
+from mas.runtime.contracts.context_host import WorkingMemorySnapshot
+
+
+def shallow_maps(messages: Any) -> list[Any]:
+    """Copy list + dict shells; share string payloads. The CoW grain for WM."""
+    out: list[Any] = []
+    for item in messages or []:
+        out.append(dict(item) if isinstance(item, dict) else item)
+    return out
+
+
+class WorkingMemoryRegistry:
+    """In-memory ``session_id -> agent_id -> WorkingMemorySnapshot`` store.
+
+    Each session owns its own dict, so a turn only ever reads or writes its
+    own session's entries. No method walks another session's data, which is
+    why sessions can run on separate threads without a lock. Within one
+    session the kernel runs one turn at a time. No method here may ``await``,
+    or a compound get/modify/put would interleave.
+    """
+
+    def __init__(self) -> None:
+        self._sessions: dict[str, dict[str, WorkingMemorySnapshot]] = {}
+
+    def get(self, session_id: str, agent_id: str) -> WorkingMemorySnapshot | None:
+        if not session_id or not agent_id:
+            return None
+        return self._sessions.get(session_id, {}).get(agent_id)
+
+    def put(self, session_id: str, agent_id: str, snapshot: WorkingMemorySnapshot) -> None:
+        if not session_id or not agent_id:
+            return
+        agents = self._sessions.setdefault(session_id, {})
+        previous = agents.get(agent_id)
+        if previous is not None and previous.frozen:
+            snapshot.version = previous.version + 1
+        elif previous is not None:
+            snapshot.version = previous.version
+        agents[agent_id] = snapshot
+
+    def freeze_session(self, session_id: str) -> int:
+        """O(1) per agent: mark live snapshots immutable. Returns max version."""
+        max_version = 0
+        for snapshot in list(self._sessions.get(session_id, {}).values()):
+            snapshot.frozen = True
+            max_version = max(max_version, snapshot.version)
+        return max_version
+
+    def wm_version(self, session_id: str) -> int:
+        versions = [snap.version for snap in list(self._sessions.get(session_id, {}).values())]
+        return max(versions) if versions else 0
+
+    def drop(self, session_id: str, agent_id: str) -> None:
+        self._sessions.get(session_id, {}).pop(agent_id, None)
+
+    def clear_session(self, session_id: str) -> None:
+        self._sessions.pop(session_id, None)
+
+    def clone_for_fork(self, session_id: str, new_session_id: str) -> None:
+        """Copy one session's snapshots into a distinct session namespace."""
+        for agent_id, snapshot in list(self._sessions.get(session_id, {}).items()):
+            self.put(new_session_id, agent_id, deepcopy(snapshot))
+
+    def export_session(self, session_id: str) -> list[dict[str, Any]]:
+        """JSON-compatible working-memory state. Shallow CoW spine, not deepcopy.
+
+        Message dicts are copied one level so a later append on the live
+        list cannot alias the snapshot; string payloads are shared.
+        ``persist()`` is what serializes. ``deepcopy`` here was the
+        snapshot cost center.
+        """
+        return [
+            {
+                "agent_id": agent_id,
+                "turn_history": list(snapshot.turn_history),
+                "committed_messages": shallow_maps(snapshot.committed_messages),
+                "conversation_chunks": snapshot.conversation_chunks,
+                "working_messages": shallow_maps(snapshot.working_messages),
+                "open_tool_call_id": snapshot.open_tool_call_id,
+                "synced_tool_result_cids": list(snapshot.synced_tool_result_cids),
+            }
+            for agent_id, snapshot in sorted(self._sessions.get(session_id, {}).items())
+        ]
+
+    def restore_session(self, session_id: str, entries: list[dict[str, Any]]) -> None:
+        """Replace one session's snapshots from checkpoint data."""
+        self.clear_session(session_id)
+        for entry in entries:
+            self.put(
+                session_id,
+                entry["agent_id"],
+                WorkingMemorySnapshot(
+                    turn_history=[tuple(turn) for turn in entry.get("turn_history", [])],
+                    committed_messages=shallow_maps(entry.get("committed_messages", [])),
+                    conversation_chunks=entry.get("conversation_chunks"),
+                    working_messages=shallow_maps(entry.get("working_messages", [])),
+                    open_tool_call_id=str(entry.get("open_tool_call_id") or ""),
+                    synced_tool_result_cids=list(entry.get("synced_tool_result_cids", [])),
+                ),
+            )
+
+    def clear(self) -> None:
+        self._sessions = {}
+
+
+_REGISTRY = WorkingMemoryRegistry()
+
+
+def get_working_memory_registry() -> WorkingMemoryRegistry:
+    """Process-wide registry — scoped to the lifetime of one mas-ctl session/run."""
+    return _REGISTRY
+
+
+def reset_working_memory_registry() -> None:
+    """Test/teardown hook — drop all sessions from the process-wide registry."""
+    _REGISTRY.clear()

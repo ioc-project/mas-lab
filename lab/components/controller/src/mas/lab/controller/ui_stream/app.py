@@ -51,9 +51,9 @@ from mas.lab.controller.ui_stream.timeline import (
     records_to_scheduled,
 )
 from mas.lab.controller.ui_stream.ui_trace import split_envelopes, write_ui_trace
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 from mas.runtime import hostenv
 from mas.runtime.constants import WORKSPACE_CONFIG_FILENAME
-from mas.runtime.trace_io import read_trace_text
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)

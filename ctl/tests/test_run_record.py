@@ -100,9 +100,7 @@ def test_without_a_folder_nothing_is_recorded(tmp_path: Path) -> None:
 
 def test_the_events_go_into_the_folder_unless_events_file_says_otherwise(tmp_path: Path) -> None:
     def events(**kw) -> str | None:
-        cfg = resolve_observability_config(
-            events=None, events_file=kw.get("events_file"), events_stdout=False, events_format=None
-        )
+        cfg = resolve_observability_config(events_file=kw.get("events_file"))
         return cfg.events_file
 
     assert events() is None  # no run folder: nothing changes
@@ -273,31 +271,19 @@ def test_tui_and_serve_keep_their_run_in_the_folder_too(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("args", "named"),
-    [
-        (["--events"], "--events/--no-events"),
-        (["--no-events"], "--events/--no-events"),
-        (["--events-file", "x.jsonl"], "--events-file"),
-        (["--events-stderr"], "--events-stderr"),
-        (["--events-stdout"], "--events-stderr"),
-        (["--events-format", "native"], "--events-format"),
-    ],
+    "flag",
+    ["--events", "--no-events", "--events-file", "--events-stderr", "--events-stdout", "--events-format"],
 )
-def test_an_events_flag_still_works_and_says_what_replaces_it(args: list[str], named: str, capsys) -> None:
+def test_the_old_events_flags_are_gone(flag: str) -> None:
     import click
     from mas.ctl.cli.obs_flags import observability_options
 
-    seen: dict = {}
-
     @click.command()
     @observability_options
-    def cmd(**kw) -> None:
-        seen.update(kw)
+    def cmd(**kw) -> None: ...
 
-    result = click.testing.CliRunner().invoke(cmd, args)
-    assert result.exit_code == 0, result.output
-    assert f"warning: Deprecated since 0.3, removed in 0.5: {named}." in result.output
-    assert seen  # the value still reaches the command
+    result = click.testing.CliRunner().invoke(cmd, [flag])
+    assert result.exit_code == 2 and "No such option" in result.output
 
 
 def test_no_events_flag_no_warning() -> None:
@@ -408,3 +394,19 @@ def test_run_mas_takes_the_config_run_dir_and_names_the_folder_after_the_mas(tmp
     (folder,) = (tmp_path / "runs").iterdir()
     name = yaml.safe_load(mas.read_text(encoding="utf-8"))["metadata"]["name"]
     assert folder.name.startswith(f"{name}-") and _read(folder / "result.json")["status"] == "ok"
+
+
+def test_result_json_says_what_the_sinks_lost_during_the_run(tmp_path: Path) -> None:
+    from mas.runtime.driver.obs_sinks import note_sink_losses
+
+    note_sink_losses({"early": {"dropped": 9}})  # before the run: not this run's
+    folder = RunFolder(tmp_path / "run")
+    note_sink_losses({"native": {"dropped": 3, "failed": 1}, "early": {"dropped": 2}})
+    folder.finish(0)
+    assert _read(tmp_path / "run" / "result.json")["sink_drops"] == {
+        "native": {"dropped": 3, "failed": 1},
+        "early": {"dropped": 2},
+    }
+    quiet = RunFolder(tmp_path / "quiet")
+    quiet.finish(0)
+    assert "sink_drops" not in _read(tmp_path / "quiet" / "result.json")

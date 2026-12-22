@@ -12,7 +12,7 @@ import json
 
 from mas.library.standard.plugins.design_patterns.plan_execute import PlanExecutePlugin
 from mas.library.standard.plugins.design_patterns.tree_of_thoughts import TreeOfThoughtsPlugin
-from mas.runtime.boundary.context.assemble import assemble_llm_messages
+from mas.runtime.contracts.context_assembly import assemble_llm_messages
 from mas.runtime.driver.instance import RuntimeInstance
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.schema.egress import InvokeEngineIo

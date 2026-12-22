@@ -9,11 +9,11 @@ from types import SimpleNamespace
 from typing import Any
 
 from mas.library.standard.plugins.context.assembler import ContextAssemblerPlugin, MaxTokenStrategy
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
 from mas.library.standard.plugins.engine_tools.subagent_spawner import SubagentSpawner
-from mas.runtime.boundary.context.assemble import assemble_llm_messages
-from mas.runtime.boundary.engine_tools import EngineToolBudgetExceeded
+from mas.runtime.contracts.context_assembly import assemble_llm_messages
 from mas.runtime.contracts.context_contract import ContextPart, ContextPlacement
-from mas.runtime.driver.mocks import AutoCtxAssembler
+from mas.runtime.contracts.engine_tools import EngineToolBudgetExceeded
 
 
 def _part(section: str, tokens: int, *, pinned: bool = False, priority: int = 50) -> ContextPart:

@@ -17,16 +17,16 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from mas.runtime.boundary.gov.ingress_chain import RegisteredIngressPlugin
-from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
+from mas.runtime.contracts.governance import IngressGovDecision
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
+from mas.runtime.edge.gov_chain import RegisteredIngressPlugin
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.kernel.state import DpState
 from mas.runtime.machines.gov import gov_first_hold_id
 from mas.runtime.schema.egress import InvokeEngineIo
-from mas.runtime.schema.governance import GovernanceAction, GovIngressProfile
+from mas.runtime.schema.governance import GovernanceAction
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.schema.ingress import EngineIoReturn, HitlResolve, OperatorSteerReceived, ToolCallSpec
 
@@ -164,19 +164,19 @@ PARTIAL = "partial words "  # what the model had said when it was steered
 
 async def _steer_now(mode: str) -> None:
     """An operator steers the model call that is running: what ``steer`` does through the control contract."""
-    from mas.runtime.engine import inflight_llm
+    from mas.runtime.driver import inflight
 
-    inflight_llm.append_partial(STEER_SESSION, PARTIAL)
-    request = inflight_llm.request_preempt if mode == "preempt" else inflight_llm.request_replace
+    inflight.append_partial(STEER_SESSION, PARTIAL)
+    request = inflight.request_preempt if mode == "preempt" else inflight.request_replace
     request(STEER_SESSION, "steer text", sender="user")
     await asyncio.sleep(0)  # the cancellation lands here
 
 
 def clear_steer() -> None:
     """Forget a steer the driver did not take (a turn that ended first)."""
-    from mas.runtime.engine import inflight_llm
+    from mas.runtime.driver import inflight
 
-    store = inflight_llm.store
+    store = inflight.store
     for table in (store.preempts, store.replaces, store.partials, store.tasks):
         table.pop(STEER_SESSION, None)
 
@@ -213,6 +213,34 @@ class HoldResults:
         if intent.response_kind == "TOOL_RESULT":
             return IngressGovDecision(action=GovernanceAction.HITL, message="hold")
         return IngressGovDecision(action=GovernanceAction.ALLOW, message="ok")
+
+
+_ERROR_WORDS = {
+    GovernanceAction.BLOCK: ("BLOCK_ON_ERROR", "blocks the call"),
+    GovernanceAction.RETRY: ("RETRY_ON_ERROR", "retries the call"),
+}
+
+
+class OnError:
+    """An ingress rule that answers every engine ERROR with one action (what an ingress profile did)."""
+
+    plugin_id = "on-error"
+
+    def __init__(self, action: GovernanceAction) -> None:
+        self.action = action
+
+    def evaluate_ingress(self, intent, *, config):  # noqa: ARG002
+        if intent.response_kind == "ERROR":
+            profile, verb = _ERROR_WORDS[self.action]
+            return IngressGovDecision(
+                action=self.action, message=f"engine returned an error; the {profile} policy {verb}"
+            )
+        return IngressGovDecision(action=GovernanceAction.ALLOW, message="ok")
+
+
+def on_error(action: GovernanceAction) -> tuple[RegisteredIngressPlugin, ...]:
+    """The ``ingress_governance_plugins`` of a kernel that answers an engine error with ``action``."""
+    return (RegisteredIngressPlugin(plugin=OnError(action)),)
 
 
 class RetryOnceForB:
@@ -329,7 +357,7 @@ def _ingress_hold(s: Subject):
 
 def _error(profile):
     def scenario(s: Subject):
-        yield from _two_turns(instance(s, engine=Engine(fail_first=True), gov_ingress_profile=profile))
+        yield from _two_turns(instance(s, engine=Engine(fail_first=True), ingress_governance_plugins=on_error(profile)))
 
     return scenario
 
@@ -360,10 +388,15 @@ def _batch(s: Subject):
     )
 
 
-def _hostile(mode: str, profile=GovIngressProfile.BLOCK_ON_ERROR, seed: int = 0):
+def _hostile(mode: str, profile=GovernanceAction.BLOCK, seed: int = 0):
     def scenario(s: Subject):
         yield from _two_turns(
-            instance(s, engine=Engine(mode=mode, seed=seed), gov_ingress_profile=profile, max_auto_steps=CEILING)
+            instance(
+                s,
+                engine=Engine(mode=mode, seed=seed),
+                ingress_governance_plugins=on_error(profile),
+                max_auto_steps=CEILING,
+            )
         )
 
     return scenario
@@ -374,8 +407,8 @@ SCENARIOS: dict[str, Callable[[Subject], Iterator]] = {
     "hold-approve": _hold(HitlResolveChoice.ALLOW),
     "hold-block": _hold(HitlResolveChoice.BLOCK),
     "ingress-hold": _ingress_hold,
-    "error-block": _error(GovIngressProfile.BLOCK_ON_ERROR),
-    "error-retry": _error(GovIngressProfile.RETRY_ON_ERROR),
+    "error-block": _error(GovernanceAction.BLOCK),
+    "error-retry": _error(GovernanceAction.RETRY),
     "steer": _steer,
     "pause-resume": _pause_resume,
     "batch-retry": _batch,
@@ -384,7 +417,7 @@ SCENARIOS: dict[str, Callable[[Subject], Iterator]] = {
 HOSTILE: dict[str, Callable[[Subject], Iterator]] = {
     "always-tool": _hostile("always_tool"),
     "errors-block": _hostile("errors"),
-    "errors-retry": _hostile("errors", GovIngressProfile.RETRY_ON_ERROR),
+    "errors-retry": _hostile("errors", GovernanceAction.RETRY),
     **{f"fuzz-{n}": _hostile("fuzz", seed=n) for n in range(1, 6)},
-    **{f"fuzz-retry-{n}": _hostile("fuzz", GovIngressProfile.RETRY_ON_ERROR, seed=n) for n in range(1, 3)},
+    **{f"fuzz-retry-{n}": _hostile("fuzz", GovernanceAction.RETRY, seed=n) for n in range(1, 3)},
 }

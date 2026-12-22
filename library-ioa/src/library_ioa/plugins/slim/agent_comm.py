@@ -28,12 +28,14 @@ from mas.library.standard.lib.comm.payload import (
 )
 from mas.library.standard.lib.comm.send_context import align_send
 from mas.library.standard.lib.stack.layer import ChainMember, Layer, admission_of
-from mas.runtime.boundary.agentcomm.protocol import (
+from mas.runtime.contracts.agent_comm import (
     AgentCommContract,
     AgentCommError,
     SendContext,
     current_session,
 )
+from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
+from mas.runtime.reliability.provider_caps import Probe, timed_probe, typed_requested
 
 from library_ioa.plugins.slim.actor import binding_failure, raise_clean
 from library_ioa.plugins.slim.endpoint import assert_endpoint_allowed
@@ -136,7 +138,9 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         session: str = "",
         session_id: str = "",
         host: Any = None,
+        typed_errors: bool = False,
     ) -> None:
+        self.typed_errors = bool(typed_errors)
         if not isinstance(service, SlimService):
             raise AgentCommError("slim link requires the stack's shared service")
         actor = service.actor
@@ -241,7 +245,7 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
 
     def mark_dead(self) -> None:
         """The next ``_aensure`` drops this app and opens a new node connection."""
-        self._need_reconnect = True
+        self._link("link_lost")
 
     def rpc_endpoint(self) -> tuple[Any, Any, Any]:
         """``(slim_bindings, app, connection id)`` of the started link, for a layer that speaks RPC on it."""
@@ -372,12 +376,11 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
                 return
             logger.warning("slim reconnecting")
             await self._adrop_link()
-            self._need_reconnect = False
-            self._read_errors = 0
+            self._link("reconnected")
             try:
                 await self._astart()
             except BaseException:
-                self._need_reconnect = True
+                self._link("link_lost")
                 raise
 
     async def asend(
@@ -391,22 +394,54 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         headers: dict[str, str] | None = None,
         context: SendContext | None = None,
     ) -> str:
-        if self._stopped:
-            raise AgentCommError("slim link is stopped")
-        if not self._actor.running:
-            await asyncio.to_thread(self.start)
-        return await self._actor.asubmit(
-            self._asend_impl(
-                target_agent_id,
-                task,
-                correlation_id=correlation_id,
-                caller_call_id=caller_call_id,
-                context_id=context_id,
-                headers=headers,
-                context=context,
-            ),
-            timeout=self.send_timeout_s,
-        )
+        # off (the default): the send is exactly what it was. on: where it was when it failed is kept, and a failure of
+        # the link or the node is raised typed, with ``sent`` False for what ended before the request went out.
+        stage = [_STARTED] if (self.typed_errors or typed_requested()) else None
+        try:
+            if self._stopped:
+                raise AgentCommError("slim link is stopped")
+            if not self._actor.running:
+                await asyncio.to_thread(self.start)
+            return await self._actor.asubmit(
+                self._asend_impl(
+                    target_agent_id,
+                    task,
+                    correlation_id=correlation_id,
+                    caller_call_id=caller_call_id,
+                    context_id=context_id,
+                    headers=headers,
+                    context=context,
+                    **({"stage": stage} if stage is not None else {}),
+                ),
+                timeout=self.send_timeout_s,
+            )
+        except AgentCommError as exc:
+            if stage is None:
+                raise
+            raise _typed_send_failure(exc, stage[0]) from None
+
+    async def listing(self) -> tuple[str, ...]:
+        """The peers this link knows: the members of the channels it holds and the targets it has reached.
+
+        A SLIM node routes by name and keeps no registry of who is behind them, so there is nothing to ask: this is
+        what the link learned, from memory. A target is named as it was sent to."""
+        known: set[str] = {m.split("/")[-1] for roster in self._channel_members.values() for m in roster}
+        known.update(self._sticky)
+        known.update(key for key in self._p2p if key not in self._sticky.values())
+        known.discard(self.agent_id)
+        return tuple(sorted(known))
+
+    async def alist_agents(self) -> list[str]:
+        """The agent ids this link reaches, for ``scan_peers``: the same peers as :meth:`listing`."""
+        return list(await self.listing())
+
+    async def probe(self) -> Probe:
+        """Whether the link holds a live node connection (reconnecting first if it was marked dead). Never raises.
+
+        A stopped link, or one whose node connection actor is not running, answers not ok."""
+        if self._stopped or not self._actor.running:
+            return Probe(ok=False, error="slim link is not running")
+        return await timed_probe(lambda: self._actor.asubmit(self._aensure(), timeout=self.timeout_s))
 
     async def _asend_impl(
         self,
@@ -418,6 +453,7 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         context_id: str = "",
         headers: dict[str, str] | None = None,
         context: SendContext | None = None,
+        stage: list[int] | None = None,
     ) -> str:
         await self._aensure()
         # a name part is letters, digits, '.', '_' and '-': nothing else reaches a node name
@@ -444,6 +480,9 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         # otherwise be read by the first.
         from library_ioa.plugins.slim.hooks import call_key, emit_completed, emit_error, emit_sent, hooks_enabled
 
+        if stage is not None:
+            stage[0] = _VALIDATED
+
         announce = hooks_enabled()
         key = call_key(context_id, correlation_id) if announce else ""
         try:
@@ -452,6 +491,8 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
             async with self._target_locks.setdefault(target_agent_id, asyncio.Lock()):
                 stream = await self._p2p_session(target_agent_id)
                 try:
+                    if stage is not None:
+                        stage[0] = _SENDING
                     await stream.asend(raw)
                     self._count_sent()
                     reply = await stream.areceive(self.reply_timeout_s)
@@ -689,14 +730,6 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         await self._call(handle.wait_async())
         return handle
 
-    def _sync_call(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-        try:
-            return fn(*args, **kwargs)
-        except AgentCommError:
-            raise
-        except Exception as exc:
-            raise_clean(binding_failure(exc, self._sb))
-
     async def _call(self, value: Any) -> Any:
         try:
             if asyncio.iscoroutine(value):
@@ -713,6 +746,33 @@ class SlimAgentComm(SlimInbound, ChainMember, AgentCommContract):
         if not asyncio.iscoroutine(coro):
             return coro
         return self._actor.submit(coro)
+
+
+_STARTED, _VALIDATED, _SENDING = 0, 1, 2  # how far a send got: nothing out, ready to open a session, request going out
+
+
+def _typed_send_failure(exc: AgentCommError, stage: int) -> BaseException:
+    """*exc* of a failed send as a typed failure when it is the link's or the node's, else *exc* itself.
+
+    A peer's answer (it declined, its handler failed, it does not serve the agent) and our own refusals are not
+    failures of the transport and stay as they are. ``sent`` is False while the request had not gone out."""
+    from library_ioa.plugins.slim.actor import SlimBindingError
+
+    text = str(exc)
+    if isinstance(exc, SlimBindingError):
+        failure_class, code = {
+            "idle_timeout": (FailureClass.TRANSIENT, "TIMEOUT"),
+            "start": (FailureClass.UNAVAILABLE, "CONNECT"),
+        }.get(exc.kind, (FailureClass.TRANSIENT, "TRANSPORT"))
+    elif text == "slim link call timed out":
+        failure_class, code = FailureClass.TRANSIENT, "TIMEOUT"
+    elif text in {"slim link is stopped", "slim link is failed"}:
+        failure_class, code = FailureClass.UNAVAILABLE, "LINK"
+    else:
+        return exc
+    failure = ClassifiedFailure(text, failure_class=failure_class, code=code)
+    failure.sent = stage >= _SENDING
+    return failure
 
 
 def _unique_sessions(sessions: list[Any]) -> list[Any]:

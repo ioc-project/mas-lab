@@ -4,10 +4,9 @@
 
 from __future__ import annotations
 
+from mas.library.standard.lib.governance.error_recovery import ErrorRecoveryAction, IngressErrorContext
 from mas.library.standard.plugins.governance.retry_on_error import RetryOnErrorPlugin
-from mas.runtime.boundary.gov.error_recovery import ErrorRecoveryAction, IngressErrorContext
 from mas.runtime.kernel.coupling import GovDecision
-from mas.runtime.schema.governance import GovIngressProfile
 
 
 def test_retry_on_error_maps_each_class() -> None:
@@ -24,7 +23,6 @@ def test_retry_on_error_maps_each_class() -> None:
         error_text="x",
         retry_count=0,
         max_retries=2,
-        profile=GovIngressProfile.PERMISSIVE,
         failure_class="transient",
     )
     assert plugin.decide(ctx).action == ErrorRecoveryAction.RETRY
@@ -33,7 +31,6 @@ def test_retry_on_error_maps_each_class() -> None:
         error_text="bad args",
         retry_count=0,
         max_retries=2,
-        profile=GovIngressProfile.PERMISSIVE,
         failure_class="application",
         failure_code="TOOL_ERROR",
     )
@@ -43,14 +40,13 @@ def test_retry_on_error_maps_each_class() -> None:
         error_text="tls",
         retry_count=0,
         max_retries=2,
-        profile=GovIngressProfile.PERMISSIVE,
         failure_class="fatal",
     )
     assert plugin.decide(ctx_fatal).action == ErrorRecoveryAction.EXIT
 
 
 def test_retry_on_error_egress_always_passes() -> None:
-    from mas.runtime.boundary.gov.policy import EgressIntentView
+    from mas.runtime.contracts.governance import EgressIntentView
     from mas.runtime.kernel.config import KernelConfig
 
     plugin = RetryOnErrorPlugin()

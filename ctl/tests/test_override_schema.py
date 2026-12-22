@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from mas.ctl.overlay.merge import OverlayTargetError, merge_overlay
 from mas.ctl.overrides.apply import apply_cli_overrides, apply_manifest_overrides
-from mas.ctl.overrides.schema import path_is_declared, path_may_create
+from mas.ctl.overrides.schema import path_is_declared
 from mas.ctl.validate.schemas import load_schema
 from mas.runtime.spec.path_parser import parse_override
 
@@ -89,7 +89,6 @@ def test_flavour_schema_documents_open_spec_maps() -> None:
     schema = load_schema("flavour")
 
     assert path_is_declared(schema, _path("flavour:spec.capabilities.remote_eval=true"))
-    assert path_may_create("flavour", _path("flavour:spec.capabilities.remote_eval=true"))
 
 
 def test_apply_creates_missing_context_chunk() -> None:
@@ -146,7 +145,7 @@ def test_apply_creates_missing_middleware_param() -> None:
         "apiVersion": "infra/v1",
         "kind": "InfraMiddleware",
         "metadata": {"name": "cache"},
-        "spec": {"middleware": "llm_cache", "params": {"allow_read": True}},
+        "spec": {"layer": "llm_cache", "params": {"allow_read": True}},
     }
 
     result = apply_manifest_overrides(document, ("infra:spec.params.allow_write=true",))
@@ -192,7 +191,7 @@ def test_apply_rejects_undeclared_closed_field() -> None:
         "apiVersion": "infra/v1",
         "kind": "InfraMiddleware",
         "metadata": {"name": "cache"},
-        "spec": {"middleware": "llm_cache", "params": {"allow_read": True}},
+        "spec": {"layer": "llm_cache", "params": {"allow_read": True}},
     }
 
     with pytest.raises(ValueError, match="not in the schema"):
@@ -204,7 +203,7 @@ def test_apply_rejects_unknown_llm_cache_param() -> None:
         "apiVersion": "infra/v1",
         "kind": "InfraMiddleware",
         "metadata": {"name": "cache"},
-        "spec": {"middleware": "llm_cache", "params": {"allow_read": True}},
+        "spec": {"layer": "llm_cache", "params": {"allow_read": True}},
     }
 
     with pytest.raises(ValueError, match="not in the schema"):

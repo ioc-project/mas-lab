@@ -213,7 +213,7 @@ async def test_llm_cache_ainvoke_raise_on_miss(tmp_path) -> None:
 async def test_llm_cache_copies_legacy_key_into_routed_slot(tmp_path) -> None:
     import json
 
-    from mas.runtime.engine.llm_cache import bind_route_cache_key, legacy_preview_cache_key
+    from mas.library.standard.lib.llm.cache import bind_route_cache_key, legacy_preview_cache_key
 
     cache_path = tmp_path / "cache.json"
     preview = "echo:LLM_CALL"
@@ -232,7 +232,7 @@ async def test_llm_cache_copies_legacy_key_into_routed_slot(tmp_path) -> None:
 async def test_llm_cache_ainvoke_copies_legacy_key_into_routed_slot(tmp_path) -> None:
     import json
 
-    from mas.runtime.engine.llm_cache import bind_route_cache_key, legacy_preview_cache_key
+    from mas.library.standard.lib.llm.cache import bind_route_cache_key, legacy_preview_cache_key
 
     cache_path = tmp_path / "cache.json"
     preview = "echo:LLM_CALL"

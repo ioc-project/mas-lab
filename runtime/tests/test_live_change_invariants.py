@@ -16,11 +16,11 @@ import random
 import pytest
 from mas.ctl.session.control import SessionControl
 from mas.ctl.session.live_change import changed_paths, introduced_findings, registered_readers
-from mas.runtime.boundary.control.contract import ControlCapability, ControlDenied
-from mas.runtime.boundary.control.effects import EFFECTS, covers
-from mas.runtime.engine.inflight_llm import has_inflight
+from mas.runtime.contracts.control import ControlCapability, ControlDenied
+from mas.runtime.driver.inflight import has_inflight
 from mas.runtime.session import SpecRejected
 from mas.runtime.session.state import ManifestRef
+from mas.runtime.spec.effects import EFFECTS, covers
 from test_spec_revision import _manager_with_session
 
 MANIFEST = {
@@ -210,7 +210,7 @@ def test_a_call_that_declares_a_write_is_seen_to_make_it() -> None:
 
 
 def test_working_memory_is_measured_and_a_navigation_restores_it() -> None:
-    from mas.runtime.boundary.context.working_memory_registry import WorkingMemorySnapshot
+    from mas.runtime.contracts.context_host import WorkingMemorySnapshot
 
     manager, sid = _manager_with_session(MANIFEST)
     session = manager.get(sid)

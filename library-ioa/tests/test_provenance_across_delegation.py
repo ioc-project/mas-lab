@@ -26,7 +26,7 @@ from mas.library.standard.lib.comm.mailbox import SessionTurnMailbox
 from mas.library.standard.lib.comm.receive_host import ReceiveHost
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.contracts.observability import TransitionEvent
 from mas.runtime.schema.transport import TransportEvent
 from mas.runtime.transport import emit
 from mas.runtime.transport.config import ProtocolTransportConfig, TransportObservabilityConfig
@@ -261,7 +261,7 @@ def test_a_trace_over_mcp_reaches_the_tool_as_a_child_of_the_call() -> None:
 
 def test_an_event_sent_on_a_hop_that_carries_no_headers_is_reported_not_dropped(events: EventsFile) -> None:
     """A stack over a link that carries no headers refuses a send that belongs to a trace, or reports it."""
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     class NoHeaders:
         agent_id = "a"

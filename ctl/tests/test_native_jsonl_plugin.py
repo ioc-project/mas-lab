@@ -10,10 +10,10 @@ import pytest
 from mas.library.standard.lib.observability.emit import JsonlFileEmitter
 from mas.library.standard.lib.observability.native.envelope import stamp_envelope_fields
 from mas.library.standard.lib.observability.native.transform import NativeObservabilityTransform, TransformContext
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 from mas.library.standard.plugins.observability.native_plugin import NativeObservabilityPlugin
-from mas.runtime.boundary.obs.binding import ObservabilityBinding
-from mas.runtime.boundary.obs.transition import TransitionEvent
-from mas.runtime.trace_io import read_trace_text
+from mas.runtime.contracts.observability import TransitionEvent
+from mas.runtime.spec.obs import ObservabilityBinding
 
 
 def test_stamp_envelope_fields_llm_call() -> None:

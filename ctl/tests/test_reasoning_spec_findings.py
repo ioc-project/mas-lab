@@ -7,8 +7,8 @@ from __future__ import annotations
 import logging
 
 from mas.ctl.validate import validate_data
+from mas.library.standard.lib.llm.reasoning import reasoning_settings_from_entry
 from mas.runtime.deprecation import reset_deprecation_warnings
-from mas.runtime.engine.llm_reasoning import reasoning_settings_from_entry
 
 
 def _agent(reasoning: dict | None = None, **row: object) -> dict:

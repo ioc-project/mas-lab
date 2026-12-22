@@ -1,0 +1,61 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The circuit of one target: closed, open, half-open (one probe let through).
+#
+# The table reads no clock. The host gives each step the time as data: ``elapsed`` is the seconds since the circuit
+# opened (or since the probe was let through, when half-open) and ``reset`` is ``reset_timeout_s``; ``failures`` is the
+# count before this failure and ``threshold`` the number that opens the circuit. The table says what happens (``pass``,
+# ``probe``, ``refuse``, ``closed``, ``count``, ``trip``, ``reopen``, ``ignore``); the host writes the state (the
+# counter, the times) and the log. A failure of a class the breaker does not watch (``fail_other``) changes nothing,
+# except that a failed probe always opens the circuit again.
+schema: machine/v1
+name: breaker
+doc: "The circuit of one target: closed, open, half-open (one probe let through)."
+params: ["failures", "threshold", "elapsed", "reset"]
+check_bound: 2
+external:
+  "the circuit breaker layer": [admit, success, fail_tracked, fail_other]
+vars:
+  phase: {domain: ["closed", "open", "half"], init: "closed"}
+observe: ["phase"]
+inputs:
+  admit: {doc: "a call is about to go out"}
+  success: {doc: "a call succeeded"}
+  fail_tracked: {doc: "a call failed with a class the breaker watches"}
+  fail_other: {doc: "a call failed with a class the breaker does not watch"}
+rules:
+  - {input: admit, guard: "phase == 'closed'", out: "'pass'"}
+  - {input: admit, guard: "phase != 'closed' and elapsed >= reset", set: {phase: "'half'"}, out: "'probe'"}
+  - {input: admit, guard: "phase != 'closed' and elapsed < reset", out: "'refuse'"}
+  - {input: success, guard: "phase == 'closed'", out: "'ok'"}
+  - {input: success, guard: "phase != 'closed'", set: {phase: "'closed'"}, out: "'closed'"}
+  - {input: fail_tracked, guard: "phase == 'half'", set: {phase: "'open'"}, out: "'reopen'"}
+  - {input: fail_tracked, guard: "phase != 'half' and failures + 1 < threshold", out: "'count'"}
+  - {input: fail_tracked, guard: "phase != 'half' and failures + 1 >= threshold", set: {phase: "'open'"}, out: "'trip'"}
+  - {input: fail_other, guard: "phase == 'half'", set: {phase: "'open'"}, out: "'reopen'"}
+  - {input: fail_other, guard: "phase != 'half'", out: "'ignore'"}
+properties:
+  a_circuit_can_close:
+    kind: reaches
+    expr: "phase == 'closed'"
+    doc: "from every state the circuit can close again"
+  only_a_probe_leaves_open:
+    kind: transition
+    expr: "input == 'admit' and out == 'probe'"
+    when: "phase == 'open' and next_phase == 'half'"
+    doc: "an open circuit becomes half-open only when a call is admitted as the probe"
+  a_closed_circuit_refuses_nothing:
+    kind: transition
+    expr: "out == 'pass'"
+    when: "phase == 'closed' and input == 'admit'"
+    doc: "a closed circuit lets every call through"
+  only_a_success_closes:
+    kind: transition
+    expr: "input == 'success'"
+    when: "phase != 'closed' and next_phase == 'closed'"
+    doc: "a circuit closes only on a success"
+  a_failed_probe_opens_again:
+    kind: transition
+    expr: "next_phase == 'open'"
+    when: "phase == 'half' and (input == 'fail_tracked' or input == 'fail_other')"
+    doc: "a failure of the probe, of any class, opens the circuit again"

@@ -13,9 +13,6 @@ from typing import Any
 from mas.runtime.package_refs import resolve_path_ref
 from mas.runtime.spec.yaml_errors import safe_yaml_load
 
-# Re-export: canonical path resolution (file may not exist yet).
-resolve_path = resolve_path_ref
-
 
 def resolve_yaml_path(ref: str, anchor: Path) -> Path:
     """Resolve a ref string to an existing YAML file."""

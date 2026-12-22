@@ -45,9 +45,9 @@ values, 16384 bytes total. `tracestate` is at most 32 members (W3C);
 `baggage` is at most 64. A longer list is dropped so the send still goes
 through.
 
-## `trace_context`
+## `traceparent`
 
-`TraceContextLayer` wraps a lower link. On each send it writes a W3C
+The stack writes, on each send, a W3C
 `traceparent`: the same trace id as a valid inbound parent, and a new span id.
 An invalid parent (version `ff`, all-zero trace or span id) is treated as no
 parent and starts a root. This span id is a **correlation id for the send**,

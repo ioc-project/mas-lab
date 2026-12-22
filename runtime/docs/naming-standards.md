@@ -46,7 +46,7 @@ urn:mas:{realm}:{class}:{type}:{name}:{instance}
 
 2. **Resolution**:
     * Agents address each other by **Logical ID** (`urn:mas:prod:agent:travel:planner`).
-    * An `agent_comm` plugin (for example `mas.agent_comm.local` or `mas.agent_comm.a2a`) resolves a logical ID to the target agent instance.
+    * An `agent_comm` plugin (for example `mas.agent_comm.local` or a peer protocol's) resolves a logical ID to the target agent instance.
 
 3. **Governance**:
     * Policies are usually bound to **Type** or **Name** (e.g., "Allow `agent:travel:*` to call `tool:github:*`").

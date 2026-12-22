@@ -25,7 +25,7 @@ The schemas are identical across use cases.
 
 ## Run directory layout
 
-A single `mas-ctl` run writes `traces/events.jsonl` relative to the working directory. Override the path with `--events-file`; disable the file with `--no-events`. A benchmark run entry looks like:
+A single `mas-ctl` run writes `traces/events.jsonl` relative to the working directory. Keep it in a folder of your choice with `--run-dir`; disable it with `--control off`. A benchmark run entry looks like:
 
 ```text
 <trace-cache>/<run-hash>/
@@ -184,7 +184,7 @@ Each `tool_call_end` at level N provides the facts available to the next `contex
 
 ## OTel export
 
-Pass `--events-format otel` (or `format: otel` in the manifest `observability` block) to write spans as OTLP JSON (`resourceSpans` envelope). Evaluation plugins in the OSS tree read the raw JSONL events directly. `mas-lab telemetry` converts between native events and OTLP spans.
+Pass `--control otel` (or `format: otel` in the manifest `observability` block) to write spans as OTLP JSON (`resourceSpans` envelope). Evaluation plugins in the OSS tree read the raw JSONL events directly. `mas-lab telemetry` converts between native events and OTLP spans.
 
 ```jsonc
 {

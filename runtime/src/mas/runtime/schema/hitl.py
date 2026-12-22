@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Structured HITL request/response — mirrors mas-lab policy_engine HITL types."""
+"""Structured HITL request/response — the HITL types of mas-lab."""
 
 from __future__ import annotations
 
@@ -39,11 +39,3 @@ class HitlRequest(BaseModel):
     context_data: dict[str, Any] = Field(default_factory=dict)
     pending_schedule: Literal["NONE", "LLM_CALL", "TOOL_CALL", "MEMORY_OP", "TRANSPORT_MSG"] = "NONE"
     offered_actions: list[HitlResolveChoice] = Field(default_factory=list)
-
-
-class HitlResponse(BaseModel):
-    model_config = ConfigDict(frozen=True)
-    request_id: int = Field(ge=1)
-    resolution: HitlResolveChoice
-    answer: Any = None
-    operator_context: dict[str, Any] = Field(default_factory=dict)

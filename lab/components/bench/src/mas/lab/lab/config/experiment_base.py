@@ -9,8 +9,8 @@ from typing import Any, Dict, List, Optional
 
 from mas.lab.benchmark.experiment import EvaluationSpec
 from mas.lab.deprecations import warn_deprecated
+from mas.runtime.package_refs import resolve_path_ref
 from mas.runtime.spec.model_ref import ANY_MODEL, normalize_model_slots
-from mas.runtime.spec.source import resolve_path as resolve_path_ref
 
 from .lab_context import _discover_lab_name
 from .pipeline import ArtifactSpec, LevelSpec, PipelineStepSpec
@@ -379,7 +379,9 @@ class MASRunBase:
                 # live at apps/<app>/vN/datasets/<name>/. Prefer dataset.name as a
                 # catalog id; this field is only a filesystem hint.
                 from mas.apps import get_app
-                from mas.library_catalog import dataset_file_in_dir, resolve_catalog_id
+                from mas.runtime.contracts.library_catalog import new_library_catalog
+
+                catalog = new_library_catalog()
 
                 _dataset_name = ds.get("name", "benchmark")
                 app_root = get_app(ds["app"], base_dir)
@@ -388,8 +390,8 @@ class MASRunBase:
                     dataset = legacy
                 else:
                     versioned_dir = app_root / "datasets" / str(_dataset_name)
-                    found = dataset_file_in_dir(versioned_dir)
-                    dataset = found or resolve_catalog_id(str(_dataset_name), kind="dataset")
+                    found = catalog.dataset_file(versioned_dir)
+                    dataset = found or catalog.resolve(str(_dataset_name), kind="dataset")
                     if dataset is None:
                         dataset = legacy
             elif "name" in ds:
@@ -417,9 +419,9 @@ class MASRunBase:
             if isinstance(ds.get("source"), dict):
                 dataset_source = dict(ds["source"])
             if dataset is not None and mas is not None and mas.manifest is not None and Path(dataset).is_file():
-                from mas.library_catalog import ensure_dataset_supports_app
+                from mas.runtime.contracts.library_catalog import new_library_catalog
 
-                ensure_dataset_supports_app(Path(dataset), mas.manifest.parent)
+                new_library_catalog().check_dataset(Path(dataset), mas.manifest.parent)
 
         evaluation: Optional[EvaluationSpec] = None
         if "evaluation" in data:

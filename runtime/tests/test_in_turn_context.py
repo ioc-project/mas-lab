@@ -6,17 +6,19 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
-from mas.library.standard.plugins.context.token_budget import trim_messages_to_budget
-from mas.runtime.boundary.context.assemble import assemble_llm_messages
-from mas.runtime.boundary.context.working_memory import (
+from mas.library.standard.lib.context.working_memory_store import (
     SOURCE_TYPE,
     WorkingMemoryStore,
 )
+from mas.library.standard.plugins.context.host import AutoCtxAssembler
+from mas.library.standard.plugins.context.token_budget import trim_messages_to_budget
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
 from mas.runtime.contracts.cm_factory import CMFactory
+from mas.runtime.contracts.context_assembly import assemble_llm_messages
 from mas.runtime.driver.driver import DriverTrace, KernelDriver
+from mas.runtime.driver.executors.calls import record_return
+from mas.runtime.driver.executors.context import after_step, project
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.driver.mocks import AutoCtxAssembler
-from mas.runtime.engine.llm_live import LiveLlmEngine
 from mas.runtime.kernel.run_event import from_engine_return
 from mas.runtime.kernel.state import QProduct, RunEvent, RunLedger
 from mas.runtime.schema.egress import InvokeEngineIo
@@ -40,7 +42,7 @@ def _llm_tool_call(cid: int, tool: str, arguments: dict | None = None) -> Engine
 
 def _copy(driver: KernelDriver, *rows: RunEvent | EngineIoReturn) -> None:
     events = [from_engine_return(row) if isinstance(row, EngineIoReturn) else row for row in rows]
-    driver._project_log_events(events)
+    project(driver, events)
 
 
 def test_working_memory_source_type():
@@ -85,7 +87,8 @@ def test_engine_return_does_not_write_transcript():
     """The engine return is not an accepted fact yet. SKIP/BLOCK must not leak."""
     ctx = AutoCtxAssembler()
     driver = KernelDriver(kernel=MagicMock(), engine=MagicMock(), ctx=ctx)
-    driver._record_engine_return(
+    record_return(
+        driver,
         DriverTrace(),
         InvokeEngineIo(correlation_id=7, op="LLM_CALL"),
         _llm_tool_call(7, "web-search", {"query": "POTUS"}),
@@ -243,7 +246,7 @@ def test_kernel_skip_of_tool_result_copies_empty_line() -> None:
     """SKIP through the kernel, then the driver copier, before the next LLM."""
     from unittest.mock import patch
 
-    from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
+    from mas.runtime.contracts.governance import IngressGovDecision
     from mas.runtime.kernel.config import KernelConfig
     from mas.runtime.kernel.ingress_step import apply_engine_io_return
     from mas.runtime.kernel.state import QProduct, ToolState
@@ -253,7 +256,7 @@ def test_kernel_skip_of_tool_result_copies_empty_line() -> None:
     ctx = AutoCtxAssembler()
     ctx.working_memory.record_assistant_tool_call(call_id="call_7", tool_name="web-search", arguments={})
     q = QProduct()
-    q.pending_engine_correlation_id = 7
+    q.assign("pending_engine_correlation_id", 7)
     q.peers = q.peers._replace(tool=ToolState.EXECUTING)
     run = RunLedger()
     event = EngineIoReturn(
@@ -276,7 +279,7 @@ def test_kernel_skip_of_tool_result_copies_empty_line() -> None:
     kernel = MagicMock()
     kernel.run = run
     driver = KernelDriver(kernel=kernel, engine=MagicMock(), ctx=ctx)
-    driver._after_kernel_step(event, 0)
+    after_step(driver, event, 0)
     tool_msgs = [m for m in ctx.working_memory.messages if m.get("role") == "tool"]
     assert len(tool_msgs) == 1
     assert tool_msgs[0]["content"] == ""
@@ -304,7 +307,7 @@ def test_hitl_skip_of_tool_that_never_ran_copies_from_kernel() -> None:
     )
     seen = run.max_seq()
     q = QProduct()
-    q.pending_tool_name = "web-search"
+    q.assign("pending_tool_name", "web-search")
     gov_enter_hitl_pending(q, request_id=11, pending_schedule="TOOL_CALL")
     apply_hitl_resolve(
         q,
@@ -316,7 +319,7 @@ def test_hitl_skip_of_tool_that_never_ran_copies_from_kernel() -> None:
     kernel = MagicMock()
     kernel.run = run
     driver = KernelDriver(kernel=kernel, engine=MagicMock(), ctx=ctx)
-    driver._after_kernel_step(MagicMock(), seen)
+    after_step(driver, MagicMock(), seen)
     tool_msgs = [m for m in ctx.working_memory.messages if m.get("role") == "tool"]
     assert len(tool_msgs) == 1
     assert "skipped" in tool_msgs[0]["content"]
@@ -344,7 +347,7 @@ def test_tool_result_binds_after_hitl_fold_without_rewriting_assistant() -> None
     kernel = MagicMock()
     kernel.run = run
     driver = KernelDriver(kernel=kernel, engine=MagicMock(), ctx=ctx)
-    driver._after_kernel_step(MagicMock(), 0)
+    after_step(driver, MagicMock(), 0)
     assert [m["role"] for m in ctx.working_memory.messages] == ["tool"]
     assert ctx.working_memory.messages[-1]["tool_call_id"] == "call_4_0"
     assert "call_10" not in str(ctx.working_memory.messages)
@@ -469,7 +472,7 @@ def test_after_kernel_step_copies_only_rows_stamped_this_step():
     _copy(driver, _llm_tool_call(3, "activate_skill", {"name": "my-skill"}))
     seen = run.max_seq()
     run.append(_tool_event(4, "real-skill-content"))
-    driver._after_kernel_step(MagicMock(), seen)
+    after_step(driver, MagicMock(), seen)
     tool_msgs = [m for m in ctx.working_memory.messages if m.get("role") == "tool"]
     assert len(tool_msgs) == 1
     assert tool_msgs[0]["content"] == "real-skill-content"

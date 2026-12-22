@@ -42,7 +42,7 @@ from library_ioa.plugins.identity.did_key import did_of
 from mas.library.standard.lib.identity.principal import bind
 from mas.library.standard.lib.stack import Envelope, StackError, StackHandle
 from mas.library.standard.plugins.identity.layer import IdentityLayer
-from mas.runtime.boundary.receive_api import split_fields
+from mas.runtime.contracts.receive_api import split_fields
 from mas.runtime.registry import get_registry
 from mas.runtime.secrets.ref import SecretRef
 from mas.testkit.contracts.framing_layer import FramingLayerConformance

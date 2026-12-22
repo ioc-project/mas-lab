@@ -141,7 +141,7 @@ mas-ctl secrets list
 | stdout | The conversation (`You:` and `Agent:`) | Always, for `chat` and `run-mas`. |
 | stderr | The exchange log: human-readable AGENT, LLM, TOOL, and GOV hops | `--trace` or `mas_ctl.trace`. |
 | stderr | `note: LLM response served from cache` | `-v` (cache hits and other internals; not on by default). |
-| `events.jsonl` | The machine run log | `--events`, a Control, or the (deprecated) agent key. See [observability.md](observability.md). |
+| `events.jsonl` | The machine run log | `--run-dir`, a Control, or the (deprecated) agent key. See [observability.md](observability.md). |
 
 Stdout always stays the conversation. Color is off unless you pass `--trace-color`.
 
@@ -209,6 +209,7 @@ How the patching flags work:
 | `--cache-read` / `--no-cache-read` | RuntimeEngine, false | Look up the cache before the LLM call. |
 | `--cache-write` / `--no-cache-write` | RuntimeEngine, false | Persist the result after the LLM call. |
 | `--cache-read-only` | off | Exclusive replay: answer from the cache only, never write, fail at once on an unrecorded prompt; needs no API key. `mas_ctl.cache: read-only` in `config.yaml` makes it the workspace default. |
+| `--replay-run DIR` | none | Route as a recorded run did: restore the models its endpoints reported from its run folder, asking no endpoint (use with `--cache-read-only`). Refused when the route table now builds another version. |
 | `--stream` / `--no-stream` | RuntimeEngine, false | Stream responses over SSE. |
 | `--without-obs` | off | Disable the observability summand (`M_obs`) and event recording. |
 | `--without-gov` | off | Disable the governance summand (`M_gov`) and HITL chokepoints. |
@@ -270,14 +271,7 @@ Field reference: [config.yaml](../references/config.yaml.md#mas_ctl).
 
 Not deprecated: `--transport-observability` (manifest default) is the protocol capture overlay, e.g. `a2a=off` or `a2a.sdk_spans=true`, repeatable, and needs native or otel.
 
-Deprecated, they still work and print a warning that names the replacement:
-
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--events` / `--no-events` | native on when none selected | Use `--control native` or `--control off`. `--no-events` turns recording off. `--events` does not replace the plugin set. |
-| `--events-file PATH` | `traces/events.jsonl` | Use `--run-dir`. Native JSONL output path. Adds `native` to the plugin set when it is not in it; never replaces a plugin. |
-| `--events-stderr` / `--events-stdout` | off | Use `--run-dir` and follow its events file. Also stream native JSONL on stderr. `--events-stdout` is a legacy alias. Adds `native` when it is not in the plugin set; never replaces a plugin. |
-| `--events-format` | manifest | Use `--control native`, `otel` or `native-otel`. `native`, `otel`, and `both` replace the plugin set. `boundary` is the transform chain only. |
+The old `--events`, `--no-events`, `--events-file`, `--events-stderr`, `--events-stdout` and `--events-format` flags are gone: use `--control native`, `otel`, `native-otel` or `off` for the plugin set, and `--run-dir` for the file.
 
 ### Interactive commands
 
@@ -321,7 +315,7 @@ mas-ctl run-mas mas.yaml -q "Plan a trip from Celestia to Verdantia" --trace
 | `--model ID` | `spec.models`, infra `models.defaults.llm`, `MAS_CTL_MODEL`, or `MAS_LLM_MODEL` | Force the engine model for every agent in this run. |
 | `--seed N` | the model's own `seed` if set | One seed for every model call of this run. Sent where the provider takes one (OpenAI-style, Gemini, Mistral; Anthropic has none) and part of the LLM cache key, so a new seed is a new cache entry. |
 
-`run-mas` also takes the `--trace*` and `--events*` flags above.
+`run-mas` also takes the `--trace*` flags above.
 
 ## `mas-ctl serve AGENT`
 
@@ -348,22 +342,19 @@ mas-ctl serve agent.yaml --listen "qa-agent=a2a://127.0.0.1:9006"
 | `--listen NAME=a2a://HOST:PORT` | none | Shortcut for the agent's own Application endpoint with `usage: listen`. Expands to `--override infra:…`. |
 | `--infra-ref REF` | workspace or user | Infra bundle. It must include the agent's deployed Application endpoint. |
 | `--cache-read-only` | off | Exclusive replay (see `chat`): answer from the cache only, no API key needed. |
+| `--replay-run DIR` | none | Route as a recorded run did: restore the models its endpoints reported from its run folder, asking no endpoint (use with `--cache-read-only`). Refused when the route table now builds another version. |
 | `--flavour NAME\|PATH` | omitted (`local`) | Flavour: bundled name `local`, `prod` or `prod-hardened`, or a Flavour YAML path. |
 | `--control REF[@SELECTOR]` | none | Attach a `kind: Control` file to the session (repeatable). `SELECTOR` is `$all`, `$entry`, agent or group ids, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`). See [control.md](../manifests/control.md). |
 | `--events-sink ROW` | none | Send events to this infra Application row (adds it to `bind.events`). |
-| `--events` / `--no-events` | native on when none selected | `--no-events` turns recording off. `--events` does not replace the plugin set. |
-| `--events-file PATH` | `traces/events.jsonl` | Native JSONL output path. Adds `native` to the plugin set when it is not in it; never replaces a plugin. |
-| `--events-stderr` / `--events-stdout` | off | Also stream native JSONL on stderr. `--events-stdout` is a legacy alias. |
-| `--events-format` | manifest | `native`, `otel`, and `both` replace the plugin set. `boundary` is the transform chain only. |
 | `--transport-observability` | manifest | Protocol capture overlay, e.g. `a2a=off`. Repeatable. Needs native or otel. |
 | `--control-dir PATH` | `$XDG_RUNTIME_DIR/mas-ctl`, else `/var/run/mas-ctl`, else a temp dir | Advertise control so `mas-ctl control attach` can find the A2A `contextId`. |
 | `--no-control-dir` | off | Do not advertise a control endpoint. Pair of `--control-dir`, not of `--control`. `--no-control` is the same flag. |
 
-`serve` also takes the `--events*` flags and `--transport-observability`.
+`serve` also takes `--transport-observability`.
 
 ## `mas-ctl tui [MANIFEST]`
 
-`tui` opens a curses UI. It uses the same bootstrap as `chat`: overlays, infra, HITL, and `--events*`. Deployed A2A endpoints for the in-process agent bind for interrogation. It has no `--trace`, because the TUI renders exchanges itself. Guide: [ctl/tui.md](../ctl/tui.md).
+`tui` opens a curses UI. It uses the same bootstrap as `chat`: overlays, infra, HITL, and `--control`. Deployed A2A endpoints for the in-process agent bind for interrogation. It has no `--trace`, because the TUI renders exchanges itself. Guide: [ctl/tui.md](../ctl/tui.md).
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -382,7 +373,7 @@ mas-ctl serve agent.yaml --listen "qa-agent=a2a://127.0.0.1:9006"
 | `--model ID` | `spec.models`, `MAS_CTL_MODEL`, or `MAS_LLM_MODEL` | Force the engine model. |
 | `--max-tokens N` | none sent | Alias of `--override '.agent.spec.models[*].max_tokens=N'`. |
 
-`tui` also takes the `--events*` flags.
+`tui` also takes `--control` and `--run-dir`.
 
 ## Other commands
 
@@ -407,6 +398,8 @@ mas-ctl serve agent.yaml --listen "qa-agent=a2a://127.0.0.1:9006"
 | `mas-ctl checkpoint show PATH` | Print one checkpoint as JSON. | none |
 | `mas-ctl checkpoint fork PATH` | Create a new v2 checkpoint branch. The source file stays untouched. | `--output-dir`, `--session-id` |
 | `mas-ctl checkpoint resume PATH` | Resume from a checkpoint, using its embedded manifest or the CLI chat setup. | none |
+| `mas-ctl trace dump PATH` | Print a stored trace as the plain JSONL that was written. See [Traces](../references/traces.md). | `-o/--output`, `-f/--follow` (keep reading while a run writes), `--from-now` |
+| `mas-ctl trace judge PATH` | Say whether a run is one the table allows, offline: exit 0 when consistent, 1 when not, 2 when it cannot be judged. See [Trust](../references/trust.md). | `--machine`, `--map FILE` (a run of another harness: which events are inputs and outputs), `--sha256` (the digest the table must have), `--force` |
 
 ### `mas-ctl identity`
 
@@ -451,4 +444,4 @@ mas-ctl control SESSION pause persist --auto-stop   # chained verbs (script form
 | `persist [--snapshot-id] [--label] [--auto-stop]` | Same stop rule as `snapshot`. Writes a checkpoint file for `mas-ctl chat --load-checkpoint`. |
 | `steer --text TEXT [--replace \| --after] [--at tail\|head\|N]` | By default, preempt the current generation. `--replace` discards streamed tokens. `--after` (alias `--enqueue`) waits for the current generation. |
 | `checkpoints` | List the session's checkpoints. |
-| `script SESSION [VERBS…]` | Run the same verbs as a chain, with `-e TEXT` (repeatable), `-f FILE`, or `--data @file`. All are equivalent. `mas-ctl control SESSION VERBS…` is shorthand for `script`. |
+| `script SESSION [VERBS…]` | Run the same verbs as a chain, with `-e/--eval TEXT` (repeatable), `-f/--file FILE`, or `--data @file`. All are equivalent. `mas-ctl control SESSION VERBS…` is shorthand for `script`. |

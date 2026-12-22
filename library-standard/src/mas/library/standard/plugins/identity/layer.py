@@ -101,7 +101,7 @@ from mas.library.standard.lib.stack import (
 )
 from mas.library.standard.lib.stack.exchange import DIRECTION, OUT
 from mas.library.standard.plugins.identity.http_auth import IdentityAuth
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 
 HEADERS_KEY = "mas.headers"
 

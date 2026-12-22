@@ -52,7 +52,7 @@ A new Flavour sets `bind` and, when it attaches Controls, `control`.
 | `tools` | Accepted and read by nothing (leftover, not `bind.tools`). Tool exposure is infra. |
 | leftover `control` mapping | Accepted and read by nothing. Live Flavour `control` is a list of Control refs. See [control.md](control.md). |
 | `telemetry` | Accepted and read by nothing. |
-| `observability` | Accepted and read by nothing. Put it in a [Control](control.md). `--events*` is a shortcut on the run. `bind.events` names sink rows and adds those plugins. Native records unless a Control named the observability list (including `[]`) or leftover agent observability named plugins. |
+| `observability` | Accepted and read by nothing. Put it in a [Control](control.md). `bind.events` names sink rows and adds those plugins. Native records unless a Control named the observability list (including `[]`) or leftover agent observability named plugins. |
 
 Governance plugins that alter the agent's trajectory are declared in a Control the Flavour attaches, or on Agent `governance[]` (deprecated, still applied when no matching Control names that list).
 Retry and circuit_breaker stay on Agent `spec.control` (deprecated, still applied). They are not Control plugins.
@@ -73,7 +73,7 @@ Its declared sections are:
 | `agent_comm` | Deprecated and ignored: the in-process link block (`protocol: agent-local`, `mode`, `emulation`). Nothing reads it. |
 | `capabilities` | Feature flags and capability overrides. |
 | `telemetry` | Deprecated and ignored: basic telemetry sink configuration. Nothing reads it. |
-| `observability` | Deprecated and ignored. Observability is a Control entry or `--events*`. `bind.events` names sink rows. Native records unless a Control named the observability list (including `[]`) or leftover agent observability named plugins. |
+| `observability` | Deprecated and ignored. Observability is a Control entry or `--control`. `bind.events` names sink rows. Native records unless a Control named the observability list (including `[]`) or leftover agent observability named plugins. |
 | `control` | Control manifests this Flavour attaches: a list of `{ref, agents}`. `agents` is `$all` (default), `$entry`, one agent or group id, a list of them, or the same agent path as `--override` (`.mas.agent[id]` / `.mas.agent[*]`) — the same idea as `bind.agents.<id>` for one agent and the default `bind.agent_comm` chain for every agent. A count group id names every copy. A leftover mapping is unread. |
 | `require_usage` | When true, every agent of the session must have a bind chain or an agent-keyed Application row. Bundled `prod` and `prod-hardened` set this. A file named `prod.yaml` does not. |
 | `tools` | Deprecated and ignored leftover tool-exposure block (not `bind.tools`). Tool exposure is infra; `bind.tools` picks a Stack. |
@@ -125,7 +125,7 @@ spec:
 | `bind.agents.<id>.sandbox` | That agent's sandbox row, instead of `bind.sandbox`. |
 | `bind.identity` | The identity solution by name (`did-key`, `agentbridge`), or `{scheme, params}`. ctl makes one key per agent and puts an identity layer on every chain. See [Identity by name](../references/identity-by-name.md). |
 | `bind.authorize` | Who may call whom, by agent or group name: `{<called>: {allow: [<callers>]}}`. Needs `bind.identity`. |
-| `bind.events` | Application row names of observability sinks this deployment uses. Each row adds the plugin its `protocol` names and gives it the row's own settings (not `url`, `secret` or the other endpoint keys). Native `events.jsonl` still records. `--no-events` and an explicit `--events-format` replace the set. |
+| `bind.events` | Application row names of observability sinks this deployment uses. Each row adds the plugin its `protocol` names and gives it the row's own settings (not `url`, `secret` or the other endpoint keys). Native `events.jsonl` still records. |
 | `bind.agents.<id>.harness` | The name of the `Application` endpoint (`usage: connect`, `protocol: a2a`) the agent is run by, instead of its own loop. The harness is attached: it already runs. See [Harness](../references/harness.md). |
 | `bind.hooks` | Ids of the `LifecycleHook` infra rows this deployment runs, in call order. Omitted, every enabled row of the infra refs runs. A listed row that is disabled stays off. See [Lifecycle hooks](../references/lifecycle-hooks.md). |
 | `bind.llm` | `{stack: NAME}` naming a `kind: Stack` infra row. Default llm stack for every agent that omits its own. Those layers wrap llm calls the way `bind.agent_comm` wraps send. |

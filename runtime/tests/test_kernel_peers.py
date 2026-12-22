@@ -8,7 +8,7 @@ import itertools
 
 import pytest
 from mas.runtime.kernel import peers as peers_mod
-from mas.runtime.kernel.peers import DEFAULT, Peers, events, step
+from mas.runtime.kernel.peers import DEFAULT, Peers, step
 from mas.runtime.kernel.state import QProduct, end_turn
 from mas.runtime.kernel.types import (
     CtxState,
@@ -65,8 +65,14 @@ STATES = _every(
 )
 
 
+def _data() -> dict:
+    from mas.runtime.spec.yaml_errors import safe_yaml_load
+
+    return safe_yaml_load(peers_mod.TABLE_FILE.read_text(encoding="utf-8"))
+
+
 def test_the_table_has_an_event_for_every_use() -> None:
-    assert {"start", "end", "ingress", "evaluated", "turn_ended", "gov_failed", "call_sent"} <= events()
+    assert {"start", "end", "ingress", "evaluated", "turn_ended", "gov_failed", "call_sent"} <= set(_data()["events"])
 
 
 @pytest.mark.parametrize("kind", KINDS)

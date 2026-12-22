@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from mas.library.standard.plugins.receive_api.base import ReceiveBase
-from mas.runtime.boundary.receive_api import AgentView, Envelope, InboxView
+from mas.runtime.contracts.receive_api import AgentView, Envelope, InboxView
 
 
 class OnDelegation(ReceiveBase):

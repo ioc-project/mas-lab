@@ -161,11 +161,11 @@ def test_a_star_reaches_its_leaves_but_delegates_only_to_what_the_manifest_write
     """The model gets no ``delegate_to_<id>`` tool for a peer the topology only makes reachable, and a pattern's
     next hop skips it; the send path still reaches it."""
     from mas.ctl.manifest.mas_agent_merge import enrich_entry_agent_for_delegation
+    from mas.library.standard.lib.comm.delegation_policy import delegation_targets
     from mas.library.standard.plugins.design_patterns.linear import DeterministicLinearPlugin
     from mas.library.standard.plugins.send_api.builtin import DelegateTo
-    from mas.runtime.boundary.delegation import delegation_targets
-    from mas.runtime.boundary.delegation.policy import reachable_peers
-    from mas.runtime.boundary.send_api import neighbors
+    from mas.runtime.contracts.delegation import reachable_peers
+    from mas.runtime.contracts.send_api import neighbors
 
     workflow = {"nodes": [{"id": "boss", "delegates_to": ["worker-1"]}]}
     doc = _mas(STAR, workflow=workflow)

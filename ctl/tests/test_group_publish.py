@@ -159,7 +159,7 @@ async def test_a_task_send_and_a_publish_to_the_same_group_reach_the_same_member
 
 async def test_a_group_task_tells_the_sender_what_each_member_did(chain: bool) -> None:
     from mas.library.standard.plugins.receive_api.base import ReceiveBase
-    from mas.runtime.boundary.receive_api import Decision
+    from mas.runtime.contracts.receive_api import Decision
 
     class Closed(ReceiveBase):
         plugin_id = "closed"

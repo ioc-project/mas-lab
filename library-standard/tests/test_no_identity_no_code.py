@@ -12,7 +12,7 @@ _SCRIPT = textwrap.dedent(
     """
     import sys
     from mas.ctl.session.bootstrap import InstantiationOptions, instantiate_runtime
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.simulated import SimulatedEngine
     from mas.runtime.registry import get_registry
 
     manifest = {
@@ -21,7 +21,7 @@ _SCRIPT = textwrap.dedent(
     }
     options = InstantiationOptions(agent_manifest=manifest, validate_manifests=False, engine=SimulatedEngine())
     instantiate_runtime(options)
-    from mas.runtime.system_plugins.load import load_system_plugins
+    from mas.library.standard.lib.system_plugin_host import load_system_plugins
 
     load_system_plugins(manifest["spec"])  # asks every system plugin whether it wants to load: imports each class
     assert "identity" in get_registry().list_names("system_plugin")  # listed ...

@@ -53,11 +53,6 @@ RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
         "Use DEFAULT_RUNTIME_ID from mas.runtime.constants",
     ),
     (
-        "forbidden-legacy-workspace-config",
-        re.compile(r"mas-workspace\.yaml"),
-        "Use LEGACY_WORKSPACE_CONFIG_FILENAME from mas.runtime.constants (tests only)",
-    ),
-    (
         "forbidden-legacy-home-path",
         re.compile(r"~/.mas(?:-lab)?"),
         "Use mas.runtime.xdg or mas.lab.paths helpers",
@@ -84,11 +79,6 @@ SCHEMA_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
         "forbidden-legacy-home-path",
         re.compile(r"~/.mas(?:-lab)?"),
         "Use XDG path variables — see docs/user-config.md",
-    ),
-    (
-        "forbidden-legacy-workspace-config",
-        re.compile(r"mas-workspace\.yaml"),
-        "Use config.yaml / LEGACY_WORKSPACE_CONFIG_FILENAME in migration notes only",
     ),
 )
 

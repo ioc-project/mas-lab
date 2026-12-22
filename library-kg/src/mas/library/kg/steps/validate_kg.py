@@ -34,6 +34,7 @@ class KGValidationError(RuntimeError):
             f"{report.get('skipped_count', 0)} check(s) skipped"
         )
 
+
 STRUCTURAL_CHECK_NAMES = [
     "unknown_node_types",
     "unknown_edge_types",
@@ -45,13 +46,8 @@ ONTOLOGY_CHECK_NAMES = ["shacl"]
 DEFAULT_CHECK_NAMES = STRUCTURAL_CHECK_NAMES + ONTOLOGY_CHECK_NAMES
 ALL_CHECK_NAMES = tuple(DEFAULT_CHECK_NAMES)
 EXTENSION_CHECK_NAMES = ("experiment_extension",)
-ALL_EXTENDED_CHECK_NAMES = tuple(DEFAULT_CHECK_NAMES) + EXTENSION_CHECK_NAMES
-
-
-def _as_artifact(inp: "KGArtifact | str | Path") -> KGArtifact:
-    if isinstance(inp, KGArtifact):
-        return inp
-    return KGArtifact.from_file(inp)
+TRACE_CHECK_NAMES = ("trace_completeness",)
+ALL_EXTENDED_CHECK_NAMES = tuple(DEFAULT_CHECK_NAMES) + EXTENSION_CHECK_NAMES + TRACE_CHECK_NAMES
 
 
 def list_available_checks() -> List[Dict[str, Any]]:
@@ -68,6 +64,11 @@ def list_available_checks() -> List[Dict[str, Any]]:
             "Validate optional experiment/scenario/testItem/runLabel extension on Session."
         ),
         "shacl": "Run SHACL validation using canonical ontology and SHACL shapes.",
+        "trace_completeness": (
+            "Every native event of the run's events.jsonl is a node of the KG or a documented "
+            "no-op. Runs when the events file is given; needs a KG normalized with all "
+            "categories and attributes."
+        ),
     }
     return [
         {
@@ -75,11 +76,36 @@ def list_available_checks() -> List[Dict[str, Any]]:
             "default": name in DEFAULT_CHECK_NAMES,
             "category": "ontology"
             if name in ONTOLOGY_CHECK_NAMES
-            else ("extension" if name in EXTENSION_CHECK_NAMES else "structural"),
+            else (
+                "extension"
+                if name in EXTENSION_CHECK_NAMES
+                else ("trace" if name in TRACE_CHECK_NAMES else "structural")
+            ),
             "description": descriptions[name],
         }
         for name in ALL_EXTENDED_CHECK_NAMES
     ]
+
+
+def _trace_completeness(
+    kg: KGArtifact, nodes: List[Dict[str, Any]], events_path: Optional[Union[str, Path]]
+) -> Any:
+    """The native-events completeness check of one KG against the events it was built from."""
+    if events_path is None:
+        raise ValueError(
+            "trace_completeness needs the events.jsonl the KG was built from (events_path)"
+        )
+    from mas.library.kg.observability.native.completeness import check_native_trace_completeness
+    from mas.library.kg.pipeline import _infer_native_run_id, load_events_jsonl
+
+    events = load_events_jsonl(events_path)
+    # the run id the nodes were built with (annotation ids hash it): their `runId`, else the KG's
+    run_id = (
+        next((str(n["runId"]) for n in nodes if n.get("runId")), "")
+        or kg.run_id()
+        or _infer_native_run_id(events)
+    )
+    return check_native_trace_completeness(events, nodes, run_id)
 
 
 def run_validate_kg(
@@ -90,6 +116,7 @@ def run_validate_kg(
     checks: Optional[List[str]] = None,
     extension_layers: Optional[List[str]] = None,
     warning_verbosity: str = "full",
+    events_path: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Validate a KG against structural invariants.
 
@@ -110,6 +137,10 @@ def run_validate_kg(
             ``block_vocabulary``, ``layer_vocabulary``, ``shacl``.
         extension_layers: Optional extension-layer checks to enable.
             Supported: ``["experiment"]`` enables ``experiment_extension``.
+        events_path: The ``events.jsonl`` the KG was normalized from. When given, the
+            ``trace_completeness`` check also runs: every native event must be a node of the KG
+            (or a documented no-op). It holds for a KG normalized with ``categories: all`` and
+            ``all_attributes``; with fewer categories the opt-in events have no node by design.
         warning_verbosity: Controls warning rows in ``results`` while keeping
             warning counts intact. Allowed values:
             - ``"full"``: one row per warning (default)
@@ -144,7 +175,7 @@ def run_validate_kg(
         run_shacl_validation,
     )
 
-    kg = _as_artifact(artifact)
+    kg = KGArtifact.coerce(artifact)
     kg.to_doc()
     nodes: List[Dict[str, Any]] = kg.nodes
     edges: List[Dict[str, Any]] = kg.edges
@@ -162,12 +193,13 @@ def run_validate_kg(
     # bypassed entirely.
 
     _ALL_CHECKS = {
-        "unknown_node_types":   lambda: check_unknown_node_types(nodes, edges),
-        "unknown_edge_types":   lambda: check_unknown_edge_types(nodes, edges),
-        "block_vocabulary":     lambda: check_block_vocabulary(nodes, edges),
-        "layer_vocabulary":     lambda: check_layer_vocabulary(nodes, edges),
-        "orphaned_edges":       lambda: check_orphaned_edges(nodes, edges),
+        "unknown_node_types": lambda: check_unknown_node_types(nodes, edges),
+        "unknown_edge_types": lambda: check_unknown_edge_types(nodes, edges),
+        "block_vocabulary": lambda: check_block_vocabulary(nodes, edges),
+        "layer_vocabulary": lambda: check_layer_vocabulary(nodes, edges),
+        "orphaned_edges": lambda: check_orphaned_edges(nodes, edges),
         "experiment_extension": lambda: check_experiment_extension(nodes, edges),
+        "trace_completeness": lambda: _trace_completeness(kg, nodes, events_path),
     }
 
     enabled_layers = {
@@ -176,6 +208,8 @@ def run_validate_kg(
     run_checks = checks if checks else list(DEFAULT_CHECK_NAMES)
     if "experiment" in enabled_layers and "experiment_extension" not in run_checks:
         run_checks.append("experiment_extension")
+    if events_path is not None and "trace_completeness" not in run_checks:
+        run_checks.append("trace_completeness")
 
     for name in run_checks:
         if name not in _ALL_CHECKS and name != "shacl":
@@ -184,9 +218,7 @@ def run_validate_kg(
             # rather than silently skipping, so it doesn't quietly do
             # nothing forever.
             error_count += 1
-            results.append(
-                {"check": name, "status": "error", "detail": f"Unknown check: {name!r}"}
-            )
+            results.append({"check": name, "status": "error", "detail": f"Unknown check: {name!r}"})
             logger.warning("Unknown check %r — recorded as an error", name)
             continue
         try:

@@ -33,7 +33,7 @@ from library_ioa.plugins.slim.service import SlimService
 from mas.library.standard.lib.comm.headers import get_headers
 from mas.library.standard.lib.comm.payload import label_untrusted_peer
 from mas.library.standard.lib.stack import StackError, StackHandle
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext, inbound_send
+from mas.runtime.contracts.agent_comm import AgentCommError, SendContext, inbound_send
 from mas.testkit.contracts.agent_comm import check_agent_comm
 
 FakeWorld = slim_fake.FakeWorld

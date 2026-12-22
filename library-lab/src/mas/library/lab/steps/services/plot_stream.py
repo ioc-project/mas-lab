@@ -1,6 +1,5 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-from __future__ import annotations
 
 """One-shot publish of a finished viz file (e.g. ``ci_plot``) onto EventStream.
 
@@ -8,6 +7,8 @@ Streaming folds do not use this. They publish the input artefact
 (``custom.{owner}.snapshot`` / ``.panel``). The plot processor reads that
 artefact; the live host subscribes via ``stream_for(kind)``.
 """
+
+from __future__ import annotations
 
 import base64
 import mimetypes
@@ -43,12 +44,12 @@ def image_html_shell(image_path: Path, *, title: str = "") -> str:
     encoded = base64.b64encode(image_path.read_bytes()).decode("ascii")
     safe_title = str(title or image_path.name).replace("<", "&lt;").replace(">", "&gt;")
     return (
-        "<!doctype html><html><head><meta charset=\"utf-8\">"
+        '<!doctype html><html><head><meta charset="utf-8">'
         f"<title>{safe_title}</title>"
         "<style>html,body{margin:0;height:100%;background:#0f172a;"
         "display:flex;align-items:center;justify-content:center;}"
         "img{max-width:100%;max-height:100%;object-fit:contain;}</style>"
-        f"</head><body><img src=\"data:{mime};base64,{encoded}\" alt=\"{safe_title}\"/></body></html>"
+        f'</head><body><img src="data:{mime};base64,{encoded}" alt="{safe_title}"/></body></html>'
     )
 
 
@@ -98,34 +99,3 @@ def post_plot_tick(
     del url
     record = build_plot_record(owner, kind=kind, title=title, data=data, html=html)
     publish_custom_record(record, ref=ref)
-
-
-def stream_plot_tick(
-    step: Any,
-    ctx: Any,
-    *,
-    kind: str,
-    title: str,
-    data: Dict[str, Any],
-    render: Any = None,
-) -> None:
-    """Publish JSON chart data on ``custom.{owner}.plot``.
-
-    The live host loads ``GET /api/plots/{kind}?mode=embedded`` once and
-    feeds these ticks into ``masDraw``. Do not attach HTML here — a
-    document tick fights the data tick. ``render`` is unused (kept so
-    existing callers do not change).
-    """
-    from mas.library.lab.steps.services.file_tail import ref_from_ctx
-
-    del render
-    owner = str(step.config.get("owner") or kind)
-    post_plot_tick(
-        owner,
-        kind=kind,
-        title=title,
-        data=data,
-        html=None,
-        url=step.config.get("url"),
-        ref=ref_from_ctx(step.config, ctx),
-    )

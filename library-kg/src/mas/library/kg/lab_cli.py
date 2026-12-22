@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Any
 
 import click
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 from mas.runtime.registry import import_late
-from mas.runtime.trace_io import read_trace_text
 
 from mas.library.kg.core.event_mappings import parse_categories
 from mas.library.kg.infra import resolve_neo4j_conn as _resolve_neo4j_conn
@@ -216,6 +216,14 @@ def _normalize(
     help="Enable optional extension-layer validation checks.",
 )
 @click.option(
+    "--events",
+    "events_path",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="The events.jsonl the KG was built from: also check that every event is a node of the KG "
+    "(a KG normalized with all categories and attributes).",
+)
+@click.option(
     "--list-checks",
     is_flag=True,
     help="List available checks and show which ones run by default.",
@@ -237,6 +245,7 @@ def _validate(
     strict: bool,
     warning_verbosity: str,
     enable_extension_layers: tuple[str, ...],
+    events_path: str | None,
     list_checks: bool,
     include_checks: tuple[str, ...],
     skip_check: tuple[str, ...],
@@ -300,6 +309,7 @@ def _validate(
             checks=selected_checks,
             extension_layers=[layer.lower() for layer in enable_extension_layers],
             warning_verbosity=warning_verbosity.lower(),
+            events_path=events_path,
         )
     except KGValidationError as exc:
         result = exc.report

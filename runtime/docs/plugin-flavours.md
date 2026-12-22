@@ -8,7 +8,7 @@ A flavour is a small YAML document (`kind: Flavour`) that links the logic spec t
 Its `bind` section says which infra rows each agent rides and what this deployment does with it ([docs/manifests/flavour.md](../../docs/manifests/flavour.md#bind)); it defines nothing itself.
 This page is for authors who run agents in more than one environment.
 
-Leftover Flavour keys (`agent_comm`, `tools`, `telemetry`, `observability`, and a leftover `control` mapping) are accepted and read by nothing. `--events*` is a shortcut on the run. `bind.events` names infra rows to send events to; each row adds its plugin to the selection.
+Leftover Flavour keys (`agent_comm`, `tools`, `telemetry`, `observability`, and a leftover `control` mapping) are accepted and read by nothing. `bind.events` names infra rows to send events to; each row adds its plugin to the selection.
 A flavour holds no model endpoints or credentials. Those live in the agent's `models` and in **infra** manifests (see [docs/manifests/infra.md](../../docs/manifests/infra.md)).
 
 Select a flavour when you run an agent:
@@ -63,8 +63,7 @@ mas-ctl run-mas mas.yaml --flavour local --infra-ref ./infra/prod-bundle.yaml
 ## Observability as a deployment concern
 
 Agents contain no telemetry code. Observability is a plugin list in a Control a Flavour
-attaches. Leftover Flavour `observability` is unread. `--events*` is a shortcut on the run.
-`bind.events` names infra rows to send events to; each row adds its plugin to the selection. A run that sets none records native events; `--no-events`
+attaches. Leftover Flavour `observability` is unread. `bind.events` names infra rows to send events to; each row adds its plugin to the selection. A run that sets none records native events; `--control off`
 turns recording off.
 See [docs/cli/observability.md](../../docs/cli/observability.md).
 

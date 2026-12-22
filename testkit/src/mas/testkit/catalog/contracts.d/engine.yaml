@@ -1,0 +1,16 @@
+spec:
+  kinds:
+    engine:
+      category: engine
+      resource: what runs the model and tool calls the kernel asks for
+      contract: mas.runtime.contracts.engine:EngineContract
+      machine: function
+      slots: []
+      checks: engine
+      kit: {module: engine, subject: EngineSubject, kernel: [contracts/engine.py]}
+      properties:
+        - {id: declared_capabilities, class: structure, tier: sanity, severity: medium, composes: true, invariants: [EN-01, EN-02], statement: "It declares its capabilities as known names, honestly both ways: one declared is there, one not declared is not."}
+        - {id: one_return_per_call, class: safety, tier: contract, severity: high, composes: true, invariants: [EN-03, EN-04], statement: "Every call is answered with one return that carries the call's id, a failure is an ERROR return that says why, and no call raises."}
+        - {id: describes_purely, class: determinism, tier: invariant, severity: medium, composes: true, invariants: [EN-05], statement: "describe() says the same twice and a call does not change it."}
+        - {id: resets_to_new, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [EN-06], statement: "reset_turn_state() takes the engine back to how it answered when new."}
+        - {id: cancel_propagates, class: liveness, tier: contract, severity: medium, composes: true, invariants: [EN-07], statement: "A cancelled call is cancelled, never turned into a return."}

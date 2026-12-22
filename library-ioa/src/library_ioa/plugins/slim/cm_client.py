@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from typing import Any
 
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from mas.runtime.secrets import child_env
 
 from library_ioa.plugins.slim.names import agent_of, participant_name

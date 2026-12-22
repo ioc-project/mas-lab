@@ -1,27 +1,15 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Model routing in front of the LLM provider: ``models.router`` of an infra, applied to each call.
-
-The router (a ``model_router`` plugin) names the served model; the provider behind it is unchanged. A call whose
-choice is the model it asked for goes out untouched.
-"""
+"""The ``models.router`` of an infra: build its ``model_router`` plugin. The call-time stage is ``layers/select.py``."""
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from mas.runtime.contracts.content_types import media_parts, part_modality
-from mas.runtime.contracts.model_router import (
-    PLUGIN_TYPE,
-    ModelRouter,
-    RouteCandidate,
-    RouteRequest,
-    RoutingError,
-)
-from mas.runtime.layers.lifecycle import Lifecycle
+from mas.runtime.contracts.model_router import PLUGIN_TYPE, ModelRouter
 
 logger = logging.getLogger(__name__)
 
@@ -57,47 +45,3 @@ def build_router(spec: Mapping[str, Any], *, where: str = "models.router") -> Mo
     except ValidationError as exc:
         raise ValueError(f"{where}.params: {exc.message}") from exc
     return cls.from_spec(params)
-
-
-class RoutedProvider(Lifecycle):
-    """An LLM provider whose every call goes to the model a router picks.
-
-    The engine sends the name its endpoint knows (a served row's alias). The router works with real model names
-    and the call goes out under the alias of the one it picks.
-    """
-
-    def __init__(self, inner: Any, router: ModelRouter, candidates: Sequence[RouteCandidate]) -> None:
-        self.inner = inner
-        self.router = router
-        self.candidates = tuple(candidates)
-        self._by_name = {name: c for c in self.candidates for name in (c.alias, c.model) if name}
-
-    @property
-    def kind(self) -> str:
-        return str(getattr(self.inner, "kind", "") or "")
-
-    def stop(self) -> None:
-        from mas.runtime.layers.lifecycle import call_stop
-
-        call_stop(self.inner)
-
-    async def achat_completion(self, **kwargs: Any) -> dict[str, Any]:
-        asked = str(kwargs.get("model") or "")
-        messages = list(kwargs.get("messages") or ())
-        known = self._by_name.get(asked)
-        request = RouteRequest(
-            model=known.model if known else asked,
-            messages=tuple(messages),
-            tools=bool(kwargs.get("tools")),
-            modalities=modalities_of(messages),
-        )
-        chosen = str(await asyncio.to_thread(self.router.route, request, self.candidates) or "")
-        picked = self._by_name.get(chosen)
-        if picked is None and chosen != request.model:
-            offered = ", ".join(sorted({c.model for c in self.candidates}))
-            raise RoutingError(f"the router chose {chosen!r}, which is not a served model ({offered})")
-        if picked is not None and picked is not known:
-            send = picked.alias or picked.model
-            logger.info("model router sent a call for %r to %r", asked, send)
-            kwargs["model"] = send
-        return await self.inner.achat_completion(**kwargs)

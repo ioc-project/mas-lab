@@ -27,8 +27,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import make_registry, run_all
+from mas.testkit.contracts.base import Kit, PluginConformance, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -231,7 +230,7 @@ def _receipt_opaque(s: UserIoContractSubject) -> None:
 
     from mas.library.standard.plugins.system_tools.wrappers import SystemToolUserUpdateWrapper
     from mas.runtime.secrets.value import SecretValue
-    from mas.runtime.system_tools.signal import InformUserSignal
+    from mas.runtime.system_plugins.signals import InformUserSignal
 
     word = "Rc3ipt-S3cret-91ab"
     secret = SecretValue(word.encode(), name="kit-token")
@@ -288,27 +287,13 @@ def _ordered(s: UserIoContractSubject) -> None:
         assert seen == want, f"a subscriber was told of the updates as {seen}, not in the order they were sent"
 
 
-def run_invariants(subject: UserIoContractSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+KIT = Kit(INVARIANTS)
+run_invariants = KIT.run
 
 
-class UserIoContractConformance:
+class UserIoContractConformance(PluginConformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
 
-    plugin_class: type | None = None
-    plugin_name: str | None = None
+    kit = KIT
 
-    def make_plugin(self):
-        assert self.plugin_class is not None, "set plugin_class or override make_plugin"
-        return self.plugin_class()
-
-    def _subject(self) -> UserIoContractSubject:
-        return UserIoContractSubject(self.make_plugin, self.plugin_name or type(self.make_plugin()).__name__)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
+    subject_type = UserIoContractSubject

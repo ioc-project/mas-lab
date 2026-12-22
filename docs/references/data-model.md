@@ -24,7 +24,7 @@ A tiny example. One `benchmark run` of one item writes a result row, a run folde
 
 ## What each needs, in short
 
-- **Events** need the full detail of each call, but not the same prompt many times. Since this change they are stored by `mas.runtime.trace_io`: a large value is written once and later records point to it, and the file is zstd. `mas-ctl trace dump FILE` gives back the plain lines (to grep).
+- **Events** need the full detail of each call, but not the same prompt many times. Since this change they are stored by `mas.library.standard.lib.observability.trace_io`: a large value is written once and later records point to it, and the file is zstd. `mas-ctl trace dump FILE` gives back the plain lines (to grep).
 - **A cache entry** needs only what makes a hit valid: a non-empty events file and a `result.json` with `status: ok`. The hash is the key; the metadata (`run.json`, refs) says what built it and who uses it. It does not need the stream files.
 - **A checkpoint** needs state, not history. It does not hold events. A resumed session starts with the checkpoint's state and writes new events from there.
 - **A journal** (a log from which state could be rebuilt by replaying) does not exist as a separate store today. `events.jsonl` is the closest thing: it is append-only and complete enough to read a run back, but nothing replays it to rebuild kernel state. Restoring state is the checkpoint's job. If a replayable journal is added later, it should reuse the write-once value storage described above, with the same digests, so an event and a checkpoint point at the same stored value instead of holding two copies.
@@ -34,7 +34,7 @@ A tiny example. One `benchmark run` of one item writes a result row, a run folde
 - The **runtime** owns the shape of an event and the state a checkpoint holds. It never reads config or the environment.
 - **`mas-ctl`** reads `config.yaml` (including `traces:`), starts the writer with explicit settings, and owns `mas-ctl trace dump`.
 - The **lab** owns the run cache, the run folders, the refs and the controller store, and the cleaning commands (`benchmark clean`, `mas-lab trace compress`).
-- **Readers** never open `events.jsonl` with plain `open()`; they use `mas.runtime.trace_io` (`open_trace`, `read_events`, `read_trace_text`), which also reads old plain files.
+- **Readers** never open `events.jsonl` with plain `open()`; they use `mas.library.standard.lib.observability.trace_io` (`open_trace`, `read_events`, `read_trace_text`), which also reads old plain files.
 
 ## Size
 

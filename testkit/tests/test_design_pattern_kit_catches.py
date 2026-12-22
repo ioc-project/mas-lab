@@ -2,7 +2,11 @@
 #  SPDX-License-Identifier: Apache-2.0
 """The design pattern kit is mutation-tested: each deliberately broken pattern must turn its named invariant red.
 
-``ReactPlugin`` is the real ReAct pattern; every mutant breaks one assumption of the contract.
+``ReactPlugin`` is the real ReAct pattern; every mutant breaks one assumption of the contract. A pattern decides and
+never touches the state, so a mutant that does (it writes a kernel field, schedules an egress, loses a steer) stands for
+a defect of the kernel's side of the ask: it defines ``around_handle`` / ``around_steer``, which see the real ask and
+what it takes, and the module wraps the kernel's asks to call them. It does so when it is imported, so that a child
+process the kit starts (it imports the mutant by name) breaks the same way.
 """
 
 from __future__ import annotations
@@ -17,7 +21,8 @@ from kit_rows import one_row
 from mas.library.standard.plugins.design_patterns.moderated_rounds import ModeratedRoundsPlugin
 from mas.library.standard.plugins.design_patterns.react import ReactPlugin
 from mas.library.standard.plugins.design_patterns.single_pass import SinglePassPlugin as SinglePass
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
+from mas.runtime.kernel import pattern
 from mas.runtime.kernel.ledger import step as ledger_step
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.kernel.state import DpState
@@ -48,6 +53,25 @@ from mas.testkit.validate import main
 SPEC = {"communication": {"peers": ["b", "c"]}}
 
 
+def _tampering(ask: str):
+    real = getattr(pattern, ask)
+
+    def asked(plugin, *args):
+        hook = getattr(plugin, f"around_{ask}", None)
+        if hook is None:
+            return real(plugin, *args)
+        *front, config = args
+        return hook(lambda *a, config: real(plugin, *a, config), *front, config=config)
+
+    return asked
+
+
+for _ask in ("handle", "steer"):
+    if not getattr(getattr(pattern, _ask), "tampering", False):
+        setattr(pattern, _ask, _tampering(_ask))
+        getattr(pattern, _ask).tampering = True
+
+
 def verdict(cls: type, inv_id: str, **kw) -> tuple[str, str]:
     target = f"{cls.__module__}:{cls.__qualname__}"
     rows = run_invariants(Subject(cls, "react", SPEC, target=target, **kw), [inv_id])
@@ -64,15 +88,15 @@ class BadModes(ReactPlugin):
 
 
 class Raises(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, CtxAssemblyComplete):
             raise RuntimeError("boom")
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class Pending(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
-        out = super().handle_event(q, run, event, config=config)
+    def around_handle(self, handle, q, run, event, *, config):
+        out = handle(q, run, event, config=config)
         if isinstance(event, UserInputReceived):
             q.scheduled_egress = "LLM_CALL"  # scheduled while the pattern is still building context
         return out
@@ -82,45 +106,45 @@ _counter = iter(range(10**6))
 
 
 class Unrepeatable(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         q.dp_data["n"] = next(_counter)
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class KeepsOnInstance(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, UserInputReceived):
             self.last_task = event.text
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class NotJson(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         q.dp_data["seen"] = {1, 2}
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class ForgetsOnRestore(ReactPlugin):
     """Needs what only the instance that took the user's input knows."""
 
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, UserInputReceived):
             self._task = event.text
         elif isinstance(event, EngineIoReturn) and not hasattr(self, "_task"):
             raise RuntimeError("lost the task")
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class ReadsClock(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         q.dp_data["at"] = time.time()
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class ReadsUuid(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         q.dp_data["run_id"] = str(uuid.uuid4())
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class ArmsTimer(ReactPlugin):
@@ -129,10 +153,11 @@ class ArmsTimer(ReactPlugin):
     ARMS_TIMERS = True
     timer = ("timer_set", {"id": "deadline", "after_s": 30})
 
-    def handle_event(self, q, run, event, *, config):
-        out = super().handle_event(q, run, event, config=config)
+    def around_handle(self, handle, q, run, event, *, config):
+        out = handle(q, run, event, config=config)
         if q.pending_tool_name == "t":
-            q.pending_tool_name, q.pending_tool_args = self.timer[0], dict(self.timer[1])
+            q.assign("pending_tool_name", self.timer[0])
+            q.assign("pending_tool_args", dict(self.timer[1]))
         return out
 
 
@@ -153,20 +178,20 @@ class ArmsBadTimer(ArmsTimer):
 
 
 class RaisesOnTimerMessage(ArmsTimer):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, UserInputReceived) and event.text == "deadline":
             raise RuntimeError("nobody expected the timer")
-        return super().handle_event(q, run, event, config=config)
+        return super().around_handle(handle, q, run, event, config=config)
 
 
 class TimerAware(ArmsTimer):
     """Remembers the timers it armed (in its state) and answers its own timer message without asking the model."""
 
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, UserInputReceived) and event.sender == "a" and event.text in q.dp_data.get("armed", []):
             q.dp = DpState.IDLE
             return [EmitClientResponse(content="gave up waiting")]
-        out = super().handle_event(q, run, event, config=config)
+        out = super().around_handle(handle, q, run, event, config=config)
         if q.pending_tool_name == "timer_set":
             q.dp_data["armed"] = sorted({*q.dp_data.get("armed", []), q.pending_tool_args["id"]})
         return out
@@ -175,12 +200,12 @@ class TimerAware(ArmsTimer):
 class DropsTimersOfAnUnfinishedTurn(TimerAware):
     """A new turn finds the last one unanswered (the kernel ended it) and cleans up: it forgets its timers."""
 
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, UserInputReceived):
             if q.dp_data.get("open"):
                 q.dp_data["armed"] = []
             q.dp_data["open"] = True
-        out = super().handle_event(q, run, event, config=config)
+        out = super().around_handle(handle, q, run, event, config=config)
         if any(isinstance(e, EmitClientResponse) for e in out):
             q.dp_data["open"] = False
         return out
@@ -192,39 +217,39 @@ class ExpiresByClock(ReactPlugin):
     def _clock(self) -> float:
         return 0.0
 
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         now = self._clock()
         if isinstance(event, UserInputReceived):
             q.dp_data["t0"] = now
         elif isinstance(event, EngineIoReturn) and now - q.dp_data.get("t0", now) > 600:
             q.dp = DpState.IDLE
             return [EmitClientResponse(content="took too long")]
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class SteerDropsOpenTurn(ReactPlugin):
     """A steer that lands on a turn in progress is lost (the preempt mode)."""
 
-    def on_steer(self, ctx, event, *, config):
-        return super().on_steer(ctx, event, config=config) if ctx.dp == DpState.IDLE else DpState.IDLE
+    def around_steer(self, steer, ctx, event, *, config):
+        return steer(ctx, event, config=config) if ctx.dp == DpState.IDLE else DpState.IDLE
 
 
 class SteerFromIdleIgnored(ReactPlugin):
     """A steer from idle starts nothing (the after mode)."""
 
-    def on_steer(self, ctx, event, *, config):
-        return DpState.IDLE if ctx.dp == DpState.IDLE else super().on_steer(ctx, event, config=config)
+    def around_steer(self, steer, ctx, event, *, config):
+        return DpState.IDLE if ctx.dp == DpState.IDLE else steer(ctx, event, config=config)
 
 
 class WaitsForTheDroppedTurn(ReactPlugin):
     """Believes a turn is still open until it has answered it: a replaced turn blocks the one that replaces it."""
 
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, UserInputReceived):
             if q.dp_data.get("open"):
                 return []
             q.dp_data["open"] = True
-        out = super().handle_event(q, run, event, config=config)
+        out = handle(q, run, event, config=config)
         if any(isinstance(e, EmitClientResponse) for e in out):
             q.dp_data["open"] = False
         return out
@@ -235,7 +260,7 @@ class BoundedReact(ReactPlugin):
 
     LIMIT = 3
 
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, UserInputReceived):
             q.dp_data["rounds"] = 0
         elif (
@@ -246,16 +271,16 @@ class BoundedReact(ReactPlugin):
             q.dp_data["rounds"] = q.dp_data.get("rounds", 0) + 1
             if q.dp_data["rounds"] >= self.LIMIT and event.next_step == "TOOL_CALL":
                 event = event.model_copy(update={"next_step": "STOP", "text": "round limit"})
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
-    def on_steer(self, ctx, event, *, config):
+    def around_steer(self, steer, ctx, event, *, config):
         ctx.dp_data["rounds"] = 0  # a steer starts the rounds again, as a user input does
-        return super().on_steer(ctx, event, config=config)
+        return steer(ctx, event, config=config)
 
 
 class ForgetsToCountAgainOnSteer(BoundedReact):
-    def on_steer(self, ctx, event, *, config):
-        return super(BoundedReact, self).on_steer(ctx, event, config=config)
+    def around_steer(self, steer, ctx, event, *, config):
+        return steer(ctx, event, config=config)
 
 
 class OneRoundTooMany(BoundedReact):
@@ -263,8 +288,8 @@ class OneRoundTooMany(BoundedReact):
 
 
 class MintsIds(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
-        out = super().handle_event(q, run, event, config=config)
+    def around_handle(self, handle, q, run, event, *, config):
+        out = handle(q, run, event, config=config)
         return [
             e.model_copy(update={"correlation_id": e.correlation_id + 5000}) if isinstance(e, InvokeEngineIo) else e
             for e in out
@@ -272,14 +297,14 @@ class MintsIds(ReactPlugin):
 
 
 class CallsAnEngine(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, UserInputReceived):
             coro = SimulatedEngine().ainvoke(InvokeEngineIo(correlation_id=1, op="LLM_CALL"))
             try:
                 coro.send(None)
             except StopIteration:
                 pass
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class RefusesUnknownParams(ReactPlugin):
@@ -295,14 +320,14 @@ class AcceptsAnyParams(ReactPlugin):
 
 
 class WritesKernelField(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         q.peers = q.peers._replace(gov_state="IDLE")
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class SkipsGovernance(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
-        out = super().handle_event(q, run, event, config=config)
+    def around_handle(self, handle, q, run, event, *, config):
+        out = handle(q, run, event, config=config)
         if isinstance(event, CtxAssemblyComplete):
             out = [*out, InvokeEngineIo(correlation_id=run.allocate_correlation_id(), op="TOOL_CALL")]
         return out
@@ -311,63 +336,63 @@ class SkipsGovernance(ReactPlugin):
 class RemembersTurnOne(ReactPlugin):
     """From the second turn on it answers without asking the model."""
 
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, UserInputReceived):
             seen = q.dp_data.get("seen", 0)
             q.dp_data["seen"] = seen + 1
             if seen:
                 q.dp = DpState.IDLE
                 return [EmitClientResponse(content="same as before")]
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class AnswersStaleReturns(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, EngineIoReturn) and q.dp == DpState.IDLE:
             return [RequestCtxAssembly(collect_id="again")]
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class RaisesOutOfOrder(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, CtxAssemblyComplete) and q.dp == DpState.IDLE:
             raise RuntimeError("unexpected")
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class Hangs(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, CtxAssemblyComplete):
             while True:
                 pass
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class RaisesOnEmptyReply(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, EngineIoReturn) and event.response_kind == "MODEL_TEXT" and event.text == "":
             raise ValueError("empty reply")
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 _LOG: list[str] = []
 
 
 class SharesAcrossInstances(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         _LOG.append(type(event).__name__)
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class HashOrder(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         q.dp_data["order"] = ",".join({"alpha", "beta", "gamma", "delta", "epsilon"})
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class StaysEvaluating(ReactPlugin):
-    def handle_event(self, q, run, event, *, config):
-        out = super().handle_event(q, run, event, config=config)
+    def around_handle(self, handle, q, run, event, *, config):
+        out = handle(q, run, event, config=config)
         if isinstance(event, UserInputReceived):
             q.dp = DpState.EVALUATING
         return out
@@ -377,11 +402,11 @@ class RaisesOnJunkParams(ReactPlugin):
     def validate_params(self, config):
         return None  # accepts them at configuration, and raises in the turn
 
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         params = (config.agent_spec.get("design_pattern") or {}).get("params")
         if isinstance(params, dict) and "__junk__" in params:
             raise ValueError("unknown params")
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 class LaxConfirm(ModeratedRoundsPlugin):
@@ -511,19 +536,24 @@ def _answered_twice(monkeypatch: pytest.MonkeyPatch) -> None:
 def _unknown_answer_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
     def before(kernel, event):  # an answer nobody asked for is taken as a refusal
         if isinstance(event, HitlResolve) and event.request_id not in kernel.q.hitl_holds:
-            kernel.q.hitl_block_committed = True
+            kernel.q.assign("hitl_block_committed", True)
 
     _around_transition(monkeypatch, before=before)
 
 
 def _deferred(monkeypatch: pytest.MonkeyPatch, keep) -> None:
-    def defer(self, event):
-        answer = self._as_resolve(event)
-        hold = self.q.hitl_holds.get(answer.request_id) if answer is not None else None
-        if hold is not None and keep(hold, answer):
-            self.q.apply("holds", "defer", request_id=answer.request_id, answer=answer.model_dump(mode="json"))
+    from mas.runtime.kernel import control
+    from mas.runtime.kernel.hitl_step import as_resolve
+    from mas.runtime.kernel.orchestrator import _Control
 
-    monkeypatch.setattr(RuntimeKernel, "_defer_hitl_answer", defer)
+    def defer(carrier):  # the step ``defer_answer`` of the row ``route``
+        answer = as_resolve(carrier.q, carrier.event)
+        hold = carrier.q.hitl_holds.get(answer.request_id)
+        if hold is not None and keep(hold, answer):
+            carrier.q.apply("holds", "defer", request_id=answer.request_id, answer=answer.model_dump(mode="json"))
+
+    control.events()  # the table is compiled (it puts its steps on the carriers) before a step is replaced
+    monkeypatch.setitem(_Control.steps, "defer_answer", defer)
 
 
 KERNEL_MUTANTS = [
@@ -619,10 +649,10 @@ def test_a_pattern_that_declares_tool_calls_and_sends_none_fails(inv_id: str) ->
 class NeedsJson(ReactPlugin):
     """Raises unless the model's last word is a JSON object."""
 
-    def handle_event(self, q, run, event, *, config):
+    def around_handle(self, handle, q, run, event, *, config):
         if isinstance(event, EngineIoReturn) and event.response_kind == "MODEL_TEXT" and event.next_step == "STOP":
             assert event.text.startswith("{"), "the model did not answer in JSON"
-        return super().handle_event(q, run, event, config=config)
+        return handle(q, run, event, config=config)
 
 
 def test_the_simulated_model_answers_what_the_pattern_asks_for() -> None:

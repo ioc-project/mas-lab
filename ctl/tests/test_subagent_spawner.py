@@ -13,17 +13,16 @@ from mas.ctl.executor.subagent_spawner import (
 )
 from mas.ctl.placement.bus.inproc import InProcessCommBus
 from mas.ctl.session.controller import TurnResult
+from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
 from mas.library.standard.plugins.engine_tools.subagent_spawner import (
     SubagentSpawner as LibrarySubagentSpawner,
 )
-from mas.runtime.boundary.context.working_memory_registry import (
-    WorkingMemoryRegistry,
-    WorkingMemorySnapshot,
-)
+from mas.library.standard.plugins.system_tools.spawn_ledger import SpawnLedger
+from mas.runtime.contracts.context_host import WorkingMemorySnapshot
+from mas.runtime.contracts.session_handles import SessionHandles
 from mas.runtime.driver.driver import DriverTrace
-from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+from mas.runtime.driver.executors.tool import aexecute_engine_tool
 from mas.runtime.schema.egress import EmitClientResponse
-from mas.runtime.system_plugins.spawn_ledger import SpawnLedger
 
 
 async def test_spawner_materializes_runs_and_always_tears_down(tmp_path: Path):
@@ -42,7 +41,7 @@ async def test_spawner_materializes_runs_and_always_tears_down(tmp_path: Path):
         return SimpleNamespace(
             driver=SimpleNamespace(
                 agent_id="",
-                ctx=SimpleNamespace(session_id="", agent_id=""),
+                ctx=SimpleNamespace(handles=SessionHandles(session_id="", agent_id="")),
             ),
             obs_plugin_set=None,
         )
@@ -85,7 +84,7 @@ async def test_spawner_materializes_runs_and_always_tears_down(tmp_path: Path):
 
 
 async def test_spawn_emits_kernel_spawn_observability(tmp_path: Path):
-    from mas.runtime.boundary.obs.operator import ObservabilityOperator
+    from mas.runtime.driver.obs_tap import ObservabilityOperator
     from mas.runtime.schema.observability import ObsEventKind
 
     obs = ObservabilityOperator()
@@ -93,7 +92,7 @@ async def test_spawn_emits_kernel_spawn_observability(tmp_path: Path):
         "root": SimpleNamespace(
             driver=SimpleNamespace(
                 agent_id="root",
-                ctx=SimpleNamespace(session_id="session", agent_id="root"),
+                ctx=SimpleNamespace(handles=SessionHandles(session_id="session", agent_id="root")),
                 observability=obs,
             ),
             obs_plugin_set=None,
@@ -112,7 +111,7 @@ async def test_spawn_emits_kernel_spawn_observability(tmp_path: Path):
         return SimpleNamespace(
             driver=SimpleNamespace(
                 agent_id="",
-                ctx=SimpleNamespace(session_id="", agent_id=""),
+                ctx=SimpleNamespace(handles=SessionHandles(session_id="", agent_id="")),
                 observability=obs,
             ),
             obs_plugin_set=None,
@@ -190,9 +189,9 @@ def test_wire_subagent_spawning_loads_validated_manifest_templates(tmp_path: Pat
 
 
 def test_wire_uses_the_subagents_plugin_ledger(tmp_path: Path):
+    from mas.library.standard.lib.system_plugin_host import Bound, BoundSystemPlugins
     from mas.library.standard.plugins.system_tools.spawn_subagent import SubagentsPlugin
-    from mas.runtime.system_plugins import BoundSystemPlugins, SessionContext
-    from mas.runtime.system_plugins.load import _Bound
+    from mas.runtime.system_plugins import SessionContext
 
     worker = tmp_path / "worker.yaml"
     worker.write_text(
@@ -202,7 +201,7 @@ def test_wire_uses_the_subagents_plugin_ledger(tmp_path: Path):
     plugin = SubagentsPlugin(max_spawns=1, max_depth=1, templates=[{"id": "worker", "ref": "worker.yaml"}])
     bound = BoundSystemPlugins()
     bound.add(
-        _Bound(
+        Bound(
             name="subagents",
             urn="mas.system_plugin.subagents",
             plugin=plugin,
@@ -265,7 +264,7 @@ async def test_engine_tool_dispatch_spawns_and_removes_dynamic_agent(tmp_path: P
             )
 
     instance = SimpleNamespace(
-        driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(session_id="", agent_id="")),
+        driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(handles=SessionHandles(session_id="", agent_id=""))),
         obs_plugin_set=None,
     )
     wire_subagent_spawning(
@@ -321,7 +320,7 @@ def test_template_loader_rejects_a_duplicate_template_id(tmp_path: Path):
     ["spawn_subagent", "create_subagent"],
 )
 def test_deprecated_kind_system_spelling_grants_the_same_spawn_params(legacy_name: str):
-    from mas.runtime.engine.tools import is_spawn_subagent_enabled, spawn_subagent_params
+    from mas.runtime.system_plugins.grants import is_spawn_subagent_enabled, spawn_subagent_params
 
     params = {"templates": [{"id": "w", "ref": "w.yaml"}], "max_spawns": 2}
     legacy = {"tools": [{"kind": "system", "name": legacy_name, "params": params}]}
@@ -334,9 +333,8 @@ def test_deprecated_kind_system_spelling_grants_the_same_spawn_params(legacy_nam
 
 def _plugin_engine(tmp_path: Path, *, attach_first: bool):
     """A live engine whose manifest grants the subagents plugin, wired in either order."""
-    from mas.runtime.engine.leaf import leaf_engine
-    from mas.runtime.engine.llm_live import LiveLlmEngine
-    from mas.runtime.engine.manifest_tool_provider import attach_manifest_tools
+    from mas.library.standard.plugins.engine.live import LiveLlmEngine
+    from mas.runtime.registry.tool_servers import attach_manifest_tools
 
     (tmp_path / "worker.yaml").write_text(
         "apiVersion: mas/v1\nkind: Agent\nmetadata: {name: worker}\nspec:\n  description: Worker agent\n",
@@ -358,7 +356,7 @@ def _plugin_engine(tmp_path: Path, *, attach_first: bool):
             return TurnResult(trace=DriverTrace(), responses=[EmitClientResponse(content="child answer")])
 
     instance = SimpleNamespace(
-        driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(session_id="", agent_id="")),
+        driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(handles=SessionHandles(session_id="", agent_id=""))),
         obs_plugin_set=None,
     )
 
@@ -380,7 +378,7 @@ def _plugin_engine(tmp_path: Path, *, attach_first: bool):
 
     for step in (attach, wire) if attach_first else (wire, attach):
         step()
-    return leaf_engine(engine), turns
+    return engine, turns
 
 
 @pytest.mark.parametrize("attach_first", [True, False])
@@ -402,7 +400,7 @@ async def test_plugin_runs_the_child_whichever_is_wired_first(tmp_path: Path, at
 def test_plugin_runs_the_child_on_the_async_path(tmp_path: Path, attach_first: bool):
     import asyncio
 
-    from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+    from mas.runtime.driver.executors.tool import aexecute_engine_tool
 
     leaf, turns = _plugin_engine(tmp_path, attach_first=attach_first)
     spawner = leaf.tool_provider.system_plugins().state_for_capability("orchestration").spawner
@@ -493,7 +491,7 @@ def test_template_loader_refuses_a_template_with_a_credential(tmp_path: Path, pa
 async def test_a_named_subagent_stays_alive_as_an_address_until_it_is_stopped(tmp_path: Path):
     from mas.ctl.executor.subagent_spawner import link_live_subagents
     from mas.library.standard.plugins.system_tools.send import SendTool
-    from mas.runtime.boundary.send_api import build_send_api
+    from mas.runtime.contracts.send_api import build_send_api
 
     instances: dict = {}
     materialized = SimpleNamespace(instances=instances, bus=InProcessCommBus())
@@ -502,7 +500,10 @@ async def test_a_named_subagent_stays_alive_as_an_address_until_it_is_stopped(tm
 
     def factory(_template, child_id):
         return SimpleNamespace(
-            driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(session_id="", agent_id="")), obs_plugin_set=None
+            driver=SimpleNamespace(
+                agent_id="", ctx=SimpleNamespace(handles=SessionHandles(session_id="", agent_id=""))
+            ),
+            obs_plugin_set=None,
         )
 
     class Controller:
@@ -585,7 +586,9 @@ async def test_closing_the_session_ends_every_kept_subagent_and_the_ones_they_ke
     def factory(_template, child_id):
         engine = SimpleNamespace(engine_tool_contracts=[Grandchildren()])
         return SimpleNamespace(
-            driver=SimpleNamespace(agent_id="", ctx=SimpleNamespace(session_id="", agent_id=""), engine=engine),
+            driver=SimpleNamespace(
+                agent_id="", ctx=SimpleNamespace(handles=SessionHandles(session_id="", agent_id="")), engine=engine
+            ),
             obs_plugin_set=None,
         )
 

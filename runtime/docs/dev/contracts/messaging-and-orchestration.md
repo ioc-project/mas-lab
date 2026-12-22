@@ -9,7 +9,7 @@ YAML; the kernel and `EngineContract` run them.
 
 ## DelegationContract
 
-`DelegationContract` (`mas.runtime.boundary.delegation.protocol`) executes peer
+`DelegationContract` (`mas.runtime.contracts.delegation`) executes peer
 delegation tools surfaced by MAS `workflow.delegates_to`.
 
 | Method | Notes |
@@ -20,5 +20,5 @@ delegation tools surfaced by MAS `workflow.delegates_to`.
 | `adelegate(...)` / `acall_delegate_tool(...)` | Async variants |
 
 ```python
-from mas.runtime.boundary.delegation.protocol import DelegationContract
+from mas.runtime.contracts.delegation import DelegationContract
 ```

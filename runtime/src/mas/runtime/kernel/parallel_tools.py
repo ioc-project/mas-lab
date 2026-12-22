@@ -7,10 +7,9 @@ from __future__ import annotations
 
 from functools import cached_property
 
-from mas.runtime.boundary.gov.telemetry import get_bound_observability
 from mas.runtime.kernel.config import KernelConfig
+from mas.runtime.kernel.control import YES
 from mas.runtime.kernel.egress_gate import (
-    _YES,
     AuthorizedEgress,
     Flow,
     abandon_egress,
@@ -19,6 +18,7 @@ from mas.runtime.kernel.egress_gate import (
     request_tool,
     schedule_tool_egress,
 )
+from mas.runtime.kernel.runtime_context import get_governance_observability
 from mas.runtime.kernel.state import DpState, QProduct, RunLedger
 from mas.runtime.schema.egress import EgressSymbol, EmitHitlRequest, InvokeEngineIo, RaiseBoundaryError
 from mas.runtime.schema.ingress import ToolCallSpec
@@ -56,30 +56,18 @@ class _Batch(Flow, events=("batch", "member")):
     def _name(self, spec: ToolCallSpec) -> None:
         self.q.apply("calls", "pending_tool", name=spec.tool_name, args=spec.tool_arguments)
 
-    def _queue(self, start: int) -> None:
-        items = [
-            {"tool_name": t.tool_name, "tool_arguments": dict(t.tool_arguments), "call_id": self.ids[start + i]}
-            for i, t in enumerate(self.tools[start:])
-        ]
-        self.q.apply("calls", "queue", items=items)
-
     def do_schedule(self) -> None:
         self.out = schedule_tool_egress(self.q, self.run, self.config)
 
-    def do_name_first(self) -> None:
-        self._name(self.tools[0])
-
-    def do_queue_all(self) -> None:
-        self._queue(0)  # one at a time, all of them, in this reply's order; the model is asked once after the last
-
-    def do_forget_batch(self) -> None:
-        self.q.apply("calls", "forget_batch")
+    @property
+    def first(self) -> ToolCallSpec:
+        return self.tools[0]
 
     def do_begin_siblings(self) -> None:
         # Snapshot the enclosing frame ONCE, before any of these tools' own contract start fires (each judgment
         # starts one synchronously): otherwise each sibling reads whatever the PREVIOUS one just pushed as its
         # parent, chaining them instead of hanging them on the frame that encloses them all.
-        obs = get_bound_observability()
+        obs = get_governance_observability()
         if obs is not None:
             obs.begin_sibling_batch(len(self.tools))
 
@@ -88,7 +76,7 @@ class _Batch(Flow, events=("batch", "member")):
         for index, spec in enumerate(self.tools):
             self.index = index
             self._name(spec)
-            q.pending_call_id = self.ids[index]
+            q.assign("pending_call_id", self.ids[index])
             request_tool(q)
             self.outcome = outcome = authorize_scheduled_egress(q, self.run, self.config)
             if isinstance(outcome, AuthorizedEgress):
@@ -102,7 +90,7 @@ class _Batch(Flow, events=("batch", "member")):
             if self.stop:
                 return None
         self.do_commit_authorized()
-        return ("started", _YES[self.started is not None], self.then)
+        return ("started", YES[self.started is not None], self.then)
 
     def do_abandon(self) -> None:
         for _spec, pending in self.authorized:
@@ -124,14 +112,18 @@ class _Batch(Flow, events=("batch", "member")):
             q.peer("waiting_tool")
         self.started = out or None
 
-    def do_queue_rest(self) -> None:
-        self._queue(self.index + 1)
 
-    def say_outcome(self) -> None:
-        self.out.extend(self.outcome)
+def queue_items(tools: list[ToolCallSpec], ids: list[str], start: int) -> list[dict]:
+    """The calls of the reply from ``start`` on, as the queue holds them (one at a time, in the order of the reply)."""
+    return [
+        {"tool_name": t.tool_name, "tool_arguments": dict(t.tool_arguments), "call_id": ids[start + i]}
+        for i, t in enumerate(tools[start:])
+    ]
 
-    def say_stop(self) -> None:
-        self.stop = True
+
+def rest_items(tools: list[ToolCallSpec], ids: list[str], index: int) -> list[dict]:
+    """The calls after the one at ``index``."""
+    return queue_items(tools, ids, index + 1)
 
 
 def schedule_parallel_tools_egress(
@@ -142,7 +134,5 @@ def schedule_parallel_tools_egress(
 ) -> list[EgressSymbol]:
     """Run gov/chokepoint per tool; emit allowed InvokeEngineIo, feed denials back (the table ``batch``)."""
     batch = _Batch(q, run, config, tools)
-    batch.carry(
-        "batch", "none" if not tools else "one" if len(tools) == 1 else "many", _YES[config.parallel_tool_calls]
-    )
+    batch.carry("batch", "none" if not tools else "one" if len(tools) == 1 else "many", YES[config.parallel_tool_calls])
     return batch.out

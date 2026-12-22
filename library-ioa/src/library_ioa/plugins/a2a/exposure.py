@@ -22,7 +22,7 @@ from google.protobuf.json_format import MessageToDict
 from mas.library.standard.lib.comm.receive_host import run_once
 from mas.library.standard.lib.stack import Envelope, Handler, ReleaseRefused, caller_owner, conversation_id
 from mas.library.standard.lib.stack.exchange import DIRECTION, NOTIFY, OPERATION, OUT
-from mas.runtime.boundary.webserver import WebServerContract, WebServerHandle
+from mas.runtime.contracts.webserver import WebServerContract, WebServerHandle
 from mas.runtime.spec.endpoint_usage import usage_listens
 
 from .agentcard import agent_card_from_manifest
@@ -212,9 +212,7 @@ class A2AExposure:
 
         if a2a_plugin_type(str(endpoint.get("protocol") or "")) != "a2a":
             raise ValueError("A2A exposure requires an Application endpoint with protocol: a2a")
-        usage = endpoint.get("usage")
-        deploys_endpoint = usage_listens(usage) if usage is not None else endpoint.get("expose") is True
-        if not deploys_endpoint:
+        if not usage_listens(endpoint.get("usage")):
             raise ValueError("A2A Application endpoint must set usage: listen or [connect, listen]")
         public_url = str(endpoint.get("url") or "")
         parsed_url = urlsplit(public_url)

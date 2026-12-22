@@ -7,8 +7,8 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
 from mas.runtime.contracts.content_types import ModalityNotSupported
-from mas.runtime.engine.llm_live import LiveLlmEngine
 
 _IMAGE = [
     {"type": "text", "text": "see"},

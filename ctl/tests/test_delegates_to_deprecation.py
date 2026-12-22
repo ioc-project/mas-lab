@@ -14,9 +14,9 @@ from mas.ctl.manifest.mas_agent_merge import (
 )
 from mas.ctl.validate import validate_data
 from mas.ctl.validate.schemas import load_schema
-from mas.runtime.boundary.delegation.policy import delegation_targets
-from mas.runtime.engine.llm_live import LiveLlmEngine
-from mas.runtime.engine.tools import openai_tools
+from mas.library.standard.lib.comm.delegation_policy import delegation_targets
+from mas.library.standard.lib.llm.tool_definitions import openai_tools
+from mas.library.standard.plugins.engine.live import LiveLlmEngine
 
 
 class _StubComm:
@@ -348,7 +348,7 @@ def test_run_mas_prints_the_delegates_to_warning_once(tmp_path, capsys) -> None:
 
     from mas.ctl.executor.run_mas import execute_run_mas
     from mas.ctl.session.engine_factory import EngineSelection
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.simulated import SimulatedEngine
 
     mas = Path(__file__).resolve().parents[2] / "docs" / "tutorials" / "07-slim-link" / "mas.yaml"
     engine = EngineSelection(engine=SimulatedEngine(llm_next_step=lambda _cid: "STOP", stop_text="hi"), mode="injected")

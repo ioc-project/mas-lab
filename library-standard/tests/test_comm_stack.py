@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 # SPDX-License-Identifier: Apache-2.0
-"""Stack, BoundLayer, capability flags, and shared unicast checks."""
+"""Stack, layers above a link, capability flags, and shared unicast checks."""
 
 from __future__ import annotations
 
@@ -20,13 +20,24 @@ from mas.library.standard.lib.comm.capabilities import (
     merge_capabilities,
 )
 from mas.library.standard.lib.comm.headers import bound_headers, get_headers
-from mas.library.standard.plugins.agentcomm.layer import BoundLayer
+from mas.library.standard.lib.stack import Envelope, Layer
 from mas.library.standard.plugins.agentcomm.local import LocalAgentComm
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
-from mas.library.standard.plugins.agentcomm.trace_context import TraceContextLayer
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
+from mas.runtime.contracts.agent_comm import AgentCommError, SendContext
 from mas.testkit.contracts.agent_comm import check_agent_comm
-from mas.testkit.mocks.agent_comm import MockLink, MockUnicastLink, make_mock_mesh
+from mas.testkit.mocks.agent_comm import MockLink, make_mock_mesh
+
+
+class _Spy(Layer):
+    """A layer that passes every send down and keeps the envelopes it saw."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.seen: list[Envelope] = []
+
+    async def asend(self, envelope: Envelope):
+        self.seen.append(envelope)
+        return await super().asend(envelope)
 
 
 def _on_request(links: list[MockLink]):
@@ -46,9 +57,9 @@ async def test_check_agent_comm_against_stack_of_one() -> None:
     await check_agent_comm([StackAgentComm(layers=[link]) for link in links], on_request=_on_request(links))
 
 
-async def test_check_agent_comm_against_trace_over_memory() -> None:
+async def test_check_agent_comm_against_a_layer_over_memory() -> None:
     links = make_mock_mesh()
-    stacked = [StackAgentComm(layers=[link, TraceContextLayer()]) for link in links]
+    stacked = [StackAgentComm(layers=[link, Layer()]) for link in links]
     await check_agent_comm(stacked, on_request=_on_request(links))
 
 
@@ -57,19 +68,19 @@ def test_empty_stack_rejected() -> None:
         StackAgentComm(layers=[])
 
 
-def test_bind_layer_cannot_sit_at_the_bottom() -> None:
-    with pytest.raises(ValueError, match="bottom"):
-        StackAgentComm(layers=[TraceContextLayer(), LocalAgentComm(lambda *_: asyncio.sleep(0, "x"))])
+def test_a_layer_cannot_sit_at_the_bottom() -> None:
+    with pytest.raises(ValueError, match="must be a transport"):
+        StackAgentComm(layers=[Layer()])
 
 
-def test_layers_above_bottom_must_bind() -> None:
-    class NoBind:
+def test_layers_above_bottom_must_be_layers() -> None:
+    class NotALayer:
         async def asend(self, *args: object, **kwargs: object) -> str:
             del args, kwargs
             return "ok"
 
-    with pytest.raises(ValueError, match="bind"):
-        StackAgentComm(layers=[LocalAgentComm(lambda *_: asyncio.sleep(0, "x")), NoBind()])
+    with pytest.raises(TypeError, match="not a Layer"):
+        StackAgentComm(layers=[LocalAgentComm(lambda *_: asyncio.sleep(0, "x")), NotALayer()])
     with pytest.raises(ValueError, match="send"):
         StackAgentComm(layers=[object()])
 
@@ -125,7 +136,7 @@ def test_declared_capabilities_read_from_plugin_classes() -> None:
     registry = _ClassRegistry(
         {
             "link": LocalAgentComm,
-            "deco": TraceContextLayer,
+            "deco": Layer,
             "stack": StackAgentComm,
             "bare": _Undeclared,
         }
@@ -144,16 +155,10 @@ async def test_layer_ordering_top_sees_send_first() -> None:
     links = make_mock_mesh()
     order: list[str] = []
 
-    class Probe:
-        def bind(self, lower: object) -> None:
-            self.lower = lower
-
-        def capabilities(self) -> dict[str, bool]:
-            return capability_set(unicast=True)
-
-        async def asend(self, target: str, task: str, **kwargs: object) -> str:
+    class Probe(Layer):
+        async def asend(self, envelope: Envelope) -> str:
             order.append("top")
-            return await self.lower.asend(target, task, **kwargs)  # type: ignore[attr-defined]
+            return await super().asend(envelope)
 
     stack = StackAgentComm(layers=[links[0], Probe()])
     await stack.asend("b", "go")
@@ -162,8 +167,7 @@ async def test_layer_ordering_top_sees_send_first() -> None:
 
 def test_start_runs_once_per_layer() -> None:
     links = make_mock_mesh()
-    deco = TraceContextLayer()
-    stack = StackAgentComm(layers=[links[0], deco])
+    stack = StackAgentComm(layers=[links[0], Layer()])
     stack.start()
     stack.start()
     assert links[0]._starts == 1
@@ -194,7 +198,7 @@ def test_unguarded_link_start_and_stop_run_once() -> None:
             self.stops += 1
 
     link = Unguarded()
-    stack = StackAgentComm(layers=[link, TraceContextLayer()])
+    stack = StackAgentComm(layers=[link, Layer()])
     stack.start()
     stack.start()
     stack.stop()
@@ -212,13 +216,6 @@ async def test_asend_parity() -> None:
 
 
 def test_getattr_does_not_recurse_on_private_names() -> None:
-    layer = BoundLayer()
-    with pytest.raises(AttributeError):
-        _ = layer._nope
-    with pytest.raises(AttributeError):
-        _ = layer.missing
-    assert getattr(layer, "x", None) is None
-    assert not hasattr(layer, "x")
     links = make_mock_mesh()
     stack = StackAgentComm(layers=[links[0]])
     with pytest.raises(AttributeError):
@@ -258,31 +255,15 @@ async def test_stack_bind_asend_fallback_and_capability_attr() -> None:
     stacked = StackAgentComm(layers=[NoId()])
     assert (await stacked.asend("x", "t")) == "x"
 
-    class NoCaps:
-        async def asend(self, *args: object, **kwargs: object) -> str:
-            del args, kwargs
-            return "ok"
-
-    layer = BoundLayer()
-    layer.bind(NoCaps())
-    assert layer.capabilities() == capability_set()
-
 
 async def test_stack_send_merges_ambient_hop_headers_before_the_child_stamp() -> None:
-    seen: list[dict[str, str]] = []
-
-    class Capture(BoundLayer):
-        async def asend(self, target: str, task: str, **kwargs: object) -> str:
-            headers = kwargs.get("headers")
-            seen.append(dict(headers) if isinstance(headers, dict) else {})
-            return await super().asend(target, task, **kwargs)
-
+    capture = _Spy()
     links = make_mock_mesh()
-    stack = StackAgentComm(layers=[links[0], Capture()])
+    stack = StackAgentComm(layers=[links[0], capture])
     parent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
     with bound_headers({"traceparent": parent, "baggage": "k=v", "tracestate": "vendor=1"}):
         assert (await stack.asend("b", "x")) == "ack:x"
-    got = seen[-1]
+    got = dict(capture.seen[-1].headers)
     assert got["baggage"] == "k=v"
     assert got["tracestate"] == "vendor=1"
     assert got["traceparent"].startswith("00-0af7651916cd43dd8448eb211c80319c-")
@@ -291,97 +272,54 @@ async def test_stack_send_merges_ambient_hop_headers_before_the_child_stamp() ->
 
 async def test_send_context_sender_comes_from_the_link() -> None:
     links = make_mock_mesh()
-    seen: list[SendContext | None] = []
-
-    class Capture(BoundLayer):
-        async def asend(self, target: str, task: str, **kwargs: object) -> str:
-            seen.append(kwargs.get("context"))  # type: ignore[arg-type]
-            return await super().asend(target, task, **kwargs)
-
-    stack = StackAgentComm(layers=[links[0], Capture()])
+    capture = _Spy()
+    stack = StackAgentComm(layers=[links[0], capture])
     fake = SendContext(headers={"k": "v"}, sender="evil", session="forged")
     assert (await stack.asend("b", "x", context=fake)) == "ack:x"
-    stamped = seen[-1]
-    assert stamped is not None
-    assert stamped.sender == "a"
-    assert stamped.session != "forged"
+    stamped = capture.seen[-1]
+    assert stamped.meta["sender"] == "a"
+    assert stamped.meta["session"] != "forged"
     assert stamped.headers["k"] == "v"
     with pytest.raises(FrozenInstanceError):
-        stamped.sender = "evil"  # type: ignore[misc]
+        stamped.payload = "evil"  # type: ignore[misc]
 
 
 async def test_local_link_stamps_sender() -> None:
-    seen: list[SendContext | None] = []
-
-    class Capture(BoundLayer):
-        async def asend(self, target: str, task: str, **kwargs: object) -> str:
-            seen.append(kwargs.get("context"))  # type: ignore[arg-type]
-            return await super().asend(target, task, **kwargs)
-
+    capture = _Spy()
     comm = LocalAgentComm(lambda *_: asyncio.sleep(0, "ok"), agent_id="alice", session="s1")
-    stack = StackAgentComm(layers=[comm, Capture()])
+    stack = StackAgentComm(layers=[comm, capture])
     fake = SendContext(headers={"k": "v"}, sender="evil", session="forged")
     assert (await stack.asend("b", "t", context=fake)) == "ok"
-    stamped = seen[-1]
-    assert stamped is not None
-    assert stamped.sender == "alice"
-    assert stamped.session == "s1"
+    stamped = capture.seen[-1]
+    assert stamped.meta["sender"] == "alice"
+    assert stamped.meta["session"] == "s1"
     assert stamped.headers["k"] == "v"
 
 
-async def test_trace_layer_keeps_headers_and_context_in_sync() -> None:
-    seen: list[tuple[object, object]] = []
-
-    class Spy(BoundLayer):
-        async def asend(self, target: str, task: str, **kwargs: object) -> str:
-            seen.append((kwargs.get("headers"), kwargs.get("context")))
-            return await super().asend(target, task, **kwargs)
-
+async def test_the_stack_stamps_a_traceparent_the_layers_above_the_link_see() -> None:
+    spy = _Spy()
     comm = LocalAgentComm(lambda *_: asyncio.sleep(0, "ok"), agent_id="alice")
-    stack = StackAgentComm(layers=[comm, Spy(), TraceContextLayer()])
+    stack = StackAgentComm(layers=[comm, spy])
     assert (await stack.asend("b", "t", headers={"k": "v"})) == "ok"
-    headers, ctx = seen[-1]
-    assert isinstance(headers, dict)
-    assert isinstance(ctx, SendContext)
-    assert headers["k"] == "v"
-    assert "traceparent" in headers
-    assert dict(ctx.headers) == headers
-    assert ctx.sender == "alice"
+    env = spy.seen[-1]
+    assert env.headers["k"] == "v"
+    assert "traceparent" in env.headers
+    assert env.meta["sender"] == "alice"
 
 
-async def test_explicit_headers_replace_context_headers() -> None:
-    seen: list[tuple[object, object]] = []
+async def test_a_layer_that_drops_a_header_drops_it_for_the_link() -> None:
+    class Redact(Layer):
+        async def asend(self, envelope: Envelope) -> str:
+            return await super().asend(envelope.with_(drop_headers=["baggage"]))
 
-    class Spy(BoundLayer):
-        async def asend(self, target: str, task: str, **kwargs: object) -> str:
-            seen.append((kwargs.get("headers"), kwargs.get("context")))
-            return await super().asend(target, task, **kwargs)
-
-    class Redact(BoundLayer):
-        async def asend(self, target: str, task: str, **kwargs: object) -> str:
-            incoming = dict(kwargs.get("headers") or {})
-            if not incoming and kwargs.get("context") is not None:
-                incoming = dict(kwargs["context"].headers)  # type: ignore[union-attr]
-            incoming.pop("baggage", None)
-            return await super().asend(
-                target,
-                task,
-                headers=incoming,
-                context=kwargs.get("context"),  # type: ignore[arg-type]
-            )
-
+    spy = _Spy()
     comm = LocalAgentComm(lambda *_: asyncio.sleep(0, "ok"), agent_id="alice")
-    stack = StackAgentComm(layers=[comm, Spy(), Redact()])
+    stack = StackAgentComm(layers=[comm, spy, Redact()])
     assert (await stack.asend("b", "t", headers={"k": "v", "baggage": "secret=1"})) == "ok"
-    headers, ctx = seen[-1]
-    assert isinstance(headers, dict)
-    assert isinstance(ctx, SendContext)
+    headers = spy.seen[-1].headers
     # the stack stamps a traceparent on every send; everything else is what the caller wrote
     assert {k: v for k, v in headers.items() if k != "traceparent"} == {"k": "v"}
-    assert dict(ctx.headers) == headers
     assert "traceparent" in headers
-    assert "baggage" not in headers
-    assert "baggage" not in ctx.headers
 
 
 def test_send_context_deepcopy_and_pickle() -> None:
@@ -401,13 +339,7 @@ def test_send_context_deepcopy_and_pickle() -> None:
 def test_stack_starts_every_layer_even_if_top_does_not_forward() -> None:
     links = make_mock_mesh()
 
-    class NoForward:
-        def bind(self, lower: object) -> None:
-            self.lower = lower
-
-        async def asend(self, *args: object, **kwargs: object) -> str:
-            return await self.lower.asend(*args, **kwargs)  # type: ignore[attr-defined]
-
+    class NoForward(Layer):
         def start(self) -> None:
             self.started = True
 
@@ -481,32 +413,9 @@ def test_a_stack_says_who_it_is_from_its_bottom_link_and_forwards_nothing_else()
     assert named._layers[0].link.extra()
 
 
-def test_a_bound_layer_sees_the_identity_of_the_link_below_and_nothing_else() -> None:
-    class Named:
-        plugin_id = "named"
-        endpoint = "http://127.0.0.1:1"
-        agent_id = "a"
-        fabric_id = 7
-        secret = "kept on the link"
-
-        async def asend(self, *args: object, **kwargs: object) -> str:
-            return "x"
-
-    decorator = BoundLayer()
-    StackAgentComm(layers=[Named(), decorator])
-    assert (decorator.plugin_id, decorator.endpoint, decorator.agent_id, decorator.fabric_id) == (
-        "named",
-        "http://127.0.0.1:1",
-        "a",
-        7,
-    )
-    with pytest.raises(AttributeError):
-        _ = decorator.secret
-
-
-def test_a_layer_needs_no_hook_to_be_a_layer_and_a_legacy_object_is_adapted_once() -> None:
+def test_a_layer_needs_no_hook_to_be_a_layer_and_a_link_is_adapted_once() -> None:
     from mas.library.standard.lib.stack import Layer
-    from mas.library.standard.lib.stack.legacy import LegacyLayer, LinkLayer, adapt_legacy
+    from mas.library.standard.lib.stack.link import LinkLayer, adapt_bottom
 
     class Plain(Layer):
         pass
@@ -516,50 +425,15 @@ def test_a_layer_needs_no_hook_to_be_a_layer_and_a_legacy_object_is_adapted_once
     assert (layer.plugin_id, layer.endpoint, layer.fabric_id, layer.agent_id) == ("", "", None, "")
     assert Plain.agent_name({}, "a") == "a" and Plain.shared_service({}) is None and Plain.LISTEN_REFUSAL == ""
     Plain.check_agent_id({}, "anything")
-    assert adapt_legacy(layer, bottom=False) is layer
+    assert adapt_bottom(layer) is layer
 
     class Link:
         async def asend(self, *args: object, **kwargs: object) -> str:
             return "x"
 
-    assert isinstance(adapt_legacy(Link(), bottom=True), LinkLayer)
-    assert isinstance(adapt_legacy(BoundLayer(), bottom=False), LegacyLayer)
-    with pytest.raises(ValueError, match="bind layer cannot sit at the bottom"):
-        adapt_legacy(BoundLayer(), bottom=True)
+    assert isinstance(adapt_bottom(Link()), LinkLayer)
     with pytest.raises(ValueError, match="must be a link with asend"):
-        adapt_legacy(object(), bottom=True)
-    with pytest.raises(ValueError, match="must bind to the layer below"):
-        adapt_legacy(Link(), bottom=False)
-
-
-async def test_bound_layer_forwards_and_asend_fallback() -> None:
-
-    class CapsOnly:
-        CAPABILITIES = capability_set(unicast=True)
-
-        async def asend(self, *args: object, **kwargs: object) -> str:
-            del args, kwargs
-            return "ok"
-
-        async def start(self) -> None:
-            self.started = True
-
-        async def stop(self) -> None:
-            self.stopped = True
-
-    layer = BoundLayer()
-    with pytest.raises(AgentCommError, match="unbound"):
-        _ = layer.agent_id
-    lower = CapsOnly()
-    layer.bind(lower)
-    with pytest.raises(AttributeError, match="agent_id"):
-        _ = layer.agent_id
-    assert layer.capabilities()["unicast"] is True
-    layer.start()
-    layer.stop()
-    assert not hasattr(lower, "started")
-    assert not hasattr(lower, "stopped")
-    assert await layer.asend("b", "x") == "ok"
+        adapt_bottom(object())
 
 
 def test_schema_matches_capability_flags() -> None:
@@ -628,7 +502,7 @@ def test_decorator_cannot_strip_flags() -> None:
 
     peers: dict[str, MockLink] = {}
     lower = Groupish("a", peers)
-    stack = StackAgentComm(layers=[lower, MockUnicastLink()])
+    stack = StackAgentComm(layers=[lower, Layer()])
     assert stack.capabilities()["group"] is True
     assert stack.capabilities()["unicast"] is True
 
@@ -658,14 +532,9 @@ def test_stack_honours_intents_of_the_bottom_link() -> None:
             del args, kwargs
             return "ok"
 
-    class Top:
-        HONOURED_SEND_INTENTS = frozenset({"task", "inform", "ask"})
-
-        def bind(self, lower: object) -> None:
-            self._lower = lower
-
-        async def asend(self, *args: object, **kwargs: object) -> str:
-            return await self._lower.asend(*args, **kwargs)
+    class Top(Layer):
+        def honoured_send_intents(self) -> frozenset[str]:
+            return frozenset({"task", "inform", "ask"})
 
     stack = StackAgentComm(layers=[Bottom(), Top()])
     assert stack.honoured_send_intents() == frozenset({"task"})
@@ -674,25 +543,27 @@ def test_stack_honours_intents_of_the_bottom_link() -> None:
 def test_stack_stops_top_first() -> None:
     order: list[str] = []
 
-    class Layer:
-        def __init__(self, name: str) -> None:
-            self.name = name
-            self.agent_id = name
+    class Bottom:
+        agent_id = "bottom"
 
         async def asend(self, *args: object, **kwargs: object) -> str:
             del args, kwargs
             return "ok"
 
-        def bind(self, lower: object) -> None:
-            self._lower = lower
-
         def start(self) -> None:
-            order.append(f"start:{self.name}")
+            order.append("start:bottom")
 
         def stop(self) -> None:
-            order.append(f"stop:{self.name}")
+            order.append("stop:bottom")
 
-    stack = StackAgentComm(layers=[Layer("bottom"), Layer("top")])
+    class Top(Layer):
+        def start(self) -> None:
+            order.append("start:top")
+
+        def stop(self) -> None:
+            order.append("stop:top")
+
+    stack = StackAgentComm(layers=[Bottom(), Top()])
     stack.start()
     stack.stop()
     assert order == ["start:bottom", "start:top", "stop:top", "stop:bottom"]
@@ -755,19 +626,8 @@ async def test_stack_takes_a_generic_layer_by_live_object() -> None:
         await stack.asend("b", "t")
 
 
-def test_an_adapted_link_or_decorator_starts_and_stops_once() -> None:
-    from mas.library.standard.lib.stack.legacy import LegacyLayer, LinkLayer
-
-    class Counted(BoundLayer):
-        def __init__(self) -> None:
-            super().__init__()
-            self.calls: list[str] = []
-
-        def start(self) -> None:
-            self.calls.append("start")
-
-        def stop(self) -> None:
-            self.calls.append("stop")
+def test_an_adapted_link_starts_and_stops_once() -> None:
+    from mas.library.standard.lib.stack.link import LinkLayer
 
     class Link:
         calls: list[str] = []
@@ -781,10 +641,10 @@ def test_an_adapted_link_or_decorator_starts_and_stops_once() -> None:
         def stop(self) -> None:
             self.calls.append("stop")
 
-    link, decorator = Link(), Counted()
-    for layer, calls in ((LinkLayer(link), link.calls), (LegacyLayer(decorator), decorator.calls)):
-        layer.start()
-        layer.start()
-        layer.stop()
-        layer.stop()
-        assert calls == ["start", "stop"]
+    link = Link()
+    layer = LinkLayer(link)
+    layer.start()
+    layer.start()
+    layer.stop()
+    layer.stop()
+    assert link.calls == ["start", "stop"]

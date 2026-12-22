@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from mas.runtime.engine.llm_request import model_entry_from_manifest
+from mas.library.standard.lib.llm.request import model_entry_from_manifest
 from mas.runtime.spec.model_ref import primary_model_binding
 
 logger = logging.getLogger(__name__)
@@ -36,10 +36,10 @@ def resolve_sampling_param(manifest: dict | None, key: str, default: float, *, m
     if key in llm:
         warn_llm_spec_fallback(key)
         return float(llm[key])
-    from mas.runtime.engine.llm_model_catalog import default_model_catalog
+    from mas.runtime.contracts.model_catalog import current_catalog
 
     name = model or (entry or {}).get("model")
-    info = default_model_catalog().get(str(name) if name else None)
+    info = current_catalog().info(str(name) if name else None)
     if info is not None and key in info.defaults:
         return float(info.defaults[key])
     return default

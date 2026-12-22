@@ -44,17 +44,16 @@ import uuid
 from dataclasses import MISSING, replace
 from dataclasses import fields as dc_fields
 
-import pytest
-from mas.runtime.boundary.context.working_memory import WorkingMemoryStore
-from mas.runtime.boundary.gov.plugin import GovernancePluginChain
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.library.standard.lib.context.working_memory_store import WorkingMemoryStore
+from mas.runtime.driver.simulated import SimulatedEngine
+from mas.runtime.edge.gov_chain import GovernancePluginChain
+from mas.runtime.edge.state_serialize import q_product_from_dict, q_product_to_dict
 from mas.runtime.kernel.coupling import GovDecision  # noqa: F401  (re-exported for pattern authors' doubles)
 from mas.runtime.kernel.state import DpState, LifecycleState, QProduct, RunLedger
-from mas.runtime.kernel.state_serialize import q_product_from_dict, q_product_to_dict
 from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin
 from mas.runtime.machines.gov import gov_first_hold_id
 from mas.runtime.schema.egress import InvokeEngineIo, NoOp, RequestCtxAssembly
-from mas.runtime.schema.governance import GovIngressProfile
+from mas.runtime.schema.governance import GovernanceAction
 from mas.runtime.schema.hitl import HitlResolveChoice
 from mas.runtime.schema.ingress import (
     CtxAssemblyComplete,
@@ -66,7 +65,7 @@ from mas.runtime.schema.ingress import (
     UserInputReceived,
 )
 from mas.testkit.contracts import dp_model
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 from mas.testkit.contracts.design_pattern_world import (
     CEILING,
     HOSTILE,
@@ -82,8 +81,10 @@ from mas.testkit.contracts.design_pattern_world import (
     clear_steer,
     fresh_plugin,
     instance,
+    on_error,
     ops,
 )
+from mas.testkit.contracts.pattern_seam import around
 
 # What a pattern must never write: the kernel owns the lifecycle, governance, human holds and the wait table.
 KERNEL_FIELDS = (
@@ -204,11 +205,11 @@ def _user_modules(cls: type):
 # ---- the invariants ------------------------------------------------------------------------------------------------
 
 
-@invariant("DP-01", "A pattern has a plugin id and a handle_event, and steer modes within after/preempt/replace.")
+@invariant("DP-01", "A pattern has a plugin id and a decide, and steer modes within after/preempt/replace.")
 def _shape(s: Subject) -> None:
     p = s.make()
     assert isinstance(getattr(p, "plugin_id", None), str) and p.plugin_id, "plugin_id must be a non-empty string"
-    assert callable(getattr(p, "handle_event", None)), "handle_event is missing"
+    assert callable(getattr(p, "decide", None)), "decide is missing"
     modes = getattr(p, "STEER_MODES", DesignPatternPlugin.STEER_MODES)
     assert set(modes) <= DesignPatternPlugin.STEER_MODES, f"STEER_MODES has unknown modes: {set(modes)}"
 
@@ -227,24 +228,18 @@ def _live(s: Subject) -> None:
 def _legal_returns(s: Subject) -> None:
     bad: list[str] = []
 
-    def make():
-        p = s.make()
-        real = p.handle_event
+    def handle(real, plugin, q, run, event, config):
+        out = real(plugin, q, run, event, config)
+        if not isinstance(q.dp, DpState):
+            bad.append(f"after {type(event).__name__} dp is {q.dp!r}")
+        elif (q.dp == DpState.EGRESS_PENDING) != (q.scheduled_egress != "NONE"):
+            bad.append(f"after {type(event).__name__} dp={q.dp.value} with scheduled egress {q.scheduled_egress!r}")
+        return out
 
-        def handle(q, run, event, **k):
-            out = real(q, run, event, **k)
-            if not isinstance(q.dp, DpState):
-                bad.append(f"after {type(event).__name__} dp is {q.dp!r}")
-            elif (q.dp == DpState.EGRESS_PENDING) != (q.scheduled_egress != "NONE"):
-                bad.append(f"after {type(event).__name__} dp={q.dp.value} with scheduled egress {q.scheduled_egress!r}")
-            return out
-
-        p.handle_event = handle
-        return p
-
-    for scenario in SCENARIOS.values():
-        for _ in scenario(replace(s, make=make)):
-            pass
+    with around(handle=handle):
+        for scenario in SCENARIOS.values():
+            for _ in scenario(s):
+                pass
     assert bad == [], str(sorted(set(bad)))
 
 
@@ -904,7 +899,7 @@ def _steer_modes(s: Subject) -> None:
 def _ended_turn_runs(s: Subject, fail_at: int = 0):
     """Turn one, in which the model's call number ``fail_at`` fails (none when 0): the kernel ends the turn."""
     eng = Engine(fail_at=fail_at)
-    inst = instance(s, engine=eng, gov_ingress_profile=GovIngressProfile.BLOCK_ON_ERROR)
+    inst = instance(s, engine=eng, ingress_governance_plugins=on_error(GovernanceAction.BLOCK))
     inst.run_user_text("one")
     return inst, eng
 
@@ -1289,8 +1284,8 @@ def _protocol_role(s: Subject) -> None:
     "declare is refused with a typed error and one api_refused event, the step is undone, and no state moves.",
 )
 def _asks_only_what_it_declared(s: Subject) -> None:
-    from mas.runtime.boundary import apis
-    from mas.runtime.boundary.pattern_gate import DOORS, PatternGate, pattern_declared
+    from mas.runtime.contracts import apis
+    from mas.runtime.edge.pattern_gate import DOORS, PatternGate, pattern_declared
     from mas.testkit.contracts.base import probe_undeclared
 
     cls = type(s.make())
@@ -1341,9 +1336,8 @@ def _asks_only_what_it_declared(s: Subject) -> None:
 # ---- running the checks --------------------------------------------------------------------------------------------
 
 
-def run_invariants(subject: Subject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    """Run each invariant on its own: ``(id, statement, verdict, detail)``, verdict ok, skip, fail or error."""
-    return run_all(INVARIANTS, subject, only, Applies("design_pattern", declared(subject)))
+KIT = Kit(INVARIANTS, "design_pattern", declared)
+run_invariants = KIT.run
 
 
 def export_traces(subject: Subject) -> list[dict]:
@@ -1358,8 +1352,10 @@ def export_traces(subject: Subject) -> list[dict]:
     return runs
 
 
-class DesignPatternConformance:
+class DesignPatternConformance(Conformance):
     """Pytest mixin: subclass it, set ``pattern_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     pattern_class: type | None = None
     pattern_name: str | None = None
@@ -1394,17 +1390,6 @@ class DesignPatternConformance:
             max_rounds=self.max_rounds,
             first_reply=self.first_reply,
         )
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("design_pattern", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
 
 
 # ---- the registered patterns: the roster and params each one needs to run -------------------------------------------

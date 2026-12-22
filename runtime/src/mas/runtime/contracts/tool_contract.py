@@ -233,32 +233,6 @@ def overlay_tool_advertise(runtime_spec: Dict[str, Any], yaml_contract: Optional
     return merged
 
 
-def is_tool_event_stream(value: Any) -> bool:
-    """Return True when *value* is a generator-like stream of events."""
-    if isinstance(value, (str, bytes, dict, ToolEvent, ToolResultEnvelope)):
-        return False
-    return inspect.isgenerator(value) or inspect.isasyncgen(value)
-
-
-def coerce_tool_event(value: Any, sequence: Optional[int] = None) -> ToolEvent:
-    """Normalize arbitrary event payloads to ``ToolEvent``."""
-    if isinstance(value, ToolEvent):
-        event = value
-    elif isinstance(value, dict) and "name" in value:
-        event = ToolEvent(
-            name=str(value.get("name", "event")),
-            payload=value.get("payload"),
-            sequence=value.get("sequence"),
-            timestamp=value.get("timestamp"),
-            metadata=dict(value.get("metadata") or {}),
-        )
-    else:
-        event = ToolEvent(name="event", payload=value)
-    if event.sequence is None and sequence is not None:
-        event.sequence = sequence
-    return event
-
-
 # ---------------------------------------------------------------------------
 # Argument coercion helpers (used by ToolContract.call_tool)
 # ---------------------------------------------------------------------------
@@ -311,7 +285,7 @@ class ToolContract(CapabilityContract):
     contract_id = "tool"
     #: True only for a tool that reads or changes session state (skills). It gets
     #: the live ctx and runs inline in the kernel. Every other tool gets a frozen
-    #: ``ToolCallContext`` and may run anywhere. See ``mas.runtime.engine.tool_workers``.
+    #: ``ToolCallContext`` and may run anywhere. See ``mas.runtime.driver.placement``.
     kernel_state = False
     """Base interface for tool execution using hooks.
 
@@ -537,57 +511,6 @@ class ToolContract(CapabilityContract):
         except (NotImplementedError, AttributeError):
             params = {}
         return [self._advertise_entry(name, desc, params)]
-
-    def to_tool_spec(self) -> Dict[str, Any]:
-        """Return the tool-server-compatible tool spec dict.
-
-        Convenience wrapper around ``list_tools()[0]``. Required keys are
-        ``name``, ``description``, ``inputSchema``. Optional advertise fields
-        are copied when present.
-        """
-        tools = self.list_tools()
-        if not tools:
-            raise ValueError(f"{self.__class__.__name__}.list_tools() returned empty list")
-        t = tools[0]
-        spec: Dict[str, Any] = {
-            "name": t.get("name", ""),
-            "description": t.get("description", ""),
-            "inputSchema": t.get("parameters", {}),
-        }
-        for src, dest in (
-            ("title", "title"),
-            ("output_schema", "outputSchema"),
-            ("annotations", "annotations"),
-            ("icons", "icons"),
-            ("task_support", "task_support"),
-            ("meta", "_meta"),
-            ("idempotent", "idempotent"),
-            ("read_only", "read_only"),
-            ("destructive", "destructive"),
-            ("open_world", "open_world"),
-            ("timeout_seconds", "timeout_seconds"),
-        ):
-            if src in t:
-                spec[dest] = t[src]
-        return spec
-
-    def get_execution_mode(self, tool_name: Optional[str] = None) -> str:
-        """Return the declared execution mode for a tool when available."""
-        specs = self.list_tools()
-        if tool_name is not None:
-            for spec in specs:
-                if spec.get("name") == tool_name:
-                    return str(spec.get("execution_mode") or "sync")
-        return "sync"
-
-    def get_result_mode(self, tool_name: Optional[str] = None) -> str:
-        """Return the declared result mode for a tool when available."""
-        specs = self.list_tools()
-        if tool_name is not None:
-            for spec in specs:
-                if spec.get("name") == tool_name:
-                    return str(spec.get("result_mode") or "inline")
-        return "inline"
 
     # Hook Implementations for Runtime Integration
 

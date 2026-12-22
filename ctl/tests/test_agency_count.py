@@ -308,7 +308,7 @@ def test_count_three_runs_three_distinct_agents(folder: Path) -> None:
     from mas.ctl.executor.mas_session import materialize_mas_compose
     from mas.ctl.session.engine_factory import EngineSelection
     from mas.ctl.session.exposure import make_runtime_handler
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.simulated import SimulatedEngine
 
     def _selection(*_args, **_kwargs) -> EngineSelection:
         engine = SimulatedEngine(llm_next_step=lambda _cid: "STOP", stop_text="done")
@@ -324,7 +324,7 @@ def test_count_three_runs_three_distinct_agents(folder: Path) -> None:
         instances = materialized.materialized.instances
 
         from mas.ctl.manifest.mas_agent_merge import enrich_entry_agent_for_delegation
-        from mas.runtime.boundary.delegation.policy import communication_peers
+        from mas.runtime.contracts.delegation import communication_peers
 
         assert agency_ids(result.mas_config) == ["moderator", *copies]
         assert workflow_peers(result.mas_config, "moderator") == list(copies)
@@ -453,7 +453,7 @@ def test_count_op_through_compose_rewrites_peers(folder: Path) -> None:
 
     from mas.ctl.compose.runner import ComposeRequest, compose_run
     from mas.ctl.session.engine_factory import EngineSelection
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.simulated import SimulatedEngine
 
     def _selection(*_args, **_kwargs) -> EngineSelection:
         engine = SimulatedEngine(llm_next_step=lambda _cid: "STOP", stop_text="done")
@@ -481,7 +481,7 @@ def test_inline_count_compose_ids_match_workflow(folder: Path) -> None:
 
     from mas.ctl.compose.runner import ComposeRequest, compose_run
     from mas.ctl.session.engine_factory import EngineSelection
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.simulated import SimulatedEngine
 
     def _selection(*_args, **_kwargs) -> EngineSelection:
         engine = SimulatedEngine(llm_next_step=lambda _cid: "STOP", stop_text="done")

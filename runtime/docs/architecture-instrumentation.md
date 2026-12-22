@@ -42,10 +42,10 @@ ship in this repository.
 ## 3. Tools
 
 Tools are `ToolContract` implementations behind a `kind: Tool` manifest, or remote tool servers bound
-through an infra `ToolServerRegistry` (for example `--connect tool=mcp://host:port/mcp#name` on `mas-ctl`). Both
+through an infra `ToolServerRegistry` (for example `--connect tool=<scheme>://host:port/path#name` on `mas-ctl`). Both
 paths are governed identically: every tool call is an egress that passes the governance chain, and its result
 is an ingress that is validated and recorded. See [dev/schemas/tool-definition.md](dev/schemas/tool-definition.md),
-[docs/manifests/infra.md](../../docs/manifests/infra.md) and Tutorial 4 (MCP tools).
+[docs/manifests/infra.md](../../docs/manifests/infra.md) and Tutorial 4 (remote tools).
 
 ## 4. Observability
 
@@ -67,6 +67,6 @@ and [mealy-machines-guide.md](mealy-machines-guide.md).
 | Choice | Rationale |
 |--------|-----------|
 | Kernel owns the loop | Governance and observability cannot be bypassed by a framework |
-| Engine boundary | LLM providers, tool servers and framework code sit behind one interface |
+| One call interface | LLM providers, tool servers and framework code sit behind one interface |
 | Explicit Mealy machine | Replayable decisions, checkpoints, trace validation |
 | Native events first, OTel by conversion | One authoritative record; OTel is a view of it |

@@ -10,7 +10,7 @@ def test_capture_kernel_is_isolated_from_later_mutation() -> None:
     kernel = RuntimeKernel()
     cow = capture_kernel(kernel)
     kernel.q.ctrl = LifecycleState.STOPPED
-    kernel.q.cot_pass = 9
+    kernel.q.assign("cot_pass", 9)
     assert cow.q.ctrl == LifecycleState.RUNNING
     assert cow.q.cot_pass == 0
 

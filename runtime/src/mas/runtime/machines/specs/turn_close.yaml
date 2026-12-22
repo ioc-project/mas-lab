@@ -1,0 +1,75 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# ``end``: a turn already settled (a resumed turn that ended) makes no call; one that ended by itself, answers its
+# caller, or failed after an error call makes none; any other asks its turn end plugin for the default call (``make``).
+# ``route``: a call the user's turn answers anyway is dropped; a call is made when there is one to make; a failure no
+# call carries is raised again; else the turn is done.
+schema: machine/v1
+name: turn_close
+doc: "What closes a finished turn: skip a settled one, make the default call, or raise the failure."
+external:
+  "the finished turn": [end, route, see_settled_no, see_settled_yes, see_outcome_reply, see_outcome_send, see_outcome_no_send, see_outcome_error, see_delegated_no, see_delegated_yes, see_after_error_no, see_after_error_yes, see_failure_no, see_failure_yes, see_made_no, see_made_yes, see_answered_no, see_answered_yes, see_has_call_no, see_has_call_yes]
+brought_by: [receive_api]
+vars:
+  settled: {domain: ["no", "yes"], init: "no"}
+  outcome: {domain: ["reply", "send", "no_send", "error"], init: "no_send"}
+  delegated: {domain: ["no", "yes"], init: "no"}
+  after_error: {domain: ["no", "yes"], init: "no"}
+  failure: {domain: ["no", "yes"], init: "no"}
+  made: {domain: ["no", "yes"], init: "no"}
+  answered: {domain: ["no", "yes"], init: "no"}
+  has_call: {domain: ["no", "yes"], init: "no"}
+observe: ["settled"]
+inputs:
+  end: {doc: "the turn is over: does it make the default call?"}
+  route: {doc: "the plugin answered: what is done with the call"}
+  see_settled_no: {doc: "the turn id was already settled: no"}
+  see_settled_yes: {doc: "the turn id was already settled: yes"}
+  see_outcome_reply: {doc: "how the turn ended: reply"}
+  see_outcome_send: {doc: "how the turn ended: send"}
+  see_outcome_no_send: {doc: "how the turn ended: no_send"}
+  see_outcome_error: {doc: "how the turn ended: error"}
+  see_delegated_no: {doc: "the turn answers its caller: no"}
+  see_delegated_yes: {doc: "the turn answers its caller: yes"}
+  see_after_error_no: {doc: "an error call started the turn: no"}
+  see_after_error_yes: {doc: "an error call started the turn: yes"}
+  see_failure_no: {doc: "a failure stands: no"}
+  see_failure_yes: {doc: "a failure stands: yes"}
+  see_made_no: {doc: "the plugin named a call: no"}
+  see_made_yes: {doc: "the plugin named a call: yes"}
+  see_answered_no: {doc: "the user's turn is answered by the call anyway: no"}
+  see_answered_yes: {doc: "the user's turn is answered by the call anyway: yes"}
+  see_has_call_no: {doc: "the agent has a send tool to make it with: no"}
+  see_has_call_yes: {doc: "the agent has a send tool to make it with: yes"}
+rules:
+  - {input: "end", guard: "settled == 'yes'", out: "'skip'"}
+  - {input: "end", guard: "settled == 'no' and (outcome == 'reply' or outcome == 'send' or delegated == 'yes' or (failure == 'yes' and after_error == 'yes'))", out: "'nocall'"}
+  - {input: "end", guard: "settled == 'no' and not (outcome == 'reply' or outcome == 'send' or delegated == 'yes' or (failure == 'yes' and after_error == 'yes'))", out: "'make'"}
+  - {input: "route", guard: "made == 'yes' and answered == 'yes' and failure == 'no'", out: "'answered'"}
+  - {input: "route", guard: "made == 'yes' and answered == 'yes' and failure == 'yes'", out: "'answered_raise'"}
+  - {input: "route", guard: "made == 'yes' and answered == 'no' and has_call == 'yes'", out: "'call'"}
+  - {input: "route", guard: "(made == 'no' or (answered == 'no' and has_call == 'no')) and failure == 'yes'", out: "'raise'"}
+  - {input: "route", guard: "(made == 'no' or (answered == 'no' and has_call == 'no')) and failure == 'no'", out: "'done'"}
+  - {input: "see_settled_no", set: {settled: "'no'"}, out: "'noted'"}
+  - {input: "see_settled_yes", set: {settled: "'yes'"}, out: "'noted'"}
+  - {input: "see_outcome_reply", set: {outcome: "'reply'"}, out: "'noted'"}
+  - {input: "see_outcome_send", set: {outcome: "'send'"}, out: "'noted'"}
+  - {input: "see_outcome_no_send", set: {outcome: "'no_send'"}, out: "'noted'"}
+  - {input: "see_outcome_error", set: {outcome: "'error'"}, out: "'noted'"}
+  - {input: "see_delegated_no", set: {delegated: "'no'"}, out: "'noted'"}
+  - {input: "see_delegated_yes", set: {delegated: "'yes'"}, out: "'noted'"}
+  - {input: "see_after_error_no", set: {after_error: "'no'"}, out: "'noted'"}
+  - {input: "see_after_error_yes", set: {after_error: "'yes'"}, out: "'noted'"}
+  - {input: "see_failure_no", set: {failure: "'no'"}, out: "'noted'"}
+  - {input: "see_failure_yes", set: {failure: "'yes'"}, out: "'noted'"}
+  - {input: "see_made_no", set: {made: "'no'"}, out: "'noted'"}
+  - {input: "see_made_yes", set: {made: "'yes'"}, out: "'noted'"}
+  - {input: "see_answered_no", set: {answered: "'no'"}, out: "'noted'"}
+  - {input: "see_answered_yes", set: {answered: "'yes'"}, out: "'noted'"}
+  - {input: "see_has_call_no", set: {has_call: "'no'"}, out: "'noted'"}
+  - {input: "see_has_call_yes", set: {has_call: "'yes'"}, out: "'noted'"}
+properties:
+  a_settled_turn_makes_no_call: {kind: transition, expr: "out == 'skip'", when: "input == 'end' and settled == 'yes'", doc: "a resumed turn that already ended sends nothing again"}
+  a_turn_that_ended_itself_makes_no_call: {kind: transition, expr: "out == 'nocall'", when: "input == 'end' and settled == 'no' and (outcome == 'reply' or outcome == 'send')", doc: "a termination was sent: the default call would be a second end"}
+  a_failure_no_call_carries_is_raised: {kind: transition, expr: "out == 'raise' or out == 'answered_raise' or out == 'call'", when: "input == 'route' and failure == 'yes' and made == 'yes' and has_call == 'yes'", doc: "a failure goes in the call or up, never lost"}
+  a_failure_is_never_lost: {kind: transition, expr: "out != 'done' and out != 'answered'", when: "input == 'route' and failure == 'yes'", doc: "with a failure the turn is neither done nor answered quietly"}

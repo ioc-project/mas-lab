@@ -44,16 +44,6 @@ RUNTIME_PREFIXES = (
 PIPELINE_PREFIXES = ("custom.", "series.", "artifact.", "metric.", "metrics.")
 
 
-def artefact_owner(topic: str) -> str:
-    name = str(topic or "")
-    parts = name.split(".")
-    if name.startswith(("custom.", "series.", "artifact.")) and len(parts) >= 2:
-        return ".".join(parts[:2])
-    if name.startswith("metric"):
-        return "metric"
-    return name or "pipeline"
-
-
 def artefact_filename(owner: str) -> str:
     safe = "".join(ch if ch.isalnum() or ch in ".-" else "." for ch in owner).strip(".")
     return f"pipeline/{safe or 'pipeline'}.jsonl"
@@ -124,7 +114,11 @@ def _stamp_rows(rows: list[dict[str, Any]], *, tree: str) -> list[dict[str, Any]
     for row in rows:
         item = dict(row)
         topic = str(item.get("topic") or "")
-        link = link_for_topic(topic, item.get("ref") if isinstance(item.get("ref"), dict) else {}, complete=item.get("complete") if isinstance(item.get("complete"), bool) else None)
+        link = link_for_topic(
+            topic,
+            item.get("ref") if isinstance(item.get("ref"), dict) else {},
+            complete=item.get("complete") if isinstance(item.get("complete"), bool) else None,
+        )
         owner = link.name if tree == "pipeline" else "events"
         item.setdefault("artefact", owner)
         item.setdefault("stream", link.stream)
@@ -156,7 +150,9 @@ def write_ui_trace(dest: Path, envelopes: list[dict[str, Any]], *, extra: dict[s
     runtime_digest = envelopes_digest(runtime)
     extra_doc = dict(extra or {})
     ref = extra_doc.get("ref") if isinstance(extra_doc.get("ref"), dict) else {}
-    runtime_link = link_for("events", ref, tree="runtime", digest=runtime_digest, complete=shard_is_complete(runtime, tree="runtime"))
+    runtime_link = link_for(
+        "events", ref, tree="runtime", digest=runtime_digest, complete=shard_is_complete(runtime, tree="runtime")
+    )
     _write_jsonl(dest / "runtime.jsonl", runtime)
     files.append(
         {

@@ -272,7 +272,7 @@ def _row_layers(name: str, rows: dict[str, Any], where: str) -> list[dict[str, A
         capability = sorted(application_endpoint_usage(row))
     except ValueError as exc:
         raise BindError(f"Application {name!r}: {exc}") from None
-    params = {key: value for key, value in row.items() if key not in {"protocol", "usage", "expose"}}
+    params = {key: value for key, value in row.items() if key not in {"protocol", "usage"}}
     bottom_first = list(reversed(parts))
     names = [bottom_first[0], *(_above_name(part) for part in bottom_first[1:])]
     owned: dict[str, dict[str, Any]] = {}

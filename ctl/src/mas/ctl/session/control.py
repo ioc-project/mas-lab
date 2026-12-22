@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Literal
 
-from mas.runtime.boundary.control.contract import (
+from mas.runtime.contracts.control import (
     ContextUsageView,
     ControlCapability,
     ControlDenied,
@@ -24,12 +24,13 @@ from mas.runtime.boundary.control.contract import (
     SessionPaused,
     SessionSnapshotView,
 )
-from mas.runtime.boundary.control.effects import EFFECTS, allowed
-from mas.runtime.engine.llm_output_limits import estimate_model_cost_usd
+from mas.runtime.contracts.model_catalog import estimate_model_cost_usd
 from mas.runtime.schema.observability import ObsEventKind
 from mas.runtime.session import SessionStatus
+from mas.runtime.session.rules import status_step, steer_route
 from mas.runtime.session.snapshot import SnapshotRef, SnapshotTree
 from mas.runtime.session.spec_revision import LAYER_STATE_KEY
+from mas.runtime.spec.effects import EFFECTS, allowed
 
 
 class SessionControl:
@@ -125,20 +126,13 @@ class SessionControl:
             record_session("control", **payload)
 
     def _ensure_stopped(self, session: Any, session_id: str, *, auto_stop: bool, method: str) -> None:
-        if session.status is SessionStatus.PAUSED:
-            return
-        if auto_stop:
+        verdict = status_step(session.status, "stopped_auto" if auto_stop else "stopped")[1]
+        if verdict == "pause":
             session.pause(reason=f"{method} auto-stop")
             self._trace("pause", session_id, kind="session_paused", reason=f"{method} auto-stop")
-            return
-        self._trace(
-            method,
-            session_id,
-            kind="control_denied",
-            denied=True,
-            reason="not stopped",
-        )
-        raise SessionNotStopped(session_id, method=method)
+        elif verdict == "deny":
+            self._trace(method, session_id, kind="control_denied", denied=True, reason="not stopped")
+            raise SessionNotStopped(session_id, method=method)
 
     def pause(self, session_id: str, *, reason: str) -> None:
         session = self._require("pause", session_id)
@@ -224,126 +218,43 @@ class SessionControl:
         who = self.capability.actor
         source = self.capability.surface
         queue_at = self._peer_queue_at(at)
-        if when == "after":
-            self._enqueue(
-                session_id,
-                text=text,
-                source=source,
-                action="turn",
-                at=queue_at,
-                actor=who,
-            )
-            self._trace(
-                "steer",
-                session_id,
-                kind="steer_after",
-                payload={"text": text, "at": queue_at, "source": source, "sender": who},
-            )
-            return
-        if session.status is SessionStatus.PAUSED:
-            self._trace(
-                "steer",
-                session_id,
-                kind="control_denied",
-                denied=True,
-                reason="paused",
-            )
-            raise SessionPaused(session_id, reason=session.pause_reason or "paused")
-        from mas.runtime.engine.inflight_llm import has_inflight, request_preempt, request_replace
+        from mas.runtime.driver.inflight import has_inflight, request_preempt, request_replace
 
-        busy = has_inflight(session_id) or bool(getattr(session.controller, "inflight", False))
-        if source == "peer" and not busy:
-            action: Literal["turn", "steer"] = "steer" if when == "preempt" else "turn"
-            self._enqueue(
-                session_id,
-                text=text,
-                source=source,
-                action=action,
-                at="tail",
-                actor=who,
-            )
-            self._trace(
-                "steer",
-                session_id,
-                kind="steer_after",
-                payload={
-                    "text": text,
-                    "at": "tail",
-                    "why": "idle",
-                    "source": source,
-                    "sender": who,
-                    "mode": when,
-                },
-            )
-            return
-        if when == "replace":
-            if has_inflight(session_id):
-                request_replace(session_id, text, source=source, sender=who)
-                self._trace(
-                    "steer",
-                    session_id,
-                    kind="steer_replaced",
-                    payload={"text": text, "source": source, "sender": who},
-                )
-                return
-            if bool(getattr(session.controller, "inflight", False)):
-                placed = self._peer_queue_at("head")
-                self._enqueue(
-                    session_id,
-                    text=text,
-                    source=source,
-                    action="turn",
-                    at=placed,
-                    actor=who,
-                )
-                self._trace(
-                    "steer",
-                    session_id,
-                    kind="steer_after",
-                    payload={"text": text, "at": placed, "why": "no_llm", "source": source},
-                )
-                return
-            session.controller.run_turn(text, auto_hitl=False)
-            self._trace(
-                "steer",
-                session_id,
-                kind="steer_replaced",
-                payload={"text": text, "source": source, "sender": who},
-            )
-            return
-        if has_inflight(session_id):
-            request_preempt(session_id, text, source=source, sender=who)
-            self._trace(
-                "steer",
-                session_id,
-                kind="steer_preempted",
-                payload={"text": text, "source": source, "sender": who},
-            )
-            return
-        if bool(getattr(session.controller, "inflight", False)):
-            placed = self._peer_queue_at("head")
-            self._enqueue(
-                session_id,
-                text=text,
-                source=source,
-                action="steer",
-                at=placed,
-                actor=who,
-            )
-            self._trace(
-                "steer",
-                session_id,
-                kind="steer_after",
-                payload={"text": text, "at": placed, "why": "no_llm", "source": source},
-            )
-            return
-        session.controller.run_turn(f"/steer {text}", auto_hitl=False)
-        self._trace(
-            "steer",
-            session_id,
-            kind="steer_injected",
-            payload={"text": text, "source": source, "sender": who},
+        llm = has_inflight(session_id)
+        ctrl = bool(getattr(session.controller, "inflight", False))
+        route = steer_route(
+            when, paused=session.status is SessionStatus.PAUSED, peer=source == "peer", llm=llm, turn=ctrl
         )
+        sent = {"text": text, "source": source, "sender": who}
+        if route == "deny_paused":
+            self._trace("steer", session_id, kind="control_denied", denied=True, reason="paused")
+            raise SessionPaused(session_id, reason=session.pause_reason or "paused")
+        if route == "queue_after":
+            self._enqueue(session_id, text=text, source=source, action="turn", at=queue_at, actor=who)
+            self._trace("steer", session_id, kind="steer_after", payload={"text": text, "at": queue_at, **sent})
+        elif route == "queue_idle":
+            action: Literal["turn", "steer"] = "steer" if when == "preempt" else "turn"
+            self._enqueue(session_id, text=text, source=source, action=action, at="tail", actor=who)
+            payload = {**sent, "text": text, "at": "tail", "why": "idle", "mode": when}
+            self._trace("steer", session_id, kind="steer_after", payload=payload)
+        elif route == "queue_no_llm":
+            placed = self._peer_queue_at("head")
+            action = "turn" if when == "replace" else "steer"
+            self._enqueue(session_id, text=text, source=source, action=action, at=placed, actor=who)
+            payload = {"text": text, "at": placed, "why": "no_llm", "source": source}
+            self._trace("steer", session_id, kind="steer_after", payload=payload)
+        elif route in {"replace_llm", "run_replace"}:
+            if route == "replace_llm":
+                request_replace(session_id, text, source=source, sender=who)
+            else:
+                session.controller.run_turn(text, auto_hitl=False)
+            self._trace("steer", session_id, kind="steer_replaced", payload=sent)
+        elif route == "preempt_llm":
+            request_preempt(session_id, text, source=source, sender=who)
+            self._trace("steer", session_id, kind="steer_preempted", payload=sent)
+        else:  # inject: no model call to stop and no turn in flight, so the text runs now as a steer
+            session.controller.run_turn(f"/steer {text}", auto_hitl=False)
+            self._trace("steer", session_id, kind="steer_injected", payload=sent)
 
     def discard_last(self, session_id: str) -> str:
         session = self._require("discard_last", session_id)
@@ -783,7 +694,7 @@ class SessionControl:
     def cancel_inflight(self, session_id: str) -> bool:
         """Cancel the in-flight LLM ``ainvoke``. Tools stay soft-interrupt only."""
         self._require("cancel_inflight", session_id)
-        from mas.runtime.engine.inflight_llm import cancel as cancel_llm
+        from mas.runtime.driver.inflight import cancel as cancel_llm
 
         cancelled = cancel_llm(session_id)
         self._trace(
@@ -865,12 +776,12 @@ class SessionControl:
             session.manifest_ref = ManifestRef.from_content(manifest)
             ctx = getattr(getattr(session.instance, "driver", None), "ctx", None)
             if ctx is not None:
-                from mas.runtime.engine.tools import is_spawn_subagent_enabled, spawn_subagent_params
+                from mas.runtime.system_plugins.grants import is_spawn_subagent_enabled, spawn_subagent_params
 
                 spec = manifest.get("spec") if isinstance(manifest.get("spec"), dict) else {}
-                ctx.current_spec = spec
-                ctx.allow_subagent_spawning = is_spawn_subagent_enabled(spec)
-                ctx.subagent_templates = list((spawn_subagent_params(spec) or {}).get("templates") or [])
+                ctx.handles.current_spec = spec
+                ctx.handles.allow_subagent_spawning = is_spawn_subagent_enabled(spec)
+                ctx.handles.subagent_templates = list((spawn_subagent_params(spec) or {}).get("templates") or [])
             if log.latest(session_id).revision == head.revision:
                 return rev
 

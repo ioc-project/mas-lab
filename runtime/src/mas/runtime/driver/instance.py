@@ -4,18 +4,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryConfig
-from mas.runtime.boundary.coordination.chokepoint import ChokepointCoordinator
-from mas.runtime.boundary.obs.operator import ObservabilityOperator
+from mas.runtime.contracts.context_host import WorkingMemoryConfig, new_context_host
 from mas.runtime.contracts.tool_semantics import existing_attr
+from mas.runtime.driver.coordination import ChokepointCoordinator
 from mas.runtime.driver.driver import DriverTrace, KernelDriver
-from mas.runtime.driver.mocks import AutoCtxAssembler
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.obs_tap import ObservabilityOperator
+from mas.runtime.driver.simulated import SimulatedEngine
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.layers.lifecycle import Lifecycle
@@ -28,8 +27,8 @@ from mas.runtime.schema.ingress import (
 )
 
 if TYPE_CHECKING:
-    from mas.runtime.boundary.obs.binding import ObservabilityBinding
-    from mas.runtime.boundary.obs.plugins import ObsPluginSet
+    from mas.runtime.driver.obs_sinks import ObsPluginSet
+    from mas.runtime.spec.obs import ObservabilityBinding
 
 
 @dataclass
@@ -47,8 +46,8 @@ class RuntimeInstance(Lifecycle):
     # history for free across turns. See WorkingMemoryConfig.
     working_memory: WorkingMemoryConfig = field(default_factory=WorkingMemoryConfig)
     # Builds a new, idle instance of this agent: its own kernel, context, engine
-    # and observability. A host that serves several conversations (A2A
-    # ``contextId``) opens one per conversation, so no two share an engine.
+    # and observability. A host that serves several conversations (a peer
+    # protocol's context id) opens one per conversation, so no two share an engine.
     # None means the instance cannot be rebuilt (an injected engine, a test).
     conversation_factory: Callable[[], RuntimeInstance] | None = field(default=None, repr=False)
     # Releases what building a conversation opened (comm chains). Set by whoever
@@ -69,6 +68,28 @@ class RuntimeInstance(Lifecycle):
             listener(kind)
         return trace
 
+    def _lifecycle_flow(self, kind: str, event: IngressSymbol) -> Generator[IngressSymbol, DriverTrace, DriverTrace]:
+        """A lifecycle event, with no I/O in it: it yields the event to feed and takes the trace back."""
+        return self._lifecycle(kind, (yield event))
+
+    def _run(self, flow: Generator[IngressSymbol, DriverTrace, DriverTrace]) -> DriverTrace:
+        """Run a flow on the sync door: each event it yields is fed through :meth:`feed`."""
+        try:
+            event = next(flow)
+            while True:
+                event = flow.send(self.feed(event))
+        except StopIteration as stop:
+            return stop.value
+
+    async def _arun(self, flow: Generator[IngressSymbol, DriverTrace, DriverTrace]) -> DriverTrace:
+        """Async twin of :meth:`_run`: each event is awaited through :meth:`afeed`."""
+        try:
+            event = next(flow)
+            while True:
+                event = flow.send(await self.afeed(event))
+        except StopIteration as stop:
+            return stop.value
+
     def _execution_id(self, agent_id: str, turn_id: str) -> str:
         """``<agent>-<turn>-exec``, with ``-<n>`` after the first use of that pair."""
         base = f"{agent_id}-{turn_id}" if agent_id else str(turn_id)
@@ -79,7 +100,7 @@ class RuntimeInstance(Lifecycle):
     def _refuse_input_unless_running(self, session_id: str = "") -> None:
         """A user input is applied or refused, never lost: a paused or aborted kernel moves on lifecycle events
         only, so an input it could not apply raises instead of returning an empty trace."""
-        from mas.runtime.boundary.control.contract import SessionAborted, SessionPaused
+        from mas.runtime.contracts.control import SessionAborted, SessionPaused
         from mas.runtime.kernel.state import LifecycleState
 
         ctrl = self.kernel.q.ctrl
@@ -171,37 +192,33 @@ class RuntimeInstance(Lifecycle):
         kernel = RuntimeKernel(config=resolved_config)
         op = ObservabilityOperator() if enable_observability else None
         bound_engine = engine or SimulatedEngine()
-        from mas.runtime.engine.leaf import leaf_engine
-        from mas.runtime.engine.llm_live import LiveLlmEngine
-        from mas.runtime.state.fields import PluginState, Stateful
-        from mas.runtime.state.registry import KERNEL_KIND, DeclaresTools, bind_stateful
+        from mas.runtime.contracts.engine import capabilities_of
+        from mas.runtime.state.fields import Stateful
+        from mas.runtime.state.registry import DeclaresTools, bind_stateful
 
-        leaf = leaf_engine(bound_engine)
-        if isinstance(leaf, LiveLlmEngine):
+        capabilities = capabilities_of(bound_engine)
+        if "budget" in capabilities:
             # The engine counts and refuses on the registry the kernel counts on: always this config's,
             # never a copy parsed earlier (ctl parses the spec once to build the engine).
-            leaf.kernel_config = resolved_config
+            bound_engine.kernel_config = resolved_config
         elif resolved_config.admission_plugins:
             raise ValueError(
-                "spec.budget is set, but this engine cannot enforce it: only LiveLlmEngine, alone or wrapped, "
-                f"answers a call over a ceiling (got {type(leaf).__name__})"
+                "spec.budget is set, but this engine cannot enforce it: only an engine that declares the "
+                f"'budget' capability answers a call over a ceiling (got {type(bound_engine).__name__})"
             )
-        resolved_ctx = ctx or AutoCtxAssembler()
-        resolved_ctx.state_registry = resolved_config.state
-        if isinstance(resolved_ctx, PluginState) and not resolved_config.state.has("ctx"):
-            resolved_config.state.declare("ctx", resolved_ctx, owner="kernel", kind=KERNEL_KIND)
-        if isinstance(resolved_ctx, AutoCtxAssembler):
-            for plugin in resolved_ctx.plugin_collection:
-                bind_stateful(plugin, resolved_config.state, agent_id=resolved_config.agent_id, kind="memory")
-            if resolved_ctx.skill_session_state is not None:
-                bind_stateful(
-                    resolved_ctx.skill_session_state,
-                    resolved_config.state,
-                    agent_id=resolved_config.agent_id,
-                    kind="skill_catalog",
-                )
-        if isinstance(leaf, LiveLlmEngine):
-            provider = leaf.tool_provider
+        resolved_ctx = ctx or new_context_host()
+        handles = resolved_ctx.handles
+        handles.state_registry = resolved_config.state
+        resolved_ctx.bind_state(resolved_config.state, agent_id=resolved_config.agent_id)
+        if handles.skill_session_state is not None:
+            bind_stateful(
+                handles.skill_session_state,
+                resolved_config.state,
+                agent_id=resolved_config.agent_id,
+                kind="skill_catalog",
+            )
+        if "tools" in capabilities:
+            provider = bound_engine.tool_provider
             if isinstance(provider, DeclaresTools):
                 provider.declare_tools(resolved_config.state, agent_id=resolved_config.agent_id)
         if isinstance(hitl, Stateful):
@@ -218,11 +235,7 @@ class RuntimeInstance(Lifecycle):
         instance = cls(kernel=kernel, driver=driver)
 
         if obs_binding is not None and op is not None:
-            from mas.runtime.boundary.obs.plugins import (
-                ObsPluginSet,
-                bind_transport_if_idle,
-                build_observability_plugins,
-            )
+            from mas.runtime.driver.obs_sinks import ObsPluginSet, bind_transport_if_idle, build_observability_plugins
 
             bind_transport_if_idle(obs_binding)
             if attach_obs_plugins:
@@ -263,7 +276,7 @@ class RuntimeInstance(Lifecycle):
 
         This is the production entry point for spec-driven instantiation.
         ctl may pass obs_binding_override when CLI flags supersede spec defaults.
-        ``obs_from_cli`` makes a ``None`` override win (``--no-events``); without
+        ``obs_from_cli`` makes a ``None`` override win (a Control that turns recording off); without
         it, ``None`` means use the spec.
 
         ``spec`` is the inner ``spec:`` block of an agent manifest, e.g.
@@ -308,25 +321,59 @@ class RuntimeInstance(Lifecycle):
         self.driver.stop()
 
     def pause(self, *, reason: str = "") -> DriverTrace:
-        return self._lifecycle("pause", self.driver.feed(LifecyclePause(reason=reason)))
+        return self._run(self._lifecycle_flow("pause", LifecyclePause(reason=reason)))
 
     def resume(self) -> DriverTrace:
-        return self._lifecycle("resume", self.driver.feed(LifecycleResume()))
+        return self._run(self._lifecycle_flow("resume", LifecycleResume()))
 
     def abort(self, *, reason: str = "") -> DriverTrace:
-        return self._lifecycle("abort", self.driver.feed(LifecycleAbort(reason=reason)))
+        return self._run(self._lifecycle_flow("abort", LifecycleAbort(reason=reason)))
 
     async def apause(self, *, reason: str = "") -> DriverTrace:
-        return self._lifecycle("pause", await self.driver.afeed(LifecyclePause(reason=reason)))
+        return await self._arun(self._lifecycle_flow("pause", LifecyclePause(reason=reason)))
 
     async def aresume(self) -> DriverTrace:
-        return self._lifecycle("resume", await self.driver.afeed(LifecycleResume()))
+        return await self._arun(self._lifecycle_flow("resume", LifecycleResume()))
 
     async def aabort(self, *, reason: str = "") -> DriverTrace:
-        return self._lifecycle("abort", await self.driver.afeed(LifecycleAbort(reason=reason)))
+        return await self._arun(self._lifecycle_flow("abort", LifecycleAbort(reason=reason)))
 
     def feed(self, event: IngressSymbol) -> DriverTrace:
         return self.driver.feed(event)
+
+    def _user_turn_flow(
+        self,
+        text: str,
+        *,
+        turn_id: str = "u1",
+        parent_call_id: str = "",
+        session_id: str = "",
+        upstream_correlation_id: int | None = None,
+        source: str = "",
+        sender: str = "",
+        intent: str = "",
+        message_id: str = "",
+        content: Any = None,
+    ) -> Generator[IngressSymbol, DriverTrace, DriverTrace]:
+        """The one flow of ``run_user_text`` and ``arun_user_text``, with no I/O in it: it opens the execution, yields
+        the event to feed, takes the trace back and closes the execution."""
+        self._refuse_input_unless_running(session_id)
+        event = self._user_input_event(
+            text,
+            turn_id,
+            session_id,
+            upstream_correlation_id,
+            source=source,
+            sender=sender,
+            intent=intent,
+            message_id=message_id,
+            content=content,
+        )
+        # the turn's opening telemetry carries the session the event really has (a given one, else the one it minted)
+        exec_id = self._begin_user_turn(text, turn_id, parent_call_id, event.session_id, content)
+        trace = yield event
+        self._finish_user_turn(exec_id, trace)
+        return trace
 
     def run_user_text(
         self,
@@ -349,23 +396,20 @@ class RuntimeInstance(Lifecycle):
         instead of starting a new one; that's the caller's job, not this
         method's — it never mints one, only forwards or omits.
         """
-        self._refuse_input_unless_running(session_id)
-        event = self._user_input_event(
-            text,
-            turn_id,
-            session_id,
-            upstream_correlation_id,
-            source=source,
-            sender=sender,
-            intent=intent,
-            message_id=message_id,
-            content=content,
+        return self._run(
+            self._user_turn_flow(
+                text,
+                turn_id=turn_id,
+                parent_call_id=parent_call_id,
+                session_id=session_id,
+                upstream_correlation_id=upstream_correlation_id,
+                source=source,
+                sender=sender,
+                intent=intent,
+                message_id=message_id,
+                content=content,
+            )
         )
-        # the turn's opening telemetry carries the session the event really has (a given one, else the one it minted)
-        exec_id = self._begin_user_turn(text, turn_id, parent_call_id, event.session_id, content)
-        trace = self.feed(event)
-        self._finish_user_turn(exec_id, trace)
-        return trace
 
     async def afeed(self, event: IngressSymbol) -> DriverTrace:
         return await self.driver.afeed(event)
@@ -384,23 +428,21 @@ class RuntimeInstance(Lifecycle):
         message_id: str = "",
         content: Any = None,
     ) -> DriverTrace:
-        """Async twin of :meth:`run_user_text` — awaits ``driver.afeed``."""
-        self._refuse_input_unless_running(session_id)
-        event = self._user_input_event(
-            text,
-            turn_id,
-            session_id,
-            upstream_correlation_id,
-            source=source,
-            sender=sender,
-            intent=intent,
-            message_id=message_id,
-            content=content,
+        """Async twin of :meth:`run_user_text`: awaits ``driver.afeed``."""
+        return await self._arun(
+            self._user_turn_flow(
+                text,
+                turn_id=turn_id,
+                parent_call_id=parent_call_id,
+                session_id=session_id,
+                upstream_correlation_id=upstream_correlation_id,
+                source=source,
+                sender=sender,
+                intent=intent,
+                message_id=message_id,
+                content=content,
+            )
         )
-        exec_id = self._begin_user_turn(text, turn_id, parent_call_id, event.session_id, content)
-        trace = await self.afeed(event)
-        self._finish_user_turn(exec_id, trace)
-        return trace
 
     def capture_session_baseline(self) -> None:
         """Record idle kernel state at session start (for /reset)."""

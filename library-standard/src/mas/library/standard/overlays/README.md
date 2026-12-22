@@ -7,9 +7,7 @@
 Index of every overlay and Control shipped in this package. Overlay files are
 `kind: Overlay` (`apiVersion: mas/v1`) merged onto an agent with `-o`. Control
 files are `kind: Control` (`apiVersion: control/v1`); attach them with
-`--control`. A scenario's `overlays.control` attaches Control files the same way.
-Passing a Control with `-o`, or listing Controls under an Overlay's
-`spec.control`, is deprecated.
+`--control`. A scenario's `overlays.control` attaches Control files the same way. `-o` refuses a Control file.
 
 Packaged URI: `pkg://mas.library.standard/overlays/<file>`.
 
@@ -46,7 +44,7 @@ mas-ctl chat agent.yaml \
   --control pkg://mas.library.standard/controls/observability-native.yaml
 ```
 
-CLI shortcut `--events` records native events for one run.
+`--control native` records native events for one run.
 See [docs/cli/observability.md](../../../../../../docs/cli/observability.md).
 
 The `openclaw` Control enables full LLM-call checkpointing, self-contained

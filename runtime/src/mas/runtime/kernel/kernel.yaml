@@ -29,6 +29,14 @@
 #
 # The events after the steer (egress, verdict, send) are read the same way by ``egress_gate``; each has its own note.
 #
+#
+# ``functions``, ``steps`` and ``words`` (below ``computed``): a step that only moves the state, or tells the outside
+# that something happened, is written here as a list of actions (``mas/runtime/kernel/actions.py`` says which); a word
+# that is a symbol built from constants and facts is too. The carriers (``egress_gate``, ``ingress_step``,
+# ``hitl_step``, ``parallel_tools``, ``orchestrator``) keep only what decides or reaches a plugin. A claim ``step`` /
+# ``writes`` says what a step may write: the compiler derives it from the actions, so a step cannot gain a write
+# without the claim saying so.
+#
 # ``computed`` names the facts the code works out (``module:function``), and ``claims`` (at the end) says what the table
 # and those facts promise: the table is refused at load when a row breaks a claim, so a step cannot be dropped from a
 # row, nor a fact widened, without a claim saying so (``mas/runtime/machines/claims.py``).
@@ -36,6 +44,249 @@ schema: kernel/v1
 version: 1
 computed:
   listed: {by: "mas.runtime.kernel.facts:listed", doc: "the call is a tool call and its tool, not another one, is on the session blacklist"}
+functions:
+  newest_cid: "mas.runtime.kernel.ingress_step:newest_cid"
+  call_ids: "mas.runtime.kernel.ingress_step:call_ids"
+  ingress_context: "mas.runtime.kernel.ingress_step:ingress_context"
+  result_is_expected: "mas.runtime.kernel.ingress_step:result_is_expected"
+  settle_key: "mas.runtime.kernel.ingress_step:settle_key"
+  parked_return: "mas.runtime.kernel.hitl_step:parked_return"
+  cancelled_waits: "mas.runtime.kernel.orchestrator:cancelled_waits"
+  held_calls: "mas.runtime.kernel.orchestrator:held_calls"
+  operator_text: "mas.runtime.kernel.hitl_step:operator_text"
+  denied_return: "mas.runtime.kernel.hitl_step:denied_return"
+  denying: "mas.runtime.kernel.hitl_step:denying"
+  deferred_resolution: "mas.runtime.kernel.hitl_step:deferred_resolution"
+  denial_response: "mas.runtime.kernel.hitl_step:denial_response"
+  result_row: "mas.runtime.kernel.run_event:result_row"
+  arrives_out_of_order: "mas.runtime.kernel.run_event:arrives_out_of_order"
+  batch_of: "mas.runtime.kernel.run_event:batch_of"
+  preempted: "mas.runtime.kernel.run_event:preempted"
+  as_resolve: "mas.runtime.kernel.hitl_step:as_resolve"
+  defer_hitl_answer: "mas.runtime.kernel.hitl_step:defer_hitl_answer"
+  size: "builtins:len"
+  dump_answer: "mas.runtime.kernel.hitl_step:dump_answer"
+  queue_items: "mas.runtime.kernel.parallel_tools:queue_items"
+  rest_items: "mas.runtime.kernel.parallel_tools:rest_items"
+  modified_egress: "mas.runtime.kernel.egress_gate:modified_egress"
+  tool_result_context: "mas.runtime.kernel.hitl_request:tool_result_hitl_context"
+  gov_clear_hitl: "mas.runtime.machines.gov:gov_clear_hitl"
+  gov_on_hitl_schedule: "mas.runtime.machines.gov:gov_on_hitl_schedule"
+steps:
+  # ---- the turn and the lifecycle
+  # ---- what a pause, an abort or a turn given up cuts off: read first (before the turn ends), answered after
+  survey_pause: 
+    - {let: {cancelled: {fn: cancelled_waits, with: [$q, false]}}}
+    - {let: {held: {tuple: []}}}
+    - {let: {calls: $q.calls.by_cid}}
+    - {let: {slots: $q.calls.slots}}
+    - {let: {queued: $q.calls.queued}}
+  survey_abort:
+    - {let: {cancelled: {fn: cancelled_waits, with: [$q, true]}}}
+    - {let: {held: {fn: held_calls, with: [$q]}}}
+    - {let: {calls: $q.calls.by_cid}}
+    - {let: {slots: $q.calls.slots}}
+    - {let: {queued: $q.calls.queued}}
+  answer_pause:
+    - {let: {text: "This call was interrupted by a pause. It may have executed; its outcome is unknown. Do not repeat it unless you have checked that it did not run."}}
+    - {let: {done: {ledger: interrupted, with: {cancelled: $cancelled, held: $held, calls: $calls, slots: $slots, queued: $queued, still_queued: {bool: $q.calls.queued}, text: $text, not_run: "This call did not run: the turn was interrupted before it was started."}}}}
+    - {apply: calls.forget_all, with: {cids: $done}}
+  answer_abort:
+    - {let: {text: "This call was interrupted by an abort. It may have executed; its outcome is unknown. Do not repeat it unless you have checked that it did not run."}}
+    - {let: {done: {ledger: interrupted, with: {cancelled: $cancelled, held: $held, calls: $calls, slots: $slots, queued: $queued, still_queued: {bool: $q.calls.queued}, text: $text, not_run: "This call did not run: the turn was interrupted before it was started."}}}}
+    - {apply: calls.forget_all, with: {cids: $done}}
+  answer_abandon:
+    - {let: {text: "This call was interrupted because the turn ran out of steps. It may have executed; its outcome is unknown. Do not repeat it unless you have checked that it did not run."}}
+    - {let: {done: {ledger: interrupted, with: {cancelled: $cancelled, held: $held, calls: $calls, slots: $slots, queued: $queued, still_queued: {bool: $q.calls.queued}, text: $text, not_run: "This call did not run: the turn was interrupted before it was started."}}}}
+    - {apply: calls.forget_all, with: {cids: $done}}
+  end_turn: [{end_turn: all}]
+  end_turn_keep_holds: [{end_turn: keep_holds}]
+  stop_session: [{set: {ctrl: STOPPED}}, {end_turn: all}]
+  reset_turn: [{call: reset_turn_scope}]
+  ctx_collecting: [{peer: ctx_collecting}]
+  # ---- an arrival
+  stop_batch: [{let: {stop: true}}]
+  name_first: [{apply: calls.pending_tool, with: {name: $first.tool_name, args: $first.tool_arguments}}]
+  defer_answer:
+    - {let: {answer: {fn: as_resolve, with: [$q, $event]}}}
+    - {call: defer_hitl_answer, with: [$run, $answer]}
+  warn_unclear:
+    - {log: warning, logger: mas.runtime.kernel.orchestrator, text: "HitlApprove names no request and %d are pending; refused", with: [{fn: size, with: [$q.holds.by_id]}]}
+  ack: [{say: noop}]
+  # ---- a call leaves
+  on_egress_hitl: [{coord: on_egress_hitl}]
+  coord_blocked: [{coord: on_egress_blocked}]
+  hold_posture: [{set: {dp: AWAITING_INGRESS, scheduled_egress: NONE}}, {peer: egress_held}]
+  await_ingress: [{set: {dp: AWAITING_INGRESS}}]
+  to_pattern:
+    - {apply: calls.pending_tool, with: {name: "", args: {}}}
+    - {set: {scheduled_egress: NONE, dp: EVALUATING}}
+  apply_block: [{set: {dp: IDLE, scheduled_egress: NONE}}, {peer: gov_block}]
+  blacklist_tool: [{apply: facts.blacklist, with: {tool: $tool}}]
+  count_retry:
+    - {apply: facts.retried}
+    - {set: {dp: EGRESS_PENDING, call_cid: $cid, pending_call_id: $call_id, hitl_gov_override: $approved}}
+  gov_error:
+    - {peer: gov_failed}
+    - {set: {dp: IDLE, scheduled_egress: NONE}}
+    - {apply: calls.clear_waits}
+    - {coord: on_gov_error}
+  skip:
+    - {set: {scheduled_egress: NONE}}
+    - {peer: call_skipped}
+    - {ledger: placeholder, with: {cid: $cid, text: "", next_step: STOP, call_id: $call_id, tool_name: $q.calls.tool_name, tool_arguments: $q.calls.tool_args}}
+    - {set: {dp: EVALUATING}}
+  skip_after_block:
+    - {set: {scheduled_egress: NONE}}
+    - {peer: call_skipped}
+    - {ledger: placeholder, with: {cid: $cid, text: "Tool call suppressed after operator HITL block.", next_step: STOP, call_id: $call_id, tool_name: $q.calls.tool_name, tool_arguments: $q.calls.tool_args}}
+    - {set: {dp: EVALUATING}}
+  record_blocked:
+    - {set: {scheduled_egress: NONE}}
+    - {peer: call_denied}
+    - {ledger: placeholder, with: {cid: $cid, text: $blocked_text, next_step: LLM_CALL, call_id: $call_id, tool_name: $q.calls.tool_name, tool_arguments: $q.calls.tool_args}}
+    - {set: {dp: EVALUATING}}
+  send:
+    - {set: {dp: AWAITING_INGRESS, scheduled_egress: NONE}}
+    - {peer: call_sent, with: {op: $authorized.view.op}}
+    - {apply: calls.sent, with: {cid: $authorized.cid, kind: $kind, op: $authorized.view.op, call_id: $authorized.call_id}}
+    - {coord: after_egress_allowed}
+  # what the call is judged under: the approval and the id kept for it, else a new id
+  claim:
+    - {let: {approved: {bool: {apply: facts.take, with: {field: hitl_gov_override}}}}}
+    - {let: {pending_cid: {apply: facts.take, with: {field: call_cid}}}}
+    - {let: {call_id: {apply: calls.take_call_id}}}
+    - {let: {cid: {first: [$pending_cid, {alloc: ledger}]}}}
+  terminate_reason: [{let: {reason: $client_reason}}]
+  modify: [{let: {authorized: {fn: modified_egress, with: [$q, $op, $destructive, $cid, $env_ctx, $decision, $call_id]}}}]
+  # ---- a result comes back
+  prepare:
+    - {let: {last_cid: {fn: newest_cid, with: [$run]}}}
+    - {let: {inflight: {fn: call_ids, with: [$q]}}}
+    - {coord: before_ingress_governance}
+    - {let: {env_ctx: {fn: ingress_context, with: [$q, $event, $config]}}}
+  check:
+    - {let: {valid: {fn: result_is_expected, with: [$event, $last_cid, $q, $inflight]}}}
+    - {let: {verdict: denied}, when_eq: [$valid, false]}
+    - {follow: [checked, {yes: $valid}]}
+  # a tool result keeps its id with empty text so the tool machine finishes
+  refuse_result:
+    - {let: {event: {update: $event, with: {text: "", response_kind: TOOL_RESULT}}}}
+    - {let: {refused: true}}
+  # a model reply that asked for a tool is stopped; it is not rewritten as a fake tool result (that would schedule the tool)
+  replace_reply:
+    - {let: {event: {update: $event, with: {response_kind: MODEL_TEXT, next_step: STOP, tool_name: "", parallel_tools: {tuple: []}}}}}
+  settle: [{follow: {fn: settle_key, with: [$q, $event, $inflight]}}]
+  warn_late:
+    - {log: warning, logger: mas.runtime.kernel.ingress_step, text: "late result for call %s dropped: the ledger already answers it", with: [$event.correlation_id]}
+  apply_deny:
+    - {set: {dp: IDLE, scheduled_egress: NONE}}
+    - {peer: ingress_denied}
+    - {apply: calls.clear_waits}
+  # a result is recorded: the usage is counted, the row is named for the call it answers and goes in (by id when it is not
+  # the newest), and what the return carries (the tools offered, the next call, a batch, the peers) is kept
+  record:
+    - {run: account_usage}
+    - {let: {row: {fn: result_row, with: [$q, $event, $refused]}}}
+    - {run: offer_result}
+    - {let: {by_id: {bool: {first: [$inflight, {fn: arrives_out_of_order, with: [$run, $event]}]}}}}
+    - {ledger: append_inflight, with: {record: $row}, when_eq: [$by_id, true]}
+    - {ledger: append, with: {record: $row}, when_eq: [$by_id, false]}
+    - {set: {offered_tools: {tuple: $event.offered_tools}}, when_ne: [$event.offered_tools, null]}
+    - {apply: calls.pending_tool, with: {name: $event.tool_name, args: $event.tool_arguments}, when_eq: [$event.next_step, TOOL_CALL]}
+    - {set: {parallel_tool_batch: {fn: batch_of, with: [$event.parallel_tools]}}, when_eq: [$event.next_step, PARALLEL_TOOL_CALLS]}
+    - {peer: ingress, with: {kind: $event.response_kind, preempt: {fn: preempted, with: [$event.finish_reason]}}}
+  count_result_retry: [{apply: facts.retried}]
+  queue_tool: [{apply: calls.pending_tool, with: {name: $env_ctx.tool_name, args: $env_ctx.tool_arguments}}]
+  release_call:
+    - {apply: calls.dismiss, with: {cid: $event.correlation_id}}
+    - {apply: calls.unbind, with: {cid: $event.correlation_id}}
+    - {apply: calls.take_slot, with: {cid: $event.correlation_id}}
+  reschedule_tool:
+    - {set: {scheduled_egress: TOOL_CALL, dp: EGRESS_PENDING}}
+    - {peer: retried}
+    - {run: emit_scheduled}
+  reschedule_llm:
+    - {set: {scheduled_egress: LLM_CALL, dp: EGRESS_PENDING}}
+    - {peer: retried}
+    - {run: emit_scheduled}
+  idle: [{set: {dp: IDLE}}]
+  dismiss: [{apply: calls.dismiss, with: {cid: $event.correlation_id}}]
+  peer_waiting: [{peer: waiting_tool}]
+  none_in_flight: [{peer: none_in_flight}, {set: {pending_engine_correlation_id: 0}}, {apply: calls.forget_batch}]
+  to_ctx_build: [{set: {dp: CTX_BUILD}}]
+  to_idle: [{set: {dp: IDLE}}, {peer: ctx_aborted}, {set: {scheduled_egress: NONE}}]
+  clear_queue: [{apply: calls.queue_clear}]
+  evaluating: [{set: {dp: EVALUATING}}]
+  valid: [{peer: valid}, {coord: after_ingress_allowed}]
+  # ---- a human answers
+  # a result parked: the operator's text takes its place (a block also ends the turn, ``denying``)
+  deny_result_skip:
+    - {let: {text: {fn: operator_text, with: [false, true, {first: [$hold.tool_name, tool]}, $event.steering_text]}}}
+    - {let: {parked: {fn: denied_return, with: [{fn: parked_return, with: [$hold]}, $text, false]}}}
+  deny_result_block:
+    - {let: {text: {fn: operator_text, with: [true, true, {first: [$hold.tool_name, tool]}, $event.steering_text]}}}
+    - {let: {parked: {fn: denied_return, with: [{fn: parked_return, with: [$hold]}, $text, true]}}}
+    - {let: {evaluate: {fn: denying, with: [$text]}}}
+  # a call held: the operator's text is its result in the ledger
+  answer_block:
+    - {set: {hitl_block_committed: true, hitl_skip_committed: false}}
+    - {let: {text: {fn: operator_text, with: [true, false, {first: [$hold.tool_name, tool]}, $event.steering_text]}}}
+    - {ledger: placeholder, with: {cid: $hold.request_id, text: $text, next_step: STOP, tool_name: $hold.tool_name, tool_arguments: $hold.tool_arguments, call_id: $hold.call_id}}
+  answer_skip:
+    - {set: {hitl_block_committed: false, hitl_skip_committed: true}}
+    - {let: {text: {fn: operator_text, with: [false, false, {first: [$hold.tool_name, tool]}, $event.steering_text]}}}
+    - {ledger: placeholder, with: {cid: $hold.request_id, text: $text, next_step: LLM_CALL, tool_name: $hold.tool_name, tool_arguments: $hold.tool_arguments, call_id: $hold.call_id}}
+    - {follow: [skipped, {yes: $q.calls.queued}, {yes: $q.calls.waits}]}
+  warn_kept:
+    - {log: warning, logger: mas.runtime.kernel.hitl_step, text: "HITL request %s already has an answer (%s) while paused; ignoring %s", with: [$hold.request_id, {fn: deferred_resolution, with: [$hold]}, $event.resolution.value]}
+  clear_waits: [{apply: calls.clear_waits}]
+  release: [{call: gov_clear_hitl, with: [$hold.request_id]}]
+  release_all: [{call: gov_clear_hitl}]
+  held_call: [{apply: calls.pending_tool, with: {name: $hold.tool_name, args: $hold.tool_arguments}}]
+  rejudge: [{call: gov_on_hitl_schedule}, {run: emit_scheduled}]
+  stop_answered: [{set: {ctrl: STOPPED, dp: IDLE, scheduled_egress: NONE}}, {peer: terminated}]
+  refuse_call: [{set: {scheduled_egress: NONE}}, {peer: hold_denied}]
+  forget_batch: [{apply: calls.forget_batch}]
+  defer: [{apply: holds.defer, with: {request_id: $event.request_id, answer: {fn: dump_answer, with: [$event]}}}]
+  approve_result:
+    - {set: {hitl_results_approved_turn: true}}
+    - {let: {parked: {fn: parked_return, with: [$hold]}}}
+  # the held call is judged again under its own id, with the approval that covers it
+  approve_call:
+    - {set: {scheduled_egress: $hold.pending_schedule, hitl_gov_override: true, call_cid: $hold.request_id, pending_call_id: $hold.call_id}}
+    - {set: {hitl_tools_approved_turn: true}, when_eq: [$hold.pending_schedule, TOOL_CALL]}
+  queue_all: [{apply: calls.queue, with: {items: {fn: queue_items, with: [$tools, $ids, 0]}}}]
+  queue_rest: [{apply: calls.queue, with: {items: {fn: rest_items, with: [$tools, $ids, $index]}}}]
+words:
+  checkpointing: {nothing: true}
+  keep: {nothing: true}
+  active: {nothing: true}
+  noop: {make: NoOp}
+  ingress_backtrack: {make: RaiseBoundaryError, with: {code: INGRESS_BACKTRACK, recoverable: true, message: {first: [$decision.message, $event.text]}}}
+  ingress_block: {make: RaiseBoundaryError, with: {code: {first: [$decision.boundary_code, INGRESS_GOV_BLOCK]}, recoverable: $decision.recoverable, message: $decision.message}}
+  denial: {append: {fn: denial_response, with: [$run, $text]}}
+  # what is asked of the human: the call that waits, the whole operation, or the result that came back
+  ask_tool: {ask: {id: $cid, question: "Approve tool call?", kind: CONFIRM, choices: [ALLOW, BLOCK, SKIP], pending: $op, data: {op: $op, tool: $tool, arguments: {dict: $q.calls.tool_args}}}}
+  ask_op: {ask: {id: $cid, question: {cat: ["Approve ", $op, "?"]}, kind: MULTIPLE_CHOICE, choices: [ALLOW, BLOCK, TERMINATE], pending: $op, data: {op: $op, destructive: $destructive}}}
+  ask_result: {ask: {id: $cid, question: "Include tool result in context?", kind: CONFIRM, choices: [ALLOW, BLOCK, SKIP], pending: NONE, data: {fn: tool_result_context, with: [$q, $event, $tool_name]}}}
+  authorized: {nothing: true}
+  started: {emit: started}
+  passed: {emit: stopped}
+  outcome: {emit: outcome}
+  invoke: {make: InvokeEngineIo, with: {correlation_id: $authorized.cid, op: $authorized.view.op, destructive: $authorized.view.destructive}}
+  steer_refused: {make: RaiseBoundaryError, with: {code: STEER_REFUSED, recoverable: true, message: "a human answer is pending; answer it before steering"}}
+  request_ctx: {make: RequestCtxAssembly, with: {collect_id: $event.steer_id, operator_context: $event.context_text}}
+  approve_ambiguous: {make: RaiseBoundaryError, with: {code: HITL_APPROVE_AMBIGUOUS, recoverable: true, message: "an approval without a request id is refused unless exactly one request is pending"}}
+  plugin_error: {make: RaiseBoundaryError, with: {code: PLUGIN_ERROR, recoverable: true, message: $error_text}}
+  gov_plugin_error: {make: RaiseBoundaryError, with: {code: GOV_PLUGIN_ERROR, recoverable: false, message: $error_text}}
+  gov_block: {make: RaiseBoundaryError, with: {code: GOV_BLOCK, recoverable: true, message: $blocked_text, policy_name: $policy_name}}
+  gov_terminate: {make: RaiseBoundaryError, with: {code: GOV_TERMINATE, recoverable: false, message: $reason, policy_name: $policy_name}}
+  retry_exhausted: {make: RaiseBoundaryError, with: {code: GOV_RETRY_EXHAUSTED, recoverable: true}}
+  ingress_denied: {make: RaiseBoundaryError, with: {code: INGRESS_DENIED, recoverable: true}}
+  ingress_retry_exhausted: {make: RaiseBoundaryError, with: {code: INGRESS_RETRY_EXHAUSTED, recoverable: true}}
+  terminate: {make: RaiseBoundaryError, with: {code: INGRESS_GOV_TERMINATE, recoverable: false}}
+  missing_tool_name: {make: RaiseBoundaryError, with: {code: MISSING_TOOL_NAME, recoverable: false, message: "ENGINE returned TOOL_CALL without tool_name"}}
 events:
   pause:
     - {when: {ctrl: running}, ctrl: paused, do: [survey_pause, end_turn_keep_holds, answer_pause], out: [noop]}
@@ -55,13 +306,23 @@ events:
     - {when: {hold: pending}, out: [steer_refused]}
     - {when: {phase: idle}, do: [reset_turn, pattern_steer, ctx_collecting], out: [request_ctx]}
     - {do: [pattern_steer, ctx_collecting], out: [request_ctx]}
-  # An event that is not a lifecycle event reaches a kernel that is paused or stopped: nothing moves (a human answer
-  # to a paused kernel is ``deferred`` instead). The arrival is served: the row says it was ignored.
-  halted:
-    - {out: []}
-  # An approval that names no request, when it is not the one request pending: refused.
-  ambiguous:
-    - {out: [approve_ambiguous]}
+  # What the kernel does with an arrival that is not a lifecycle event (those are the rows above). reads: ctrl, arrival
+  # (input: a user message; answer: a human's answer to a request; approval: a bare approval that names none; other),
+  # phase, lone (exactly one request is pending, the one a bare approval would answer).
+  #   - a paused kernel keeps a human answer on its hold, to apply on resume (``deferred``); any other arrival that reaches a
+  #     paused or stopped kernel is ignored (row 4: nothing moves, and the row says it was served)
+  #   - a bare approval that is not the one pending is refused (the client is told); with several pending, approving "the
+  #     oldest" could approve a call nobody looked at
+  #   - a user message from idle begins a turn clean, and the pattern takes it; any other arrival goes to the pattern
+  route:
+    - {when: {ctrl: paused, arrival: answer}, do: [defer_answer]}
+    - {when: {ctrl: paused, arrival: approval, lone: yes}, do: [defer_answer]}
+    - {when: {ctrl: paused, arrival: approval}, do: [warn_unclear]}
+    - {when: {ctrl: [paused, stopped]}, out: []}
+    - {when: {arrival: approval, lone: no}, do: [warn_unclear], out: [approve_ambiguous]}
+    - {when: {arrival: [answer, approval]}, do: [resolve]}
+    - {when: {arrival: input, phase: idle}, do: [reset_turn, account_turn, pattern]}
+    - {do: [pattern]}
   # The driver gave up on the turn (its dispatch ceiling ran out): nothing of it stays open, human answers do.
   abandon:
     - {do: [survey_pause, end_turn_keep_holds, answer_abandon]}
@@ -89,8 +350,8 @@ events:
   # out: authorized (the call may leave: ``send`` is the next table), the others go to the client.
   verdict:
     - {when: {decision: failed}, do: [close, gov_error], out: [gov_plugin_error]}
-    - {when: {decision: hitl, op: tool}, do: [open_hold], out: [ask_tool]}
-    - {when: {decision: hitl}, do: [open_hold], out: [ask_op]}
+    - {when: {decision: hitl, op: tool}, do: [open_hold, hold_posture, on_egress_hitl], out: [ask_tool]}
+    - {when: {decision: hitl}, do: [open_hold, hold_posture, on_egress_hitl], out: [ask_op]}
     - {when: {decision: block, op: tool}, do: [close, coord_blocked, record_blocked], out: [noop]}
     - {when: {decision: block}, do: [close, apply_block, coord_blocked], out: [gov_block]}
     - {when: {decision: terminate}, do: [terminate_reason, close, stop_session], out: [gov_terminate]}
@@ -121,11 +382,11 @@ events:
   judged:
     - {when: {action: failed}, do: [close, gov_error], out: [gov_plugin_error]}
     - {when: {action: hitl}, do: [open_result_hold], out: [ask_result]}
-    - {when: {action: retry, retries: spent}, do: [end_turn], out: [retry_exhausted]}
-    - {when: {action: retry, op: tool}, do: [count_retry, queue_tool, release_call, reschedule_tool, bind_tool]}
-    - {when: {action: retry}, do: [count_retry, release_call, reschedule_llm]}
-    - {when: {action: backtrack}, do: [apply_deny], out: [backtrack]}
-    - {when: {action: block}, do: [end_turn], out: [block]}
+    - {when: {action: retry, retries: spent}, do: [end_turn], out: [ingress_retry_exhausted]}
+    - {when: {action: retry, op: tool}, do: [count_result_retry, queue_tool, release_call, reschedule_tool, bind_tool]}
+    - {when: {action: retry}, do: [count_result_retry, release_call, reschedule_llm]}
+    - {when: {action: backtrack}, do: [apply_deny], out: [ingress_backtrack]}
+    - {when: {action: block}, do: [end_turn], out: [ingress_block]}
     - {when: {action: terminate}, do: [stop_session], out: [terminate]}
     - {when: {action: blacklist, op: tool, kind: tool_result}, do: [blacklist_tool, refuse_result, commit]}
     - {when: {action: blacklist, op: tool}, do: [blacklist_tool, replace_reply, commit]}
@@ -168,8 +429,8 @@ events:
     - {when: {held: result, resolution: terminate}, do: [stop_answered, release_all], out: [noop]}
     - {when: {held: result, evaluate: no}, out: [noop]}
     - {when: {held: result, resolution: allow}, do: [approve_result, release, commit_parked]}
-    - {when: {held: result, resolution: block}, do: [deny_result, release_all, clear_waits, commit_parked]}
-    - {when: {held: result, resolution: skip}, do: [deny_result, release, commit_parked]}
+    - {when: {held: result, resolution: block}, do: [deny_result_block, release_all, clear_waits, commit_parked]}
+    - {when: {held: result, resolution: skip}, do: [deny_result_skip, release, commit_parked]}
     - {when: {held: result}, out: [noop]}
     - {when: {held: call, resolution: allow, pending: yes}, do: [verify]}
     - {when: {held: call, resolution: verified}, do: [held_call, approve_call, release, rejudge]}
@@ -201,25 +462,66 @@ events:
   # end of the session; held: the call waits for a human; next: the call may leave, or was refused and is its own
   # result). An error abandons the calls judged before it; a hold lets them run, and the calls after it wait in the queue.
   member:
-    - {when: {outcome: error}, do: [abandon], out: [outcome, stop]}
-    - {when: {outcome: held}, do: [commit_authorized, queue_rest, hold_posture], out: [started, outcome, stop]}
+    - {when: {outcome: error}, do: [abandon, stop_batch], out: [outcome]}
+    - {when: {outcome: held}, do: [commit_authorized, queue_rest, hold_posture, stop_batch], out: [started, outcome]}
     - {out: []}
+  # A session takes a checkpoint (``checkpoint_status`` of ``control.py``; the session applies the word). reads: stage
+  # (the checkpoint begins or ends, whether it wrote or failed), was (the status of the session before it began).
+  # ``checkpointing`` is the status of a session while the checkpoint is written, and it is entered and left here, by
+  # these rows, not by the lifecycle table ``session_status``, which only reads it. The session goes back to where it
+  # was when that was a pause or the end; anything else is active again.
+  checkpoint:
+    - {when: {stage: begin}, out: [checkpointing]}
+    - {when: {was: [paused, terminated]}, out: [keep]}
+    - {out: [active]}
 
 # What the rows promise. A row claim: for every state of the facts in ``when``, the row that fires does the steps ``has``
 # in that order and none of ``lacks``. A fact claim: the function of ``computed`` gives each case.
 claims:
+  a_paused_or_stopped_kernel_takes_no_arrival_but_a_lifecycle_event:
+    doc: "a message, a result or any other arrival that reaches a paused or stopped kernel moves nothing: the pattern is not asked, no answer is applied"
+    spec: ["kernel-invariants#40"]
+    event: route
+    when: {ctrl: [paused, stopped], arrival: [input, other]}
+    lacks: [pattern, resolve, defer_answer, reset_turn]
+  a_human_answer_to_a_paused_kernel_is_kept_not_applied:
+    doc: "an answer that comes while paused is kept on its hold and applied on resume, in request order: nothing it decides happens now"
+    spec: ["kernel-invariants#4"]
+    event: route
+    when: {ctrl: paused, arrival: answer}
+    has: [defer_answer]
+    lacks: [resolve, pattern]
+  a_bare_approval_is_taken_only_when_one_request_is_pending:
+    doc: "an approval that names no request, when none or several are pending, is refused and the client is told, whether the kernel runs or is paused: it answers nothing"
+    spec: ["kernel-invariants#26"]
+    event: route
+    when: {arrival: approval, lone: no, ctrl: [running, paused]}
+    has: [warn_unclear]
+    lacks: [resolve, defer_answer, pattern]
+  a_refused_approval_tells_the_client:
+    doc: "a running kernel that refuses a bare approval says so to the client"
+    spec: ["kernel-invariants#26"]
+    event: route
+    when: {arrival: approval, lone: no, ctrl: running}
+    says: [approve_ambiguous]
+  a_turn_that_starts_from_idle_starts_clean:
+    doc: "a message that reaches an idle kernel resets the scope of the turn and is counted before the pattern takes it"
+    spec: ["kernel-invariants#7"]
+    event: route
+    when: {ctrl: running, arrival: input, phase: idle}
+    has: [reset_turn, account_turn, pattern]
   a_retry_is_bound_to_the_call_that_failed:
     doc: "an ingress retry of a tool call is queued, sent again and bound to the tool and the arguments of the call that failed, in that order: the call that leaves is the one that was answered"
     spec: ["kernel-invariants#3"]
     event: judged
     when: {action: retry, op: tool, retries: left}
-    has: [count_retry, queue_tool, release_call, reschedule_tool, bind_tool]
+    has: [count_result_retry, queue_tool, release_call, reschedule_tool, bind_tool]
   a_retry_that_is_not_a_tool_call_binds_no_tool:
     doc: "the retry of a model, memory or transport call asks for that kind of call again: no tool is queued or bound to it"
     spec: ["kernel-invariants#3"]
     event: judged
     when: {action: retry, op: [llm, memory, transport], retries: left}
-    has: [count_retry, release_call, reschedule_llm]
+    has: [count_result_retry, release_call, reschedule_llm]
     lacks: [queue_tool, reschedule_tool, bind_tool]
   a_blacklist_verdict_skips_the_tool:
     doc: "a BLACKLIST verdict on a tool call puts the tool on the session blacklist and skips the call"
@@ -260,3 +562,111 @@ claims:
     has: [pattern_steer, ctx_collecting]
     lacks: [reset_turn, end_turn, end_turn_keep_holds]
     says: [request_ctx]
+  a_governance_failure_fails_closed:
+    doc: "a governance plugin that raised stops the call: nothing is scheduled, no wait is left that nothing answers, and the governance peer lands in ERROR"
+    spec: ["kernel-invariants#45"]
+    step: gov_error
+    writes: [peer.gov_failed, q.dp, q.scheduled_egress, calls.clear_waits, coord.on_gov_error]
+  a_denied_result_waits_for_nothing:
+    doc: "a result nobody waits for is dropped: the kernel is idle, nothing is scheduled and no wait stays open"
+    spec: ["kernel-invariants#1"]
+    step: apply_deny
+    writes: [peer.ingress_denied, q.dp, q.scheduled_egress, calls.clear_waits]
+  a_skipped_call_is_answered_not_run:
+    doc: "a call that does not run is answered in the ledger and the pattern evaluates next: nothing is sent, the blacklist and the retry count do not move"
+    spec: ["kernel-invariants#13"]
+    step: skip
+    writes: [q.scheduled_egress, peer.call_skipped, ledger.placeholder, q.dp]
+  a_held_call_is_not_scheduled:
+    doc: "a call held for a human is not scheduled and waits on ingress; the tool waits on governance"
+    spec: ["kernel-invariants#4"]
+    step: hold_posture
+    writes: [q.dp, q.scheduled_egress, peer.egress_held]
+  a_retry_keeps_the_id_of_the_call:
+    doc: "a governance retry judges the same call again under the id and the approval it had, and counts once"
+    spec: ["kernel-invariants#15", "kernel-invariants#21"]
+    step: count_retry
+    writes: [facts.retried, q.dp, q.call_cid, q.pending_call_id, q.hitl_gov_override]
+  a_sent_call_registers_its_wait:
+    doc: "a call that leaves has its wait registered, the call just sent is that one, and nothing stays scheduled"
+    spec: ["kernel-invariants#28"]
+    step: send
+    writes: [q.dp, q.scheduled_egress, peer.call_sent, calls.sent, coord.after_egress_allowed]
+  a_terminated_session_is_stopped_and_idle:
+    doc: "a terminate verdict stops the session and ends the turn: no flow state outlives it"
+    spec: ["kernel-invariants#44"]
+    step: stop_session
+    writes: [q.ctrl, turn.end_all]
+  a_pause_keeps_the_question:
+    doc: "a pause ends the turn but keeps the holds: a human answer still pending survives it"
+    spec: ["kernel-invariants#4"]
+    step: end_turn_keep_holds
+    writes: [turn.end_keep_holds]
+  a_human_stop_leaves_the_kernel_stopped_and_idle:
+    doc: "a terminate answered by a human stops the kernel: idle, nothing scheduled, the peers terminated"
+    spec: ["kernel-invariants#44"]
+    step: stop_answered
+    writes: [q.ctrl, q.dp, q.scheduled_egress, peer.terminated]
+  a_checkpoint_is_entered_by_its_row:
+    doc: "a session is checkpointing from the moment a checkpoint begins, whatever its status was"
+    spec: ["kernel-invariants#23"]
+    event: checkpoint
+    when: {stage: begin}
+    says: [checkpointing]
+    silent: [keep, active]
+  a_paused_or_ended_session_is_left_as_it_was:
+    doc: "a checkpoint that ends (written or failed) leaves a paused or terminated session paused or terminated: a snapshot never resumes a session"
+    spec: ["kernel-invariants#23"]
+    event: checkpoint
+    when: {stage: end, was: [paused, terminated]}
+    says: [keep]
+    silent: [active, checkpointing]
+  a_checkpoint_never_leaves_a_session_checkpointing:
+    doc: "a checkpoint that ends leaves the session active, or as it was when it was paused or terminated: never checkpointing"
+    spec: ["kernel-invariants#23"]
+    event: checkpoint
+    when: {stage: end, was: [created, active, checkpointing]}
+    says: [active]
+    silent: [checkpointing, keep]
+bindings:
+  # Python the table names that is not table data. ``executors`` reach what is outside the tables (a plugin, the bus, the
+  # observer, the log, the pattern); ``pure`` are the steps that are irreducible decisions (a loop whose length the data
+  # sets), each with its reason. A test holds every carrier method to be named here, and counts the rest of the Python of the
+  # kernel (``test_kernel_surface``). Every other step and word of the kernel is a list of actions above.
+  executors:
+    - "mas.runtime.kernel.egress_gate:Flow.do_close"
+    - "mas.runtime.kernel.egress_gate:Flow.do_evaluate"
+    - "mas.runtime.kernel.egress_gate:Flow.do_emit_scheduled"
+    - "mas.runtime.kernel.egress_gate:_Go.do_judge"
+    - "mas.runtime.kernel.egress_gate:_Go.do_open_hold"
+    - "mas.runtime.kernel.egress_gate:_Go.do_again"
+    - "mas.runtime.kernel.ingress_step:_In.do_judge"
+    - "mas.runtime.kernel.ingress_step:_In.do_open_result_hold"
+    - "mas.runtime.kernel.ingress_step:_In.do_commit"
+    - "mas.runtime.kernel.ingress_step:_In.do_account_usage"
+    - "mas.runtime.kernel.ingress_step:_In.do_offer_result"
+    - "mas.runtime.kernel.ingress_step:_In.do_check_passed"
+    - "mas.runtime.kernel.hitl_step:_Ans.do_log_unanswerable"
+    - "mas.runtime.kernel.hitl_step:_Ans.do_commit_parked"
+    - "mas.runtime.kernel.hitl_step:_Ans.do_verify"
+    - "mas.runtime.kernel.parallel_tools:_Batch.do_schedule"
+    - "mas.runtime.kernel.parallel_tools:_Batch.do_begin_siblings"
+    - "mas.runtime.kernel.parallel_tools:_Batch.do_judge_all"
+    - "mas.runtime.kernel.parallel_tools:_Batch.do_abandon"
+    - "mas.runtime.kernel.parallel_tools:_Batch.do_commit_authorized"
+    - "mas.runtime.kernel.orchestrator:_Control.do_release_deferred"
+    - "mas.runtime.kernel.orchestrator:_load_design_pattern_plugin"
+    - "mas.runtime.kernel.orchestrator:RuntimeKernel._say_machines_loaded"
+    - "mas.runtime.kernel.orchestrator:RuntimeKernel.snapshot"
+    - "mas.runtime.kernel.orchestrator:RuntimeKernel.freeze_cow"
+    - "mas.runtime.kernel.orchestrator:RuntimeKernel.restore"
+    - "mas.runtime.kernel.orchestrator:_Control.do_pattern_steer"
+    - "mas.runtime.kernel.orchestrator:_Control.do_resolve"
+    - "mas.runtime.kernel.orchestrator:_Control.do_account_turn"
+    - "mas.runtime.kernel.orchestrator:_Control.do_pattern"
+  pure:
+    # a loop: it pops the queue until one call leaves, and each pop is judged by governance, so how many times it runs is
+    # what governance answers
+    - "mas.runtime.kernel.egress_gate:Flow.do_advance"
+    # a loop over the symbols the step before sent (one wait to bind for each tool call that left)
+    - "mas.runtime.kernel.ingress_step:_In.do_bind_tool"

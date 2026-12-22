@@ -21,7 +21,6 @@ from typing import Any, Iterable, Literal
 from mas.lab.benchmark.pipeline.incremental import (
     declared_callable,
     default_on_batch,
-    folds_batches,
 )
 from mas.lab.benchmark.pipeline.keys import RunKey
 
@@ -69,15 +68,6 @@ def edge_kind(edges: list[Edge], src: str, dst: str) -> EdgeKind | None:
         if edge.src == src and edge.dst == dst:
             return edge.kind
     return None
-
-
-def is_incremental(step: Any) -> bool:
-    return folds_batches(step)
-
-
-def uses_record_fold(step: Any) -> bool:
-    """True when the scheduler should pump batches instead of ``execute``."""
-    return folds_batches(step)
 
 
 def wait_for_start(edges: list[Edge], src: str, dst: str, consumer_incremental: bool) -> bool:
@@ -182,8 +172,8 @@ def iter_output_records(output: Any) -> Iterable[dict[str, Any]]:
                 for batch in iter_jsonl_records(path, batch_size=256):
                     yield from batch
             except Exception:
-                from pathlib import Path
                 import json
+                from pathlib import Path
 
                 dest = Path(path)
                 if dest.is_file():

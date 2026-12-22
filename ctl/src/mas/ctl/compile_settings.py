@@ -47,16 +47,20 @@ def governance_items(
 
 
 def kernel_settings(governance: Sequence[Any], runtime_engine: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
-    """``{owner: {setting: value}}`` for one agent. Defaults come from ``KernelConfig``, the run's own source."""
+    """``{owner: {setting: value}}`` for one agent. Defaults come from ``KernelConfig`` and from the default governance
+    policy, the run's own sources."""
+    from mas.library.standard.lib.governance.policy import PolicyParams
     from mas.runtime.kernel.config import KernelConfig
     from mas.runtime.spec.gov import parse_gov_spec
 
     kernel = KernelConfig()
+    policy = PolicyParams()
     binding = parse_gov_spec(list(governance))
     set_by_owner = {key: getattr(binding, key) for key in _GOVERNANCE_KEYS}
     out: dict[str, dict[str, Any]] = {
         GOVERNANCE_OWNER: {
-            key: _plain(value if value is not None else getattr(kernel, key)) for key, value in set_by_owner.items()
+            key: _plain(value if value is not None else getattr(policy if key.startswith("gov_") else kernel, key))
+            for key, value in set_by_owner.items()
         }
     }
     raw = dict(runtime_engine or {})

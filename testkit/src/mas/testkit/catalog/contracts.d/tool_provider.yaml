@@ -6,11 +6,11 @@ spec:
       references: [mas.testkit.reference.tool_provider:ClaimedMcp]
       category: tool_provider
       resource: the tools an agent may call, advertised to the model and run by name
-      contract: mas.runtime.registry.provider_protocol:ToolProvider
+      contract: mas.runtime.contracts.tool_provider:ToolProvider
       machine: function
       slots: []
       checks: tool_provider
-      kit: {module: tool_provider, subject: ToolProviderSubject, kernel: [registry/provider_protocol.py, engine/tool_dispatch.py]}
+      kit: {module: tool_provider, subject: ToolProviderSubject, kernel: [contracts/tool_provider.py, driver/executors/tool.py]}
       properties:
         - {id: listing_wellformed, class: structure, tier: sanity, severity: low, composes: true, invariants: [TP-01], statement: "The listing is a list of tool specs with distinct, model-safe names and JSON schema objects."}
         - {id: listing_stable, class: mealy, tier: invariant, severity: medium, composes: true, invariants: [TP-02, TP-03, TP-08], statement: "The listing is the same every time, whatever calls were made, and a returned copy is the caller's own."}
@@ -25,3 +25,6 @@ spec:
         - {id: result_shape, class: structure, tier: contract, severity: low, composes: true, invariants: [TP-17], statement: "What a call answers fits the envelope the engine formats for the model: it formats (with the engine's own formatter) to non-empty text with no object repr, a dict answer is plain JSON data, no ToolResultEnvelope or None is passed up, and a dict refusal says why."}
         - {id: per_user_isolation, class: isolation, tier: invariant, severity: high, composes: true, invariants: [TP-15], statement: "What one user's call leaves behind never reaches the call of another user, and the call context is left unchanged."}
         - {id: close_releases, class: resilience, tier: invariant, severity: low, composes: true, invariants: [TP-16], statement: "Close may be called twice, also on a provider never used, and releases what the provider holds."}
+        - {id: listing_capability, class: structure, tier: contract, severity: low, composes: true, invariants: [TP-18], statement: "listing() answers the tool names the provider serves: those of list_tools, distinct, stable and inside its claim."}
+        - {id: probe_capability, class: resilience, tier: contract, severity: medium, composes: true, invariants: [TP-19], statement: "probe() answers a Probe and never raises: ok for a server that answers, not ok with a reason for one that is down."}
+        - {id: typed_errors_opt_in, class: resilience, tier: contract, severity: medium, composes: true, invariants: [TP-20], statement: "A failure of the transport is an error result by default and a ClassifiedFailure with the right sent when typed errors are on; a refused connection is sent=False."}

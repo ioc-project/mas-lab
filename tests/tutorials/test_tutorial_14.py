@@ -29,29 +29,17 @@ class TestManifestValidation:
 
     @pytest.mark.parametrize("overlay", OVERLAYS)
     def test_validate_with_overlay(self, overlay):
-        r = run_cli(
-            [
-                "mas-ctl",
-                "validate",
-                str(T14 / "agent.yaml"),
-                "--overlay",
-                str(tutorial_file(T14, overlay)),
-            ]
-        )
-        assert r.returncode == 0, r.stderr
+        # A Control is attached with --control, so it is validated as a document of its own.
+        args = [str(tutorial_file(T14, overlay))]
+        if not overlay.startswith("governance-"):
+            args = [str(T14 / "agent.yaml"), "--overlay", *args]
+        r = run_cli(["mas-ctl", "validate", *args])
+        assert r.returncode == 0, r.stdout + r.stderr
 
     def test_validate_tools_plus_auto_approve(self):
-        r = run_cli(
-            [
-                "mas-ctl",
-                "validate",
-                str(T14 / "agent.yaml"),
-                "--overlay",
-                str(T14 / "overlays" / "tools.yaml"),
-                "--overlay",
-                str(T14 / "controls" / "governance-auto-approve.yaml"),
-            ]
-        )
+        r = run_cli(["mas-ctl", "validate", str(T14 / "agent.yaml"), "--overlay", str(T14 / "overlays" / "tools.yaml")])
+        assert r.returncode == 0, r.stderr
+        r = run_cli(["mas-ctl", "validate", str(T14 / "controls" / "governance-auto-approve.yaml")])
         assert r.returncode == 0, r.stderr
 
 
@@ -110,7 +98,7 @@ class TestHitlModeResolution:
 
 
 def _calc_engine(*, expression: str = "125 * 3 + 42", answer: str = "The total is $417."):
-    from mas.runtime.engine.simulated import SimulatedEngine
+    from mas.runtime.driver.simulated import SimulatedEngine
 
     def llm_next_step(cid: int) -> str:
         return "TOOL_CALL" if cid == 1 else "STOP"

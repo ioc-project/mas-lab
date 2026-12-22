@@ -106,7 +106,6 @@ def test_a2a_exposure_requires_listen_usage() -> None:
                 "protocol": "a2a",
                 "url": "http://127.0.0.1:9005",
                 "usage": "connect",
-                "expose": True,
             },
             webserver=object(),
         )
@@ -117,7 +116,7 @@ def test_a2a_exposure_uses_application_endpoint_for_bind_and_card() -> None:
         endpoint={
             "protocol": "a2a",
             "url": "http://agents.example.test:9005",
-            "expose": True,
+            "usage": ["connect", "listen"],
             "a2a": {
                 "listen": {"host": "0.0.0.0", "port": 8005},
                 "grpc_port": 9006,

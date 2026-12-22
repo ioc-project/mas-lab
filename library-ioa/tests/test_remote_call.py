@@ -27,7 +27,7 @@ from library_ioa.plugins.remote_call.hook import RemoteHook
 from library_ioa.plugins.remote_call.transports import HttpTransport, LocalTransport
 from mas.ctl.compose.models import ResolvedInfra
 from mas.ctl.hooks import Binding, HookContext, HookError, RunBinding, lifecycle_session
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from mas.runtime.registry import register_plugin, unregister_plugin
 from mas.runtime.secrets import SecretRef
 from mas.testkit.contracts.lifecycle_hook import LifecycleHookConformance, LifecycleHookSubject, run_invariants

@@ -32,11 +32,3 @@ def leftover_spec_key(spec: dict | None) -> str | None:
 
 def empty_list_silences_warning(agent_id: str, key: str) -> str:
     return f"agent {agent_id or '?'!r}: a Control names an empty {key} list, which replaces the agent's own {key} list"
-
-
-def replaces_warning(label: str, key: str) -> str:
-    return f"Control {label} replaces spec.{key}"
-
-
-def is_replaces_warning(message: str, key: str) -> bool:
-    return message.endswith(f"replaces spec.{key}")

@@ -37,6 +37,7 @@ Architecture Note:
 import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
+
 from mas.runtime.contracts.base import CapabilityContract  # L3->L3
 
 logger = logging.getLogger(__name__)
@@ -70,51 +71,12 @@ class RetentionPolicy:
         return "retain"
 
 
-@dataclass
-class WorkingMemoryAnnotation:
-    """Rich annotation for a single working-memory item (M6).
-
-    Provides structured policy verdicts, drop tracking, and cross-memory
-    preference signals.
-    """
-
-    item_index: int = 0
-    source_type: str = ""          # episodic | semantic | procedural
-    score: Optional[float] = None
-    age_s: Optional[float] = None
-    verdict: str = "retain"        # retain | stale | low_score | policy_pin | dropped
-    drop_reason: Optional[str] = None  # why dropped (if verdict == 'dropped')
-    preferred_over: Optional[str] = None  # cross-memory preference signal
-    trust_level: str = ""          # tentative | authoritative | unverified
-                                   # OC metric C5 — Memory Authority Level
-    policy: Optional[RetentionPolicy] = None
-
-    def to_dict(self) -> Dict[str, Any]:
-        d: Dict[str, Any] = {
-            "item_index": self.item_index,
-            "source_type": self.source_type,
-            "verdict": self.verdict,
-        }
-        if self.score is not None:
-            d["score"] = round(self.score, 4)
-        if self.age_s is not None:
-            d["age_s"] = round(self.age_s, 1)
-        if self.drop_reason:
-            d["drop_reason"] = self.drop_reason
-        if self.preferred_over:
-            d["preferred_over"] = self.preferred_over
-        if self.trust_level:
-            d["trust_level"] = self.trust_level
-        return d
-
-
 # ---------------------------------------------------------------------------
 # Memory contract
 # ---------------------------------------------------------------------------
 
 
 class MemoryContract(CapabilityContract):
-
     contract_id = "memory"
     """Base interface for memory access using hooks.
     
@@ -126,10 +88,10 @@ class MemoryContract(CapabilityContract):
     
     Subclasses MUST implement read_memory() and write_memory().
     """
-    
+
     def read_memory(self, memory_type: str, query: Dict[str, Any]) -> Dict[str, Any]:
         """Read from memory store.
-        
+
         Args:
             memory_type: Type of memory ("episodic", "semantic", "procedural")
             query: Query parameters:
@@ -140,7 +102,7 @@ class MemoryContract(CapabilityContract):
                     "filters": dict (optional),
                     "search": str (optional, for semantic search)
                 }
-        
+
         Returns:
             Memory query result:
             {
@@ -160,22 +122,20 @@ class MemoryContract(CapabilityContract):
                 "count": int,
                 "has_more": bool
             }
-        
+
         Raises:
             NotImplementedError: Must be implemented by subclass
         """
-        raise NotImplementedError(
-            f"{self.__class__.__name__} must implement read_memory()"
-        )
-    
+        raise NotImplementedError(f"{self.__class__.__name__} must implement read_memory()")
+
     def write_memory(self, memory_type: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Write to memory store.
-        
+
         This method is called WITHIN the hook pipeline:
         1. pre_memory_store hook fires (validation, quotas)
         2. write_memory() executes (actual write)
         3. post_memory_store hook fires (audit logging)
-        
+
         Args:
             memory_type: Type of memory ("episodic", "semantic", "procedural")
             payload: Data to store:
@@ -184,7 +144,7 @@ class MemoryContract(CapabilityContract):
                     "content": Any (data to store),
                     "metadata": dict (optional, provenance)
                 }
-        
+
         Returns:
             Write confirmation:
             {
@@ -192,46 +152,44 @@ class MemoryContract(CapabilityContract):
                 "key": str (memory identifier),
                 "version": int (version number after write)
             }
-        
+
         Raises:
             NotImplementedError: Must be implemented by subclass
         """
-        raise NotImplementedError(
-            f"{self.__class__.__name__} must implement write_memory()"
-        )
-    
+        raise NotImplementedError(f"{self.__class__.__name__} must implement write_memory()")
+
     # Hook methods (optional overrides)
-    
+
     def pre_memory_store(self, context: Dict[str, Any]) -> Dict[str, Any]:
         """Hook called BEFORE storing memory.
-        
+
         Override this to implement:
         - Memory quotas (size limits)
         - Access control (who can write where)
         - Conflict detection (versioning checks)
         - Content validation (schema checks)
-        
+
         Args:
             context: {
                 "memory_type": str,
                 "payload": dict,
                 "agent_id": str,
             }
-        
+
         Returns:
             Modified context (or raise exception to block)
         """
         return context
-    
+
     def post_memory_store(self, context: Dict[str, Any]) -> Dict[str, Any]:
         """Hook called AFTER storing memory.
-        
+
         Override this to implement:
         - Audit logging (record writes)
         - Cache invalidation
         - Replication triggers
         - Event notifications
-        
+
         Args:
             context: {
                 "memory_type": str,
@@ -239,9 +197,8 @@ class MemoryContract(CapabilityContract):
                 "result": dict,
                 "agent_id": str,
             }
-        
+
         Returns:
             Modified context
         """
         return context
-

@@ -13,7 +13,7 @@ from mas.runtime.schema.ingress import HitlResolve
 
 def print_hitl_brief(request: Any, *, err: TextIO | None = None) -> None:
     out = err or sys.stderr
-    from mas.runtime.boundary.hitl.presentation import format_hitl_brief
+    from mas.ctl.ui.hitl_brief import format_hitl_brief
 
     out.write("\n── HITL decision required ──\n")
     brief = format_hitl_brief(request)

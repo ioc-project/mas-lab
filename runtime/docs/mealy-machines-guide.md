@@ -533,7 +533,7 @@ Steering is the only operator ingress allowed while a turn is in flight. The con
 - **replace**: discard the prefix, stop this decode, and start a new exclusive turn (`M_dp → IDLE`, `ctx_on_abort`).
 - **after** (`--enqueue`): leave the live decode alone, queue the text, and run it once the current `LLM_CALL` finishes normally (`enqueue_input(..., action="turn")`).
 
-`cancel_inflight` (A2A `tasks/cancel`) drops the remainder with no follow-up cycle; success is not guaranteed, per the A2A spec. Every other ingress waits until the product accepts it.
+`cancel_inflight` (a peer protocol's task cancel) drops the remainder with no follow-up cycle; success is not guaranteed, per the peer protocol's spec. Every other ingress waits until the product accepts it.
 
 Implementation mapping:
 

@@ -12,15 +12,7 @@ import json
 import logging
 from typing import Any, Callable
 
-from mas.library.standard.plugins.llm.http_protocol import (
-    HttpLlmProtocol,
-    araise_for_status,
-    normalize_usage,
-    prompt_cache_retention_wire,
-)
-from mas.library.standard.plugins.llm.media import wire_chat_messages
-from mas.runtime.boundary.context.assemble import llm_tool_choice
-from mas.runtime.engine.llm_reasoning import (
+from mas.library.standard.lib.llm.reasoning import (
     ReasoningSettings,
     ReasoningStream,
     ThinkTagSplitter,
@@ -29,12 +21,19 @@ from mas.runtime.engine.llm_reasoning import (
     sanitize_assistant_message,
     think_block_text,
 )
-from mas.runtime.engine.llm_request import (
+from mas.library.standard.lib.llm.request import (
     apply_output_token_limit,
     apply_sampling_payload,
     merge_extra_body,
     sampling_settings_from_entry,
 )
+from mas.library.standard.plugins.llm.http_protocol import (
+    HttpLlmProtocol,
+    araise_for_status,
+    normalize_usage,
+    prompt_cache_retention_wire,
+)
+from mas.library.standard.plugins.llm.media import wire_chat_messages
 from mas.runtime.reliability.classes import ClassifiedFailure
 from mas.runtime.reliability.classify import provider_failure
 from mas.runtime.secrets.ref import SecretRef
@@ -88,9 +87,9 @@ class OpenAILLMProvider(HttpLlmProtocol):
             nested_extra = None
         if sampling:
             payload = apply_sampling_payload(payload, sampling_settings_from_entry(sampling, model=model), model=model)
-        from mas.runtime.engine.llm_model_catalog import default_model_catalog
+        from mas.runtime.contracts.model_catalog import current_catalog
 
-        info = default_model_catalog().get(model)
+        info = current_catalog().info(model)
         # Explicit-cache markers have no chat-completions field; key and retention need a host that takes them.
         payload.pop("prompt_cache_breakpoints", None)
         for name in ("prompt_cache_key", "prompt_cache_retention"):
@@ -115,7 +114,7 @@ class OpenAILLMProvider(HttpLlmProtocol):
             payload["response_format"] = response_format
         if tools:
             payload["tools"] = tools
-            choice = tool_choice if tool_choice is not None else llm_tool_choice(messages, tools=tools)
+            choice = tool_choice if tool_choice is not None else "auto"
             if choice:
                 payload["tool_choice"] = choice
         elif tool_choice is not None:

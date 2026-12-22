@@ -41,10 +41,8 @@ spec:
 | --- | --- |
 | `protocol` | `a2a` selects the A2A transport for that route. |
 | `url` | Required. The remote agent endpoint. |
-| `usage` | `connect` consumes the peer; `listen` exposes a local A2A server; `[connect, listen]` does both. The old `use`, `deploy`, `use-and-deploy` still work and are deprecated. |
+| `usage` | `connect` consumes the peer; `listen` exposes a local A2A server; `[connect, listen]` does both. |
 | `headers` | Optional auth. Write `{secret: NAME}` for a secret header, never a literal token. |
-
-The legacy `expose: true` reads as `usage: [connect, listen]`. Prefer `usage`.
 
 Each layer owns one thing:
 

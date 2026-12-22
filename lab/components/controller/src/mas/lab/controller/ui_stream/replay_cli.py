@@ -32,9 +32,9 @@ from mas.lab.controller.ui_stream.ui_trace import (
     read_ui_trace,
     write_ui_trace,
 )
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 from mas.runtime import hostenv
 from mas.runtime.reliability.classify import shown_urls
-from mas.runtime.trace_io import read_trace_text
 
 DEFAULT_REPLAY_TIME = 15.0
 

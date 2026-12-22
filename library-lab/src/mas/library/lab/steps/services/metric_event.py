@@ -46,7 +46,7 @@ def publish_metric_record(name: str, metrics: dict[str, Any], **extra: Any) -> N
     if not metrics:
         return
     try:
-        from mas.runtime.boundary.obs.event_stream import emit_to_channel, publish_event
+        from mas.runtime.contracts.events import emit_to_channel, publish_event
     except Exception:
         return
     record: dict[str, Any] = {

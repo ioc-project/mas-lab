@@ -1,0 +1,54 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# The operations of the four stores of the kernel (calls in flight, human holds, facts, the run ledger): each is a pure
+# named function ``(value, **arguments) -> (new value, answer)`` of the module of its store, and ``writes`` says which
+# fields it may write (``all``: every field; ``scope: turn|flow``: the facts of that scope). ``check_writes`` holds an
+# operation to it (a test runs every operation of every store through it). The Python of a store is these functions.
+schema: stores/v1
+calls:
+  value: Calls
+  ops:
+    set: {fn: _set, writes: all, doc: "assign one field (QProduct.assign: the set: action of a table, a state built by hand)"}
+    register: {fn: _register, writes: [waits], doc: "a call is in flight"}
+    dismiss: {fn: _dismiss, writes: [pending_cid, waits], doc: "a call is answered"}
+    clear_waits: {fn: _clear_waits, writes: [pending_cid, waits], doc: "no call is in flight"}
+    sent: {fn: _sent, writes: [pending_cid, slots, waits], doc: "a call leaves"}
+    bind: {fn: _bind, writes: [by_cid], doc: "the tool call an engine id runs"}
+    unbind: {fn: _unbind, writes: [by_cid], doc: "forget it"}
+    forget: {fn: _forget, writes: [by_cid, slots], doc: "forget the tool call and the slot of an id"}
+    forget_all: {fn: _forget_all, writes: [by_cid, slots], doc: "forget the tool calls and the slots of several ids"}
+    take_slot: {fn: _take_slot, writes: [call_id, slots], doc: "a retried call keeps its declared slot"}
+    forget_batch: {fn: _forget_batch, writes: [by_cid, slots], doc: "the calls of the reply are answered"}
+    pending_tool: {fn: _pending_tool, writes: [tool_args, tool_name], doc: "the tool call being judged"}
+    take_call_id: {fn: _take_call_id, writes: [call_id], doc: "the chokepoint takes the declared call"}
+    queue: {fn: _queue, writes: [queued], doc: "calls to run one at a time"}
+    queue_pop: {fn: _queue_pop, writes: [queued], doc: "the next queued call"}
+    queue_clear: {fn: _queue_clear, writes: [queued], doc: "the queue ends"}
+    ended: {fn: _ended, writes: all, doc: "a turn ended"}
+holds:
+  value: Holds
+  ops:
+    set: {fn: _set, writes: all, doc: "assign the holds (QProduct.assign)"}
+    open: {fn: _open, writes: all, doc: "a human answer is asked for"}
+    release: {fn: _release, writes: all, doc: "a hold is answered, or every hold ends"}
+    defer: {fn: _defer, writes: all, doc: "an answer came while paused"}
+    undefer: {fn: _undefer, writes: all, doc: "the deferred answer is released"}
+    ended: {fn: _ended, writes: all, doc: "a turn ended"}
+facts:
+  value: Facts
+  ops:
+    set: {fn: _set, writes: all, doc: "assign one fact"}
+    take: {fn: _take, writes: all, doc: "read a fact and put it back to its default"}
+    blacklist: {fn: _blacklist, writes: [tool_blacklist], doc: "a tool is skipped for the session"}
+    retried: {fn: _retried, writes: [gov_retry_count], doc: "governance asked again"}
+    turn_started: {fn: _turn_started, writes: {scope: turn}, doc: "a user input starts a turn"}
+    turn_ended: {fn: _turn_ended, writes: {scope: flow}, doc: "a turn ended"}
+ledger:
+  value: Ledger
+  ops:
+    alloc: {fn: _alloc, writes: [allocated_high], doc: "an id is handed out"}
+    append: {fn: _append, writes: all, doc: "a fact is accepted"}
+    append_inflight: {fn: _append_inflight, writes: all, doc: "a batch answer, by id"}
+    placeholder: {fn: _placeholder, writes: all, doc: "a call did not run"}
+    interrupted: {fn: _interrupted, writes: all, doc: "calls a pause or abort cut off"}
+    restore: {fn: _restore, writes: all, doc: "a checkpoint is read"}

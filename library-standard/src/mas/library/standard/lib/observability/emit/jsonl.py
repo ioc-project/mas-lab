@@ -9,7 +9,7 @@ import logging
 import sys
 from typing import Protocol, runtime_checkable
 
-from mas.runtime.trace_io import DEFAULT_LEVEL, TraceWriter
+from mas.library.standard.lib.observability.trace_io import DEFAULT_LEVEL, TraceWriter
 
 _log = logging.getLogger(__name__)
 
@@ -34,10 +34,10 @@ class EventEmitter(Protocol):
 class JsonlFileEmitter:
     """Append native records to ``events.jsonl``. Truncates once, when the emitter is created.
 
-    Records are written by a :class:`mas.runtime.trace_io.TraceWriter`: large values
+    Records are written by a :class:`mas.library.standard.lib.observability.trace_io.TraceWriter`: large values
     once, zstd by default (``compression="none"`` for plain text). ``close`` flushes
     and releases the file; an ``emit`` after ``close`` raises. ``max_bytes`` caps the file on disk (no cap by
-    default): see :class:`mas.runtime.trace_io.TraceWriter`.
+    default): see :class:`mas.library.standard.lib.observability.trace_io.TraceWriter`.
     """
 
     def __init__(

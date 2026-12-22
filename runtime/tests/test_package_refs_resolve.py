@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import mas.runtime.package_refs as package_refs
+import mas.library_roots as library_roots
 import pytest
 from mas.runtime.package_refs import resolve_in_library, resolve_path_ref
 
@@ -62,7 +62,7 @@ def test_resolve_path_ref_uses_library_scheme(tmp_path: Path, monkeypatch) -> No
     target.write_text("x", encoding="utf-8")
 
     monkeypatch.setattr(
-        package_refs, "_manifest_library_root", lambda scheme, *a: lib_root if scheme == "telemetry" else None
+        library_roots, "resolve_named_library_root", lambda scheme, *a: lib_root if scheme == "telemetry" else None
     )
 
     assert resolve_path_ref("telemetry:flow", tmp_path) == target
@@ -88,7 +88,7 @@ def test_resolve_path_ref_uses_workspace_registered_scheme(tmp_path: Path, monke
     class _FakeWS:
         found = True
         root = tmp_path / "ws"
-        manifest_libraries = {"mylib": "mylib"}
+        raw_manifest_libraries = ["mylib"]
 
     _isolate_named_libraries(monkeypatch, workspace=_FakeWS())
     monkeypatch.chdir(tmp_path)
@@ -117,7 +117,7 @@ def _isolate_named_libraries(monkeypatch, *, installed=None, workspace=None) -> 
         monkeypatch.setattr(
             "mas.runtime.workspace_config.RuntimeWorkspaceConfig.load",
             classmethod(
-                lambda cls, start=None: type("WS", (), {"found": False, "root": None, "manifest_libraries": {}})()
+                lambda cls, start=None: type("WS", (), {"found": False, "root": None, "raw_manifest_libraries": None})()
             ),
         )
     else:

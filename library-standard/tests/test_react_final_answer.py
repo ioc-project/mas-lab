@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from mas.library.standard.plugins.design_patterns.react import ReactPlugin
+from mas.runtime.kernel import pattern
 from mas.runtime.kernel.client_response import NO_TEXT_ANSWER
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.kernel.state import DpState, RunEvent
@@ -16,7 +17,7 @@ def _end(*rows: tuple[str, str]):
     for i, (kind, text) in enumerate(rows, start=1):
         kernel.run.append(RunEvent(correlation_id=i, response_kind=kind, next_step="NONE", text=text))
     kernel.q.dp = DpState.EVALUATING
-    return plugin.evaluate_next(kernel.q, kernel.run, config=kernel.config)[0]
+    return pattern.evaluate(plugin, kernel.q, kernel.run, kernel.config)[0]
 
 
 def test_the_answer_is_the_last_model_reply() -> None:

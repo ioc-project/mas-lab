@@ -8,7 +8,7 @@ The kernel envelope path is the only supported way to run agents in production. 
 
 ```python
 from mas.runtime.driver.instance import RuntimeInstance
-from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.driver.simulated import SimulatedEngine
 
 instance = RuntimeInstance.from_parts(engine=SimulatedEngine())
 trace = instance.run_user_text("Hello")
@@ -27,7 +27,7 @@ RuntimeInstance → KernelDriver → RuntimeKernel (envelope contracts)
 | Embed API | `mas.runtime.driver.instance.RuntimeInstance` | Session surface: `run_user_text`, pause/resume/abort, snapshots |
 | Driver loop | `mas.runtime.driver.driver.KernelDriver` | Closes the Mealy loop: feeds Σ_in, auto-dispatches Σ_out to engine, HITL, and context |
 | Kernel | `mas.runtime.kernel.orchestrator.RuntimeKernel` | Pure transition function: ingress symbol → egress symbol list |
-| Envelope | `mas.runtime.kernel.envelope` | Governance, observability, and contract execution on every crossing |
+| Envelope | `mas.runtime.edge.envelope` | Governance, observability, and contract execution on every crossing |
 
 ## Data flow
 
@@ -44,7 +44,7 @@ For configured agents, use `RuntimeBuilder` (`mas.runtime.factory.builder`) to w
 
 - **`HookRegistry` / `BaseAgent` / `skeleton/`** — removed; do not reintroduce a parallel hook-plane.
 - **`topology/`** — removed; workflow routing belongs in design-pattern plugins and manifest delegation config.
-- **gRPC transport** — A2A over gRPC is extra `a2a-grpc` of `mas-lab-library-ioa`. The runtime has no gRPC extra.
+- **RPC transports** — they are extras of the plugin libraries (see the `library-ioa` documentation). The runtime has no transport extra.
 
 ## Related docs
 

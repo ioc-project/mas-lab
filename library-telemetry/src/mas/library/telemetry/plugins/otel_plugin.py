@@ -31,12 +31,11 @@ from mas.library.standard.lib.observability.plain import plain_data
 from mas.library.telemetry.conversion.layers import ExportLayers, parse_export_layers
 from mas.library.telemetry.conversion.session import OtelExport, check_otlp_headers, create_otel_export
 from mas.runtime import hostenv
-from mas.runtime.boundary.apis import Api
-from mas.runtime.boundary.host_doors import api_for
-from mas.runtime.boundary.obs.binding import ObservabilityBinding
-from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
-from mas.runtime.boundary.obs.transition import TransitionEvent
+from mas.runtime.contracts.apis import Api
+from mas.runtime.contracts.observability import ObservabilityPlugin, TransitionEvent
+from mas.runtime.doors import api_for
 from mas.runtime.schema.transport import TransportEvent
+from mas.runtime.spec.obs import ObservabilityBinding
 from mas.runtime.transport.config import OTEL_SINK_NAMES, plugin_cfg
 from mas.runtime.transport.emit import bind_sink, protocol_config, unbind_sink
 
@@ -204,8 +203,8 @@ class OtelObservabilityPlugin(ObservabilityPlugin):
         cached = self._alias_tables.get(protocol)
         if cached is not None:
             return cached
+        from mas.runtime.contracts.transport_classifier import AliasTable
         from mas.runtime.registry import get_registry
-        from mas.runtime.transport.classifier import AliasTable
 
         table = AliasTable()
         for entry in get_registry().get_by_category("transport_classifier"):

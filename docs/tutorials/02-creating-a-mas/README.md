@@ -191,10 +191,10 @@ return from it; pass `-v` to log a cache hit. See
 ## Step 6 — Read the event stream
 
 `mas-ctl run-mas` records `events.jsonl`, one JSON event per line, at `traces/events.jsonl` by default.
-`--events --events-file PATH` chooses another path:
+`--run-dir DIR` keeps the run, with its trace, in another folder:
 
 ```bash
-mas-ctl run-mas mas.yaml --events --events-file logs/events.jsonl \
+mas-ctl run-mas mas.yaml --run-dir logs \
   -q "Plan a 3-day trip from Celestia to Verdantia, budget $500"
 ```
 

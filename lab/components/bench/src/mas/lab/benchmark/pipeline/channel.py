@@ -314,13 +314,6 @@ def native_body(frame: StreamFrame | dict[str, Any]) -> dict[str, Any]:
     return body
 
 
-def frame_at(channel: TelemetryChannel, stream_id: str, offset: int) -> StreamFrame | None:
-    frames = channel.replay(stream_id)
-    if 0 <= offset < len(frames):
-        return frames[offset]
-    return None
-
-
 def install_channel() -> TelemetryChannel:
     """Install the process-wide channel if one is not already bound."""
     existing = get_channel()

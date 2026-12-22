@@ -1,11 +1,10 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""boundary/gov/filter.py — GovTransitionFilter.matches() against GovTransition."""
+"""contracts/governance.py — GovTransitionFilter.matches() against GovTransition."""
 
 from __future__ import annotations
 
-from mas.runtime.boundary.gov.filter import GovTransitionFilter
-from mas.runtime.boundary.gov.transition import build_gov_transition
+from mas.runtime.contracts.governance import GovTransitionFilter, build_gov_transition
 from mas.runtime.kernel.state import QProduct
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import UserInputReceived
@@ -17,7 +16,7 @@ def _user_input_transition():
 
 def _tool_call_transition(*, destructive: bool = False):
     q = QProduct()
-    q.pending_tool_name = "lookup_schedule"
+    q.assign("pending_tool_name", "lookup_schedule")
     symbol = InvokeEngineIo(correlation_id=1, op="TOOL_CALL", destructive=destructive)
     return build_gov_transition("egress", symbol, q=q)
 

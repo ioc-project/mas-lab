@@ -26,7 +26,7 @@ mas-lab telemetry convert traces/events.jsonl -o otel_sdk_spans.jsonl
 mas-lab telemetry push otel_sdk_spans.jsonl   # OTLP to a collector
 ```
 
-`--events-format otel` on `mas-ctl` writes spans during the run. Pipeline
+`--control otel` on `mas-ctl` writes spans during the run. Pipeline
 shortcuts: `telemetry:pipelines/native-to-otel-json.yaml` and
 `export-otel-collector.yaml`.
 

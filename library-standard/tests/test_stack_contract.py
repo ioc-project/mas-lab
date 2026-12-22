@@ -17,13 +17,13 @@ from mas.library.standard.lib.stack import (
     StackHandle,
     StackSendError,
 )
-from mas.library.standard.lib.stack.legacy import LinkLayer
+from mas.library.standard.lib.stack.link import LinkLayer
 from mas.library.standard.plugins.agentcomm.local_group import LocalGroupAgentComm, LocalGroupFabric
 from mas.library.standard.plugins.agentcomm.stack import StackAgentComm
 from mas.library.standard.plugins.system_tools.send import SendTool
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError, SendContext
-from mas.runtime.boundary.agentcomm.routing import AgentCommRoute
-from mas.runtime.engine.tool_dispatch import aexecute_engine_tool
+from mas.runtime.contracts.agent_comm import AgentCommError, SendContext
+from mas.runtime.driver.executors.tool import aexecute_engine_tool
+from mas.runtime.registry.agent_comm_routes import AgentCommRoute
 from mas.testkit.contracts.layer import check_transport
 from mas.testkit.mocks.layer import MockFailingLayer, MockLower
 

@@ -1,6 +1,7 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 """ApplicationRunner protocol — core lab execution contract."""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
@@ -8,17 +9,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
-try:
-    from mas.runtime.run_artifact import RunArtifact
-except ImportError:  # pragma: no cover - core stays importable without runtime
-    from dataclasses import dataclass as _dc
 
-    @_dc
-    class RunArtifact:  # type: ignore[no-redef]
-        kind: str = "artifact"
-        path: Optional[Path] = None
-        stream: bool = False
-        meta: Dict[str, Any] = field(default_factory=dict)
+@dataclass
+class RunArtifact:
+    """One output of a run: ``kind`` names it (``events``, ``sys_stats``, ``ui_feed``, or a runner's own word).
+
+    ``path`` is the file on disk (``None`` for an artifact that only exists as a stream), ``stream`` says the
+    events file is written live, and ``meta`` carries provenance (agent id, run id, model).
+    """
+
+    kind: str
+    path: Optional[Path] = None
+    stream: bool = False
+    meta: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -67,12 +70,10 @@ class ApplicationRunnerProtocol(ABC):
         session_id: Optional[str] = None,
         memory_seeds: Optional[List[Dict[str, Any]]] = None,
         **kwargs: Any,
-    ) -> RunResult:
-        ...
+    ) -> RunResult: ...
 
     @abstractmethod
-    def supports_contract(self, contract_id: str) -> bool:
-        ...
+    def supports_contract(self, contract_id: str) -> bool: ...
 
     def get_supported_contracts(self) -> List[str]:
         return []

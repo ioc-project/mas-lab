@@ -9,7 +9,7 @@ import pytest
 from library_ioa.plugins.http_layer import HttpCallTransport
 from library_ioa.plugins.mcp.layer import MCP_CARRIER
 from mas.library.standard.plugins.identity.layer import IdentityLayer
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+from mas.runtime.contracts.agent_comm import AgentCommError
 from wiring_servers import FakeMcp, Reply, _Server
 
 

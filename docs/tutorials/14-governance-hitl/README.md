@@ -228,8 +228,8 @@ mandatory control and `request_human_input` for missing preferences.
 You can write your own rule. This one allows only `approved-search`:
 
 ```python
-from mas.runtime.boundary.gov.plugin import EgressDecision
-from mas.runtime.boundary.gov.policy import EgressIntentView
+from mas.runtime.driver.executors.gov import EgressDecision
+from mas.runtime.contracts.governance import EgressIntentView
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
 
@@ -248,7 +248,7 @@ class ReadOnlyToolsOnly:
 ```
 
 For production, use the typed
-[`GovernancePlugin` contract](https://github.com/ioc-project/mas-lab/blob/main/runtime/src/mas/runtime/boundary/gov/plugin.py)
+[`GovernancePlugin` contract](https://github.com/ioc-project/mas-lab/blob/main/runtime/src/mas/runtime/contracts/governance.py)
 and register the plugin in a library. A plugin that holds a call can also check
 the human's answer with `evaluate_hitl_resolve(request, resolve)`; see
 [Checking a HITL answer](../../manifests/governance.md#checking-a-hitl-answer).
@@ -278,8 +278,8 @@ passes to the next rule, and `BLOCK` stops at once.
   `SKIP`, or a cached allow was replayed. Use `--no-cache-read`.
 - **A repeat run returned in tens of milliseconds.** The LLM response cache was
   turned on. Use `--no-cache-read` or `MAS_LLM_CACHE_READ=false`.
-- **Trace file missing.** Pass `--events --events-file PATH` to choose a
-  location, and do not pass `--no-events`.
+- **Trace file missing.** Pass `--run-dir DIR` to choose a
+  location, and do not pass `--control off`.
 
 ## Next
 

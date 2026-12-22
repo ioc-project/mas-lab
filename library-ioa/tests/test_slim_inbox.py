@@ -37,7 +37,7 @@ async def test_slim_request_goes_through_the_host() -> None:
 
 async def test_a_bound_slim_link_refuses_a_foreign_session() -> None:
     import pytest
-    from mas.runtime.boundary.agentcomm.protocol import AgentCommError
+    from mas.runtime.contracts.agent_comm import AgentCommError
 
     link = _HostLink()
     link._host = None

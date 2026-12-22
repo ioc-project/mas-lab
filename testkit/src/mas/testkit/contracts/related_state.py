@@ -34,9 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pytest
-from mas.runtime.boundary.related_state import RelatedStateRef
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.runtime.contracts.related_state import RelatedStateRef
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -492,8 +491,8 @@ def _ignored_files(s: RelatedStateSubject) -> None:
 def _kernel_untouched(s: RelatedStateSubject) -> None:
     from types import SimpleNamespace
 
+    from mas.library.standard.lib.context.working_memory_registry import WorkingMemoryRegistry
     from mas.library.standard.plugins.design_patterns.react import ReactPlugin
-    from mas.runtime.boundary.context.working_memory_registry import WorkingMemoryRegistry
     from mas.runtime.session import ManifestRef, Session, SessionLineage
     from mas.testkit.contracts import design_pattern_world as world
 
@@ -544,11 +543,12 @@ def declared(subject: RelatedStateSubject) -> set[str]:
     return {"ignored"} if getattr(subject.plugin(), "ignored", None) is not None else set()
 
 
-def run_invariants(subject: RelatedStateSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("related_state", declared(subject)))
+KIT = Kit(INVARIANTS, "related_state", declared)
+run_invariants = KIT.run
 
 
-class RelatedStateConformance:
+class RelatedStateConformance(Conformance):
+    kit = KIT
     """Pytest mixin: subclass it, set ``plugin_class`` and ``make`` (a function building a plugin over a fresh directory)."""  # noqa: E501
 
     plugin_class: type | None = None
@@ -559,14 +559,3 @@ class RelatedStateConformance:
         factory = type(self).__dict__.get("make") or self.plugin_class
         assert factory is not None, "set make or plugin_class"
         return RelatedStateSubject(factory, self.plugin_name or getattr(self.plugin_class, "__name__", "related_state"))
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("related_state", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

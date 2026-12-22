@@ -30,8 +30,8 @@ from mas.library.standard.lib.comm.receive_host import (
     ReceiveHost,
 )
 from mas.library.standard.plugins.receive_api.inbox import Inbox
-from mas.runtime.boundary.agentcomm.protocol import AgentCommError
-from mas.runtime.boundary.receive_api import Envelope
+from mas.runtime.contracts.agent_comm import AgentCommError
+from mas.runtime.contracts.receive_api import Envelope
 
 S = "s1"
 
@@ -142,7 +142,7 @@ def test_a_pause_that_lands_after_the_worker_looked_takes_nothing() -> None:
     ran: list[str] = []
     host.bind("b", S, lambda text: ran.append(text) or text)
     host.mailbox.queue.enqueue(S, "x", source="peer", agent_id="b", envelope=_env("x"))
-    assert host._serve_one(("b", S), plugin) is False
+    assert host._serve(("b", S), plugin, "serve")[-1] == "idle"
     assert ran == [] and host.view("b", S).depth == 1 and not host._slots
 
 
@@ -172,7 +172,7 @@ def test_abort_refuses_the_queue_tells_the_senders_and_holds_nothing() -> None:
 
 
 def test_abort_drops_a_turn_parked_for_a_human() -> None:
-    from mas.runtime.boundary.turn_end import build_turn_end
+    from mas.runtime.contracts.turn_end import build_turn_end
 
     host = ReceiveHost(SessionTurnMailbox(), open_sessions={S})
     host.bind("b", S, lambda text: Paused("waits"))
@@ -212,16 +212,17 @@ def test_abort_does_not_stop_a_running_turn_and_its_slot_comes_back() -> None:
     assert host.counts.pending == 0
 
 
-def test_a_batch_that_cannot_be_rendered_is_refused_and_its_slot_released() -> None:
+def test_a_batch_that_cannot_be_rendered_is_refused_and_its_slot_released(monkeypatch: pytest.MonkeyPatch) -> None:
     from mas.library.standard.plugins.receive_api.doubles import OversizedRender
 
+    monkeypatch.setattr("mas.library.standard.lib.comm.receive_host._wakes_on_enqueue", lambda plugin: False)
     host = ReceiveHost(SessionTurnMailbox(), plugin=OversizedRender(), open_sessions={S})
     host.bind("b", S, lambda text: text)
     told: list[Envelope] = []
     host._forward = lambda env, **kw: told.append(env)
     host.mailbox.queue.enqueue(S, "x", source="peer", agent_id="b", envelope=_env("x"))
     host.counts.enqueued += 1
-    assert host._serve_one(("b", S), host.plugin_for("b"), waited=True) is True
+    assert host._serve(("b", S), host.plugin_for("b"), "settled")[-3:] == ["refused", "more", "drain"]
     assert not host._slots and host.view("b", S).depth == 0
     assert host.counts.refused == 1 and host.counts.pending == 0
     assert told and "render" in told[0].body
@@ -236,7 +237,7 @@ def test_a_render_that_raises_does_not_leak_the_slot() -> None:
     host.bind("b", S, lambda text: text)
     host.mailbox.queue.enqueue(S, "x", source="peer", agent_id="b", envelope=_env("x"))
     host.counts.enqueued += 1
-    assert host._serve_one(("b", S), host.plugin_for("b"), waited=True) is True
+    assert host._serve(("b", S), host.plugin_for("b"), "serve")[-3:] == ["refused", "more", "idle"]
     assert not host._slots and host.counts.refused == 1
 
 

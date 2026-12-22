@@ -36,7 +36,7 @@ def resolve_refs_enabled() -> bool:
 def _is_scheme_ref(value: str) -> bool:
     """True if ``value`` looks like ``<scheme>:<rest>`` — a library/package ref, not a filesystem path.
 
-    Mirrors ``mas.runtime.engine.tools._looks_like_scheme_ref``: any single-segment
+    Mirrors ``mas.runtime.spec.tool_refs._looks_like_scheme_ref``: any single-segment
     prefix before the first ``:`` with no path separators is a resolvable scheme
     (``pkg://``, ``bundle://``, or any manifest-library scheme registered via the
     ``mas.runtime.manifest_libraries`` entry-point group — see

@@ -12,12 +12,15 @@ from typing import Any
 
 import pytest
 from kit_rows import one_row
+from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
+from mas.runtime.reliability.provider_caps import Probe
 from mas.testkit.contracts.tool_provider import (
     INVARIANTS,
     ToolProviderConformance,
     ToolProviderSubject,
     run_invariants,
     stub_mcp,
+    stub_mcp_down,
 )
 
 CALLS = {"echo": {"text": "hello"}}
@@ -27,6 +30,23 @@ SPEC = {"name": "echo", "description": "echo text", "parameters": {"type": "obje
 class Good:
     tools_claim: Any = "*"
     opened = False
+    flawed_down = False  # a mutant of the down behaviour sets it: the kit then builds its down provider from it
+
+    def __init__(self, down: bool = False, typed_errors: bool = False) -> None:
+        self.down, self.typed_errors = down, typed_errors
+
+    def _refused(self) -> ClassifiedFailure:
+        failure = ClassifiedFailure("server refused the connection", failure_class=FailureClass.UNAVAILABLE)
+        failure.sent = False
+        return failure
+
+    async def listing(self) -> tuple[str, ...]:
+        if self.down:
+            raise self._refused()
+        return tuple(spec["name"] for spec in self.list_tools())
+
+    async def probe(self) -> Probe:
+        return Probe(ok=False, error="refused") if self.down else Probe(ok=True)
 
     def has_tools(self) -> bool:
         return True
@@ -41,6 +61,10 @@ class Good:
         return asyncio.run(self.acall_tool(tool_name, arguments, **kwargs))
 
     async def acall_tool(self, tool_name: str, arguments: dict[str, Any], *, ctx: Any = None, user: str = "", **kw):
+        if self.down:
+            if self.typed_errors:
+                raise self._refused()
+            return {"is_error": True, "content": "server refused the connection"}
         self.opened = True
         if tool_name == "stall":
             await asyncio.sleep(3)
@@ -98,6 +122,7 @@ class Unstable(Good):
 
 class Hidden(Good):
     def __init__(self) -> None:
+        super().__init__()
         self.calls = 0
 
     def list_tools(self, *, ctx: Any = None):
@@ -133,6 +158,7 @@ class Mutates(Good):
 
 class Shares(Good):
     def __init__(self) -> None:
+        super().__init__()
         self._specs = [dict(SPEC, parameters={"type": "object", "properties": {}})]
 
     def list_tools(self, *, ctx: Any = None):
@@ -247,8 +273,68 @@ class SyncOnly:
         return {"echo": arguments.get("text", "")}
 
 
+class ListingAddsTool(Good):
+    async def listing(self):
+        return (*await super().listing(), "ghost")
+
+
+class ListingRepeats(Good):
+    async def listing(self):
+        return (*await super().listing(), "echo")
+
+
+class ProbeRaisesWhenDown(Good):
+    flawed_down = True
+
+    async def probe(self):
+        if self.down:
+            raise self._refused()
+        return Probe(ok=True)
+
+
+class ProbeAlwaysOk(Good):
+    flawed_down = True
+
+    async def probe(self):
+        return Probe(ok=True)
+
+
+class RaisesByDefault(Good):
+    flawed_down = True
+
+    async def acall_tool(self, tool_name, arguments, **kw):
+        if self.down:
+            raise self._refused()
+        return await super().acall_tool(tool_name, arguments, **kw)
+
+
+class SaysSent(Good):
+    flawed_down = True
+
+    def _refused(self):
+        failure = super()._refused()
+        failure.sent = True
+        return failure
+
+
+class ListingBareError(Good):
+    flawed_down = True
+
+    async def listing(self):
+        if self.down:
+            raise ConnectionRefusedError("refused")
+        return await super().listing()
+
+
 def verdict(cls: type, inv_id: str) -> str:
-    subject = ToolProviderSubject(cls, cls.__name__, CALLS, lambda: (cls(), "stall", {}), lambda p: int(p.opened))
+    subject = ToolProviderSubject(
+        cls,
+        cls.__name__,
+        CALLS,
+        lambda: (cls(), "stall", {}),
+        lambda p: int(p.opened),
+        lambda typed: (cls if cls.flawed_down else Good)(down=True, typed_errors=typed),
+    )
     row = one_row(run_invariants(subject, [inv_id]))
     return row[2]
 
@@ -271,6 +357,9 @@ MUTANTS = [
     (SharedSession, "TP-15"),
     (LeakyClose, "TP-16"),
     (ReprAnswer, "TP-17"),
+    (ListingAddsTool, "TP-18"),
+    (ProbeAlwaysOk, "TP-19"),
+    (RaisesByDefault, "TP-20"),
 ]
 EXTRA_MUTANTS = [
     (EnvelopeAnswer, "TP-17"),
@@ -280,17 +369,35 @@ EXTRA_MUTANTS = [
     (SetsEnvWhileReadOnly, "TP-14"),
     (StampsContext, "TP-15"),
     (CloseOnce, "TP-16"),
+    (ListingRepeats, "TP-18"),
+    (ProbeRaisesWhenDown, "TP-19"),
+    (SaysSent, "TP-20"),
+    (ListingBareError, "TP-20"),
 ]
 
 
 # an unstable listing is also not what a fresh provider lists, nor what the caller's own copy was
-COLLATERAL = {"Unstable": {"TP-03", "TP-08"}, "ReprAnswer": {"TP-09", "TP-12", "TP-15"}}
+COLLATERAL = {
+    "BadShape": {"TP-18"},
+    "Leaks": {"TP-18"},
+    "Unstable": {"TP-03", "TP-08"},
+    "ReprAnswer": {"TP-09", "TP-12", "TP-15"},
+}
 
 
 def test_a_provider_that_declares_no_door_or_close_is_not_held_to_them() -> None:
     subject = ToolProviderSubject(SyncOnly, "sync", CALLS)
     verdicts = {i: one_row(run_invariants(subject, [i]))[2] for i in INVARIANTS}
-    assert {i for i, v in verdicts.items() if v == "outside"} == {"TP-09", "TP-11", "TP-12", "TP-13", "TP-16"}
+    assert {i for i, v in verdicts.items() if v == "outside"} == {
+        "TP-09",
+        "TP-11",
+        "TP-12",
+        "TP-13",
+        "TP-16",
+        "TP-18",
+        "TP-19",
+        "TP-20",
+    }
     assert {v for v in verdicts.values() if v != "outside"} - {"ok", "skip"} == set()
 
 
@@ -322,10 +429,15 @@ class TestGoodConformance(ToolProviderConformance):
     def held_by(self, p):
         return int(p.opened)
 
+    def make_down(self, typed):
+        return GoodClaimed(down=True, typed_errors=typed)
+
 
 def test_mcp_with_an_explicit_claim_holds() -> None:
     rows = run_invariants(
-        ToolProviderSubject(lambda: stub_mcp(("echo",)), "mcp", CALLS, lambda: (stub_mcp(), "stall", {}))
+        ToolProviderSubject(
+            lambda: stub_mcp(("echo",)), "mcp", CALLS, lambda: (stub_mcp(), "stall", {}), None, stub_mcp_down
+        )
     )
     assert [(i, v, d) for i, _, v, d in rows if v != "ok"] == []
     assert dict((i, v) for i, _, v, _ in rows)["TP-11"] == "ok"

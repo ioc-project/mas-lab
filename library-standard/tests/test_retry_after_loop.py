@@ -15,7 +15,7 @@ from mas.library.standard.lib.retry.loop import acall_with_retry
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.reliability.classify import classify_llm_failure
 
-_LOOP = "mas.library.standard.lib.retry.loop"
+_CLOCK = "mas.runtime.driver.executors.clock"
 
 
 def _transient(retry_after_s: float | None) -> ClassifiedFailure:
@@ -49,12 +49,12 @@ def _async_flaky(failures: list[ClassifiedFailure]) -> Any:
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     sleeps: list[float] = []
-    monkeypatch.setattr(f"{_LOOP}.time.sleep", lambda seconds: sleeps.append(seconds))
+    monkeypatch.setattr(_CLOCK + ".time.sleep", lambda seconds: sleeps.append(seconds))
 
     async def fake_sleep(seconds: float) -> None:
         sleeps.append(seconds)
 
-    monkeypatch.setattr(f"{_LOOP}.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr(_CLOCK + ".asyncio.sleep", fake_sleep)
     return sleeps
 
 

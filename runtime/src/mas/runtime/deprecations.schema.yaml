@@ -1,0 +1,70 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+$schema: https://json-schema.org/draft/2020-12/schema
+title: DeprecationRegistry
+type: object
+additionalProperties: false
+required: [apiVersion, kind, metadata, spec]
+properties:
+  apiVersion:
+    const: mas/v1
+  kind:
+    const: DeprecationRegistry
+  metadata:
+    type: object
+    additionalProperties: false
+    required: [name]
+    properties:
+      name:
+        type: string
+        minLength: 1
+  spec:
+    type: object
+    additionalProperties: false
+    required: [defaults, rows]
+    properties:
+      defaults:
+        type: object
+        additionalProperties: false
+        required: [since, removal]
+        properties:
+          since:
+            type: string
+            pattern: '^[0-9]+(\.[0-9]+)*$'
+            description: The release that deprecated a row that names none.
+          removal:
+            type: [string, "null"]
+            pattern: '^[0-9]+(\.[0-9]+)*$'
+            description: The first release that no longer accepts a row that names none.
+      rows:
+        type: array
+        minItems: 1
+        items:
+          type: object
+          additionalProperties: false
+          required: [id, area, what, replacement]
+          properties:
+            id:
+              type: string
+              pattern: '^[a-z][a-z0-9_.-]*$'
+              description: The id a warning and an `x-deprecation` schema marker name.
+            area:
+              enum: [flag, manifest, plugin, api, lab]
+            what:
+              type: string
+              minLength: 1
+              description: What is deprecated, as the warning and the generated page say it.
+            replacement:
+              type: string
+              minLength: 1
+              description: What to use instead.
+            since:
+              type: string
+              pattern: '^[0-9]+(\.[0-9]+)*$'
+            removal:
+              type: [string, "null"]
+              pattern: '^[0-9]+(\.[0-9]+)*$'
+              description: The first release that no longer accepts it; null keeps the row, with no removal date.
+            docs:
+              type: string
+              description: A path under docs/ such as `manifests/infra.md#pipeline`.

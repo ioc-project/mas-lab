@@ -25,8 +25,8 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from mas.library.standard.lib.stack.call import LayerLifecycle
-from mas.runtime.engine.ainvoke import ainvoke_call, apreview_call
-from mas.runtime.engine.infra_pipeline import call_ctx
+from mas.runtime.contracts.engine import ainvoke_call, apreview_call
+from mas.runtime.layers.pipeline import call_ctx
 from mas.runtime.layers.probe import peer_prober_for, tool_prober_for
 from mas.runtime.layers.state import MemorySpecPort, RunningSpecPort, running_spec_of, spec_port_for, transition
 
@@ -89,19 +89,6 @@ class HealthProbeLayer(LayerLifecycle):
         self._clock = clock
         self._memory = MemorySpecPort()
         self.middleware_id = LAYER
-
-    @classmethod
-    def wrap(
-        cls,
-        inner: Any,
-        params: dict[str, Any] | None = None,
-        *,
-        call_kinds: tuple[str, ...] | None = None,
-    ) -> "HealthProbeLayer":
-        wrapped = cls(inner=inner, **dict(params or {}))
-        if call_kinds is not None:
-            wrapped.call_kinds = call_kinds
-        return wrapped
 
     def _port(self) -> RunningSpecPort:
         return spec_port_for(call_ctx(self.inner)) or self._memory

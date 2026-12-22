@@ -34,7 +34,7 @@ from mas.lab.benchmark.schedule.run_batch.load import LoadedExperiment
 from mas.lab.benchmark.schedule.run_batch.prepare import PreparedBatch
 from mas.lab.runners.context import RunContext
 from mas.lab.runners.invoke import invoke_runner
-from mas.runtime.trace_io import read_trace_text
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 
 logger = logging.getLogger(__name__)
 
@@ -401,7 +401,7 @@ async def _execute_batch(
     from mas.lab.benchmark.pipeline.channel import get_channel, install_channel
     from mas.lab.benchmark.pipeline.keys import run_key_from_parts
     from mas.lab.benchmark.pipeline.lifecycle import attempt_reset, begin_run, terminal_run
-    from mas.runtime.boundary.obs.event_stream import set_channel_emitter
+    from mas.runtime.contracts.events import set_channel_emitter
 
     _v2_keys: list = []
     # ``disabled`` neither reads nor writes the shared cache: its entries live in the results folder.
@@ -953,11 +953,7 @@ async def _execute_batch(
                     # the executor's deadline: the runner cancels its turns when it ends (this thread is not killed)
                     from mas.lab.benchmark.pipeline.ui_bridge import forward_native_to_channel
                     from mas.lab.runners.infer import infer_runner_id
-                    from mas.runtime.boundary.obs.event_stream import (
-                        EventStream,
-                        reset_event_stream,
-                        set_event_stream,
-                    )
+                    from mas.runtime.contracts.events import EventStream, reset_event_stream, set_event_stream
 
                     _runner_id = infer_runner_id(
                         execution_runner=_executor.runner,

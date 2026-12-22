@@ -28,15 +28,6 @@ def test_the_runtime_engine_spec_sets_it() -> None:
     assert cfg.machine_events == ("dp_scheduler", "activation")
 
 
-def test_verify_machines_is_the_old_name_of_machine_events() -> None:
-    from mas.runtime.spec.runtime_engine import apply_runtime_engine_to_kernel, normalize_runtime_engine_spec
-
-    cfg = apply_runtime_engine_to_kernel(
-        KernelConfig(), normalize_runtime_engine_spec({"engine": {"verify_machines": True}})
-    )
-    assert cfg.machine_events is True
-
-
 def test_a_kernel_without_machine_events_observes_nothing(on) -> None:
     kernel = RuntimeKernel(config=KernelConfig())
     kernel.transition(UserInputReceived(user_turn_id="t1", text="hi"))

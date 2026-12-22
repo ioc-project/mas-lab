@@ -97,13 +97,13 @@ from mas.library.lab.steps.data.to_dataframe import (
     _apply_transform,
     _parse_column_spec,
 )
+from mas.library.standard.lib.observability.trace_io import read_trace_text
 
 # Dataset path-ref resolution (pkg:// , lib: , relative). Imported at module top
 # so any import problem surfaces when this step is resolved at startup — never
 # mid-execution. (This is the one runtime-spec utility a bench step needs; it
 # ideally belongs in a shared low-level package rather than mas.runtime.)
 from mas.runtime.spec.source import resolve_path_ref
-from mas.runtime.trace_io import read_trace_text
 
 if TYPE_CHECKING:
     from mas.lab.benchmark.pipeline.executor import ExecutionContext

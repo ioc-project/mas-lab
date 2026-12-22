@@ -12,6 +12,10 @@ import json
 import logging
 from typing import Any, Callable
 
+from mas.library.standard.lib.llm.discovery import ModelListing
+from mas.library.standard.lib.llm.reasoning import ReasoningSettings, sanitize_assistant_message
+from mas.library.standard.lib.llm.request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
+from mas.library.standard.lib.llm.sse import sse_event
 from mas.library.standard.plugins.llm.http_protocol import (
     HttpLlmProtocol,
     araise_for_status,
@@ -22,9 +26,6 @@ from mas.library.standard.plugins.llm.media import gemini_text, gemini_user_part
 from mas.library.standard.plugins.llm.structured import schema_from_format
 from mas.library.standard.plugins.llm.thinking import gemini_thinking_config
 from mas.runtime.contracts.content_types import MediaStore
-from mas.runtime.engine.llm_reasoning import ReasoningSettings, sanitize_assistant_message
-from mas.runtime.engine.llm_request import apply_sampling_payload, merge_extra_body, sampling_settings_from_entry
-from mas.runtime.registry.llm_model_discovery import ModelListing
 from mas.runtime.reliability.classes import ClassifiedFailure, FailureClass
 from mas.runtime.reliability.classify import provider_failure
 from mas.runtime.secrets.ref import SecretRef
@@ -428,7 +429,7 @@ class _StreamAcc:
         return self.parts.emitted_any
 
     def feed(self, raw_line: Any, on_stream_chunk: Callable[[str], None] | None) -> None:
-        chunk = _sse_json(raw_line)
+        chunk = sse_event(raw_line, bare=True)
         if not chunk:
             return
         _raise_embedded_error(chunk)
@@ -455,18 +456,3 @@ class _StreamAcc:
             message["finish_reason"] = self.finish_reason
         _check_finish(self.raw_finish)
         return sanitize_assistant_message(message, exclude=reasoning.exclude)
-
-
-def _sse_json(raw_line: Any) -> dict[str, Any] | None:
-    line = raw_line if isinstance(raw_line, str) else raw_line.decode("utf-8", "replace")
-    if line.startswith("data:"):
-        line = line[len("data:") :].strip()
-    else:
-        line = line.strip()
-    if not line or line == "[DONE]":
-        return None
-    try:
-        chunk = json.loads(line)
-    except (TypeError, ValueError):
-        return None
-    return chunk if isinstance(chunk, dict) else None

@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from typing import Any
 
 from mas._dist import extra_spec
@@ -63,11 +62,6 @@ def a2a_row_grpc_reason(row: Any) -> str | None:
     return None
 
 
-def a2a_row_needs_grpc(row: Any) -> bool:
-    """True when an Application endpoint asks for the A2A gRPC transport."""
-    return a2a_row_grpc_reason(row) is not None
-
-
 def require_a2a_grpc(reason: str = _TRANSPORT_REASON) -> None:
     """Import the A2A gRPC stack or raise the extra-naming error."""
     load_a2a_grpc(reason)
@@ -89,27 +83,6 @@ def load_a2a_grpc(reason: str = _TRANSPORT_REASON) -> Any:
         return _import_a2a_grpc_stack()
     except ImportError as exc:
         raise A2AGrpcExtraError(reason) from exc
-
-
-def require_a2a_grpc_rows(rows: Iterable[tuple[str, Any]]) -> None:
-    """Fail at plan time when any row asks for A2A gRPC and the extra is missing."""
-    for _path, row in rows:
-        reason = a2a_row_grpc_reason(row)
-        if reason is not None:
-            require_a2a_grpc(reason)
-            return
-
-
-def collect_a2a_grpc_issues(data: dict[str, Any] | None) -> list[tuple[str, str]]:
-    """``(path, message)`` for each endpoint that needs the extra and cannot import the A2A gRPC stack."""
-    if grpc_is_importable():
-        return []
-    issues: list[tuple[str, str]] = []
-    for path, row in _endpoint_rows(data, ""):
-        reason = a2a_row_grpc_reason(row)
-        if reason is not None:
-            issues.append((path, a2a_grpc_needed_message(f"{path}: {reason}")))
-    return issues
 
 
 def _endpoint_rows(node: Any, path: str) -> list[tuple[str, dict[str, Any]]]:

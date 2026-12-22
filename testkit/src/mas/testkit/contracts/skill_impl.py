@@ -30,9 +30,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pytest
 from mas.testkit.contracts import skill_world as w
-from mas.testkit.contracts.base import Applies, make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -388,12 +387,14 @@ def declared(subject: SkillImplSubject) -> set[str]:
     return {"stdin"} if "stdin" in inspect.signature(cls.run_script).parameters else set()
 
 
-def run_invariants(subject: SkillImplSubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only, Applies("skill_impl", declared(subject)))
+KIT = Kit(INVARIANTS, "skill_impl", declared)
+run_invariants = KIT.run
 
 
-class SkillImplConformance:
+class SkillImplConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -404,14 +405,3 @@ class SkillImplConformance:
 
     def _subject(self) -> SkillImplSubject:
         return SkillImplSubject(self.make_plugin, self.plugin_name or getattr(self.plugin_class, "__name__", "plugin"))
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        subject = self._subject()
-        if why := Applies("skill_impl", declared(subject)).outside(inv_id):
-            pytest.skip(why)
-        try:
-            fn(subject)
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc

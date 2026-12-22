@@ -4,7 +4,7 @@
 """Rebuild ``llm-model-data.json``: the prompt-cache facts and the context window of every model, from three sources.
 
 Not imported by the runtime: the weekly ``Model data`` workflow runs it, or you do. It reads the LiteLLM price table,
-the models.dev ``api.json`` and our own ``llm-model-facts.yaml``, and writes one file the runtime loads.
+the models.dev ``api.json`` and our own ``llm-model-facts.yaml``, and writes one file the standard library loads.
 
 Who wins, field by field: our facts, then LiteLLM, then models.dev (which only adds the models LiteLLM lacks).
 ``--check`` prints nothing and exits 1 when the file would change. ``--from-litellm`` / ``--from-modelsdev`` read a
@@ -26,7 +26,7 @@ from typing import Any
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-SPEC_DIR = REPO_ROOT / "runtime" / "src" / "mas" / "runtime" / "spec"
+SPEC_DIR = REPO_ROOT / "library-standard" / "src" / "mas" / "library" / "standard" / "lib" / "llm" / "data"
 DATA_PATH = SPEC_DIR / "llm-model-data.json"
 FACTS_PATH = SPEC_DIR / "llm-model-facts.yaml"
 LITELLM_URL = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
@@ -164,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     sources = [
         {"id": "litellm", "url": LITELLM_URL, "sha256": hashlib.sha256(lite_bytes).hexdigest()},
         {"id": "models.dev", "url": MODELSDEV_URL, "sha256": hashlib.sha256(dev_bytes).hexdigest()},
-        {"id": "facts", "url": "runtime/src/mas/runtime/spec/llm-model-facts.yaml"},
+        {"id": "facts", "url": "library-standard/src/mas/library/standard/lib/llm/data/llm-model-facts.yaml"},
     ]
     version = date.today().strftime("%Y.%m.%d")
     text = render(models, sources, version)

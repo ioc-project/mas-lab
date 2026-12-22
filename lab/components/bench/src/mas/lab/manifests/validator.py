@@ -54,31 +54,6 @@ from mas.runtime import hostenv
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Schema files (JSON Schema Draft-07, YAML format)
-# ---------------------------------------------------------------------------
-
-_SCHEMA_DIR = None  # resolved lazily — see _schema_dir()
-
-
-def _schema_dir() -> Path:
-    global _SCHEMA_DIR
-    if _SCHEMA_DIR is None:
-        from mas.lab.schemas.paths import lab_schema_dir
-
-        _SCHEMA_DIR = lab_schema_dir()
-    return _SCHEMA_DIR
-
-
-#: Maps the ``kind`` parameter to the corresponding ``.schema.yaml`` file.
-_KIND_SCHEMA: Dict[str, str] = {
-    "experiment": "experiment.schema.yaml",
-    "pipeline": "pipeline.schema.yaml",
-    "lab-config": "lab-config.schema.yaml",
-    "lab": "lab.schema.yaml",
-    "dataset": "dataset.schema.yaml",
-}
-
-# ---------------------------------------------------------------------------
 # Environment-variable gates
 # ---------------------------------------------------------------------------
 
@@ -134,13 +109,11 @@ def detect_kind(data: Dict[str, Any]) -> Optional[str]:
 
 
 def _load_kind_schema(kind: str) -> Optional[Dict[str, Any]]:
-    schema_file = _schema_dir() / _KIND_SCHEMA.get(kind, "")
-    if not schema_file.exists():
-        logger.warning(
-            "[manifest][%s] schema file not found: %s — skipping schema validation",
-            kind,
-            schema_file,
-        )
+    from mas.ctl.validate.schemas import schema_path_for_kind
+
+    schema_file = schema_path_for_kind(kind)
+    if schema_file is None:
+        logger.warning("[manifest][%s] no schema for this kind — skipping schema validation", kind)
         return None
     with schema_file.open(encoding="utf-8") as fh:
         loaded = yaml.safe_load(fh)

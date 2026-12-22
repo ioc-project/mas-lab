@@ -37,8 +37,7 @@ def test_the_control_flag_exists_on_every_session_command(command: str) -> None:
     if command not in {"compile", "infra resolved"}:
         assert "--events-sink ROW" in out
     if command in {"chat", "tui", "serve", "run-mas"}:
-        assert "--events / --no-events" in out
-        assert "--events-format [" in out
+        assert "--events-format" not in out
     if command in {"chat", "tui", "run-mas"}:
         assert "--model" in out
 

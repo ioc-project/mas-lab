@@ -17,13 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-
-class SpecBindingError(ValueError):
-    """Agent spec context_sources binding violates the v2 contract."""
-
-
-def _normalize_plugin_id(name: str) -> str:
-    return (name or "").strip().replace("-", "_")
+from mas.runtime.spec.obs import SpecBindingError, normalize_obs_plugin
 
 
 def parse_context_sources(raw: Any) -> tuple[list[str], dict[str, dict[str, Any]]]:
@@ -40,25 +34,21 @@ def parse_context_sources(raw: Any) -> tuple[list[str], dict[str, dict[str, Any]
     if raw is None:
         return [], {}
     if not isinstance(raw, list):
-        raise SpecBindingError(
-            f"spec.context_sources must be a list, got {type(raw).__name__}"
-        )
+        raise SpecBindingError(f"spec.context_sources must be a list, got {type(raw).__name__}")
 
     plugins: list[str] = []
     configs: dict[str, dict[str, Any]] = {}
     for item in raw:
         if isinstance(item, str):
-            plugins.append(_normalize_plugin_id(item))
+            plugins.append(normalize_obs_plugin(item))
         elif isinstance(item, dict):
             for raw_name, cfg in item.items():
-                name = _normalize_plugin_id(str(raw_name))
+                name = normalize_obs_plugin(str(raw_name))
                 plugins.append(name)
                 if isinstance(cfg, dict):
                     configs[name] = dict(cfg)
         else:
-            raise SpecBindingError(
-                f"context_sources list entries must be str or dict, got {type(item).__name__}"
-            )
+            raise SpecBindingError(f"context_sources list entries must be str or dict, got {type(item).__name__}")
     return plugins, configs
 
 

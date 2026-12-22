@@ -3,7 +3,7 @@
 """The sandbox policy conformance kit: a plugin that reads a policy file of one format.
 
 A ``kind: Sandbox`` infra row points at a policy file and names its format; the ``sandbox_policy`` plugin of that
-``type`` turns the file into what a sandbox can enforce (:class:`mas.runtime.boundary.sandbox.SandboxPolicy`). What a
+``type`` turns the file into what a sandbox can enforce (:class:`mas.runtime.contracts.sandbox.SandboxPolicy`). What a
 format promises, and what these checks hold it to:
 
 * it reads a good file into the options the file means, and an empty file into the default of the format (SB-01, SB-07);
@@ -26,8 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import pytest
-from mas.testkit.contracts.base import make_registry, run_all
+from mas.testkit.contracts.base import Conformance, Kit, make_registry
 
 INVARIANTS, invariant = make_registry()
 
@@ -194,12 +193,14 @@ def subject_for(cls: type, plugin_name: str, params: dict) -> SandboxPolicySubje
     return SandboxPolicySubject(lambda: cls(**params), plugin_name)
 
 
-def run_invariants(subject: SandboxPolicySubject, only: list[str] | None = None) -> list[tuple[str, str, str, str]]:
-    return run_all(INVARIANTS, subject, only)
+KIT = Kit(INVARIANTS)
+run_invariants = KIT.run
 
 
-class SandboxPolicyConformance:
+class SandboxPolicyConformance(Conformance):
     """Pytest mixin: subclass it, set ``plugin_class`` and ``plugin_name``, and every invariant runs as a test."""
+
+    kit = KIT
 
     plugin_class: type | None = None
     plugin_name: str | None = None
@@ -208,11 +209,3 @@ class SandboxPolicyConformance:
         assert self.plugin_class is not None, "set plugin_class"
         name = self.plugin_name or getattr(self.plugin_class, "name", self.plugin_class.__name__)
         return SandboxPolicySubject(self.plugin_class, name)
-
-    @pytest.mark.parametrize("inv_id", list(INVARIANTS))
-    def test_invariant(self, inv_id: str) -> None:
-        statement, fn = INVARIANTS[inv_id]
-        try:
-            fn(self._subject())
-        except AssertionError as exc:
-            raise AssertionError(f"{inv_id}: {statement}\n{exc}") from exc
