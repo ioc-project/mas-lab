@@ -622,15 +622,11 @@ class SessionController:
     ) -> TurnResult:
         if text.strip().lower() == "/backtrack" or text.strip().lower().startswith("/backtrack "):
             return self._handle_backtrack(text)
-        inject_now = text.strip().lower().startswith("/steer ")
         with self._turn_lock:
             if self.inflight:
                 raise SessionBusy(self.session_id or "session", method="run_turn")
             self.inflight = True
         try:
-            if inject_now:
-                return await self._handle_steer(text, turn_id=turn_id, auto_hitl=auto_hitl)
-
             stripped = text.strip()
             if stripped.lower() == "/skills":
                 return self._handle_list_skills()

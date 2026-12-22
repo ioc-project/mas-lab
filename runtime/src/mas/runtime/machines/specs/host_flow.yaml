@@ -22,6 +22,8 @@ links:
   - {from: "timer_inbox.message", to: "host_flow.msg"}
   - {from: "host_flow.begin", to: "activation.start"}
   - {from: "dp_scheduler.answer", to: "host_flow.end", feedback: true}
+  - {from: "dp_scheduler.turn_over", to: "host_flow.end", feedback: true}
+  - {from: "host_flow.batch", to: "activation.start"}
 brought_by: [receive_api]
 check_bound: 2
 vars:

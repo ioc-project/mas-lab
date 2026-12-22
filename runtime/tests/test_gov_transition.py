@@ -55,7 +55,7 @@ def test_egress_tool_call_prefers_pending_tools_by_cid_over_shared_fields() -> N
     q = QProduct()
     q.pending_tool_name = "get_attractions"  # the (wrong, last-scheduled) shared field
     q.pending_tool_args = {"city": "Verdantia"}
-    q.pending_tools_by_cid[1] = ("lookup_schedule", {"origin": "A", "destination": "B"})
+    q.apply("calls", "bind", cid=1, name="lookup_schedule", args={"origin": "A", "destination": "B"})
 
     symbol = InvokeEngineIo(correlation_id=1, op="TOOL_CALL")
     t = build_gov_transition("egress", symbol, q=q, agent_id="agent-1")

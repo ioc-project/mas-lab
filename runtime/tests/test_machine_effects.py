@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import pytest
-from mas.runtime.machines import effects, spec
+from mas.runtime.machines import effects, runner, spec
 
 GATE = """schema: machine/v1
 name: gate
@@ -45,7 +45,7 @@ def registry(answer: str | None = "allow") -> dict[str, effects.Effect]:
 def build(answer: str | None = "allow"):
     reg = registry(answer)
     seen = reg.pop("seen")  # type: ignore[assignment]
-    return effects.Interpreter(spec.loads(GATE).check(), reg), seen
+    return runner.Interpreter(spec.loads(GATE).check(), reg), seen
 
 
 @pytest.mark.parametrize(
@@ -82,7 +82,7 @@ def test_an_effect_that_answers_outside_its_set_is_a_bug_not_a_move() -> None:
 
 def test_a_table_that_calls_an_effect_nobody_registered_is_refused() -> None:
     with pytest.raises(ValueError, match="not registered"):
-        effects.Interpreter(spec.loads(GATE).check(), {})
+        runner.Interpreter(spec.loads(GATE).check(), {})
 
 
 def test_a_table_with_no_input_for_an_answer_of_its_effect_is_refused() -> None:
@@ -92,7 +92,7 @@ def test_a_table_with_no_input_for_an_answer_of_its_effect_is_refused() -> None:
         "governance.check", "g/v1", ("allow", "hold", "block", "end"), lambda c: "allow"
     )
     with pytest.raises(ValueError, match="may answer 'end'"):
-        effects.Interpreter(spec.loads(GATE).check(), reg)
+        runner.Interpreter(spec.loads(GATE).check(), reg)
 
 
 def test_a_table_that_names_an_effect_or_an_answer_it_does_not_have_is_refused() -> None:
@@ -107,7 +107,7 @@ def test_effects_that_keep_asking_for_each_other_stop() -> None:
     assert again != GATE
     reg = registry("allow")
     reg.pop("seen")
-    run = effects.Interpreter(spec.loads(again).check(), reg)
+    run = runner.Interpreter(spec.loads(again).check(), reg)
     with pytest.raises(effects.EffectAnswerError, match="feed each other"):
         run.step(run.machine.initial(), "call")
 

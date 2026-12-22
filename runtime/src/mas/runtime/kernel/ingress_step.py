@@ -1,51 +1,348 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Apply ingress-side governance before τ append."""
+"""Apply ingress-side governance before τ append: the tables ``ingress``, ``checked``, ``judged``, ``accept``,
+``settle`` and ``passed`` of ``kernel.yaml``, carried out.
+
+The tables decide (is the result late, who is it for, what does each answer of governance do, what follows a result);
+the methods here are the steps they name (``do_<step>``), run in the order of the row, and the words they send
+(``say_<word>``). A step never
+chooses between two ways to go on: when a choice is left it is a row.
+"""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from typing import Any
 
+from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
 from mas.runtime.boundary.gov.telemetry import get_bound_observability
+from mas.runtime.boundary.hitl.presentation import tool_result_hitl_context
 from mas.runtime.boundary.ingress_validate import ingress_governance_valid
 from mas.runtime.boundary.turn_end import PASSED, turn_passed
+from mas.runtime.kernel.bus import AccountUsage, PolicyOffer
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.control_pipeline import control_on_egress_gov, control_on_result
-from mas.runtime.kernel.coord_hook import coord_after_ingress, coord_before_ingress
-from mas.runtime.kernel.coupling import (
-    apply_control_valid,
-    apply_gov_error,
-    apply_gov_terminate,
-    apply_ingress_deny,
-    gov_plugin_boundary_error,
-)
-from mas.runtime.kernel.egress_gate import emit_scheduled_egress
+from mas.runtime.kernel.coord_hook import coord
+from mas.runtime.kernel.egress_gate import Flow, emit_scheduled_egress
 from mas.runtime.kernel.envelope import (
     EnvelopeContext,
-    close_envelope,
     contract_kind_for_op,
     run_ingress_validate_envelope,
 )
-from mas.runtime.kernel.hitl_gate import emit_ingress_hitl_pause
-from mas.runtime.kernel.inflight import dismiss_inflight, pending_for_validate
 from mas.runtime.kernel.run_event import from_engine_return
-from mas.runtime.kernel.state import DpState, QProduct, RunLedger, end_turn
-from mas.runtime.machines.context import ctx_on_abort
-from mas.runtime.machines.memory import memory_on_ingress
-from mas.runtime.machines.model import model_on_abort, model_on_ingress, model_on_preempt
-from mas.runtime.machines.session import session_on_done
-from mas.runtime.machines.tool import tool_on_abort, tool_on_ingress
-from mas.runtime.machines.transport import transport_on_ingress
-from mas.runtime.schema.egress import EgressSymbol, EmitClientResponse, InvokeEngineIo, NoOp, RaiseBoundaryError
+from mas.runtime.kernel.state import DpState, QProduct, RunLedger
+from mas.runtime.schema.egress import (
+    EgressSymbol,
+    EmitClientResponse,
+    InvokeEngineIo,
+    RaiseBoundaryError,
+)
 from mas.runtime.schema.governance import GovernanceAction
+from mas.runtime.schema.hitl import HitlQuestionType, HitlResolveChoice
 from mas.runtime.schema.ingress import EngineIoReturn
 
 logger = logging.getLogger(__name__)
 
+_YES = {True: "yes", False: "no"}
+_OP = {"TOOL_CALL": "tool", "MEMORY_OP": "memory"}
+_ACTION = {
+    GovernanceAction.HITL: "hitl",
+    GovernanceAction.RETRY: "retry",
+    GovernanceAction.BACKTRACK: "backtrack",
+    GovernanceAction.BLOCK: "block",
+    GovernanceAction.TERMINATE: "terminate",
+    GovernanceAction.BLACKLIST: "blacklist",
+    GovernanceAction.SKIP: "skip",
+}
+_FINISH = {"preempted": "preempted", "replaced": "replaced"}
+
+
+class _In(Flow, events=("ingress", "checked", "judged", "accept", "settle", "passed")):
+    """What the steps of one result share, besides the chokepoint: the result and the mark of a refused one."""
+
+    inflight: list[int] = []  # replaced, never changed in place
+    last_cid = cid = 0
+    decision: IngressGovDecision | None = None
+    tool_name = ""
+    stopped: list[EgressSymbol] | None = None
+    then = "evaluate"
+
+    def __init__(
+        self, q: QProduct, run: RunLedger, config: KernelConfig, evaluate: Callable[..., Any], event: Any, refused: bool
+    ) -> None:
+        super().__init__(q, run, config)
+        self.evaluate, self.event, self.refused = evaluate, event, refused
+
+    @property
+    def tool(self) -> str:  # type: ignore[override]
+        assert self.env_ctx is not None
+        return self.env_ctx.tool_name
+
+    def do_warn_late(self) -> None:
+        # The call was already answered in the ledger (a pause answered it as interrupted). The real result comes too
+        # late: it is dropped, not appended, so the ledger never holds two rows for one call.
+        logger.warning("late result for call %s dropped: the ledger already answers it", self.event.correlation_id)
+
+    def do_prepare(self) -> None:
+        q, run = self.q, self.run
+        self.last_cid = run.events[-1].correlation_id if run.events else 0
+        self.inflight = q.calls.ids()
+        coord("before_ingress_governance", q)
+        self.env_ctx = _ingress_envelope_context(q, self.event, config=self.config)
+
+    def do_check(self) -> tuple[str, ...]:
+        valid = ingress_governance_valid(
+            self.event,
+            last_correlation_id=self.last_cid,
+            pending_correlation_id=self.q.calls.pending_cid,
+            inflight_correlation_ids=self.inflight,
+        )
+        if not valid:
+            self.verdict = "denied"
+        return ("checked", _YES[bool(valid)])
+
+    def do_apply_deny(self) -> None:
+        q = self.q
+        q.dp = DpState.IDLE
+        q.scheduled_egress = "NONE"
+        q.peer("ingress_denied")
+        q.apply("calls", "clear_waits")
+
+    def do_judge(self) -> tuple[str, ...]:
+        q, event, env_ctx = self.q, self.event, self.env_ctx
+        assert env_ctx is not None
+        op = _OP.get(env_ctx.scheduled_op, "llm")
+        kind = "tool_result" if event.response_kind == "TOOL_RESULT" else "other"
+        try:
+            self.decision = run_ingress_validate_envelope(env_ctx)
+        except Exception as exc:
+            self.error, self.verdict = exc, "failed"
+            return ("judged", "failed", op, "left", kind)
+        q.peer("result_checked")
+        action = self.verdict = _ACTION.get(self.decision.action, "allow")
+        spent = action == "retry" and q.facts.gov_retry_count >= self.config.max_gov_retries
+        return ("judged", action, op, "spent" if spent else "left", kind)
+
+    def do_open_result_hold(self) -> None:
+        q, event = self.q, self.event
+        # Allocated, not peeked: another hold or call raised in the same step must not get the same id.
+        self.cid = self.run.allocate_correlation_id()
+        from mas.runtime.machines.gov import gov_enter_hitl_pending
+
+        # The result of a batch call names its own tool; the last pending name is only right for a single call.
+        by_cid = q.calls.by_cid.get(event.correlation_id)
+        self.tool_name = by_cid[0] if by_cid is not None else q.calls.tool_name
+        gov_enter_hitl_pending(
+            q,
+            request_id=self.cid,
+            pending_schedule="NONE",
+            question_type=HitlQuestionType.CONFIRM.value,
+            tool_name=self.tool_name,
+            ingress_return=event.model_dump(mode="json"),
+        )
+
+    def do_count_retry(self) -> None:
+        self.q.apply("facts", "retried")
+
+    def do_queue_tool(self) -> None:
+        assert self.env_ctx is not None
+        self.q.apply("calls", "pending_tool", name=self.env_ctx.tool_name, args=self.env_ctx.tool_arguments)
+
+    def do_release_call(self) -> None:
+        # The failed call is answered (by its error): drop its wait, then ask again for the same kind of call.
+        q, cid = self.q, self.event.correlation_id
+        q.apply("calls", "dismiss", cid=cid)
+        q.apply("calls", "unbind", cid=cid)
+        q.apply("calls", "take_slot", cid=cid)  # the retried call keeps its slot
+
+    def _reschedule(self, op: str) -> None:
+        q = self.q
+        q.scheduled_egress = op  # type: ignore[assignment]
+        q.dp = DpState.EGRESS_PENDING
+        q.peer("retried")
+        self.out.extend(emit_scheduled_egress(q, self.run, self.config))
+
+    def do_reschedule_tool(self) -> None:
+        self._reschedule("TOOL_CALL")
+
+    def do_reschedule_llm(self) -> None:
+        self._reschedule("LLM_CALL")
+
+    def do_bind_tool(self) -> None:
+        assert self.env_ctx is not None
+        for sym in self.out:
+            if isinstance(sym, InvokeEngineIo) and sym.op == "TOOL_CALL":
+                self.q.apply(
+                    "calls",
+                    "bind",
+                    cid=sym.correlation_id,
+                    name=self.env_ctx.tool_name,
+                    args=self.env_ctx.tool_arguments,
+                )
+
+    def do_refuse_result(self) -> None:
+        """A tool result keeps the original id with empty text so the tool machine finishes."""
+        self.event = self.event.model_copy(update={"text": "", "response_kind": "TOOL_RESULT"})
+        self.refused = True
+
+    def do_replace_reply(self) -> None:
+        """A model reply that asked for a tool is stopped; it is not rewritten as a fake tool result (that would still
+        schedule the tool)."""
+        self.event = self.event.model_copy(
+            update={"response_kind": "MODEL_TEXT", "next_step": "STOP", "tool_name": "", "parallel_tools": ()}
+        )
+
+    def do_commit(self) -> None:
+        self.out.extend(
+            commit_engine_io_return(
+                self.q, self.run, self.event, config=self.config, evaluate=self.evaluate, refused=self.refused
+            )
+        )
+
+    def do_idle(self) -> None:
+        self.q.dp = DpState.IDLE
+
+    def do_record(self) -> None:
+        q, run, event, config = self.q, self.run, self.event, self.config
+        # A result that is not the newest id (siblings of a batch, a result released by a hold) goes in by id.
+        late = bool(run.events) and event.correlation_id < run.events[-1].correlation_id
+        run_append = run.append_inflight if self.inflight or late else run.append
+        if event.usage:
+            config.bus.ask(AccountUsage(event.usage, event.pricing, event.correlation_id))
+        calls = q.calls
+        called = calls.by_cid.get(event.correlation_id)
+        if called is None and calls.tool_name and event.correlation_id == calls.pending_cid:
+            called = (calls.tool_name, calls.tool_args)  # the single call just sent (a batch has its own map)
+        # Name the call this result answers: results can arrive and be released in any order, and the transcript
+        # binds a result to its tool call by this, not by position.
+        row = from_engine_return(
+            event,
+            called=called if event.response_kind in {"TOOL_RESULT", "ERROR"} else None,
+            call_id=calls.slots.get(event.correlation_id, ""),
+            placeholder=self.refused,
+        )
+        if config.policies is not None and row.tool_name and event.response_kind in {"TOOL_RESULT", "ERROR"}:
+            # hook dp_scheduler.result: the tables learn what came back (a workflow moves on); no value is offered
+            config.bus.ask(
+                PolicyOffer(
+                    "dp_scheduler.result",
+                    {
+                        "op": "TOOL_RESULT",
+                        "tool": row.tool_name,
+                        "args": row.tool_arguments,
+                        "ok": event.response_kind == "TOOL_RESULT",
+                    },
+                )
+            )
+        run_append(row)
+        if event.offered_tools is not None:
+            q.offered_tools = tuple(event.offered_tools)
+        if event.next_step == "TOOL_CALL":
+            q.apply("calls", "pending_tool", name=event.tool_name, args=event.tool_arguments)
+        if event.next_step == "PARALLEL_TOOL_CALLS":
+            q.parallel_tool_batch = [
+                {"tool_name": spec.tool_name, "tool_arguments": dict(spec.tool_arguments)}
+                for spec in event.parallel_tools
+            ]
+        q.peer("ingress", kind=event.response_kind, preempt=event.finish_reason in {"preempted", "replaced"})
+
+    def do_dismiss(self) -> None:
+        self.q.apply("calls", "dismiss", cid=self.event.correlation_id)
+
+    def do_settle(self) -> tuple[str, ...]:
+        q, event = self.q, self.event
+        return (
+            "settle",
+            _YES[bool(self.inflight) and bool(q.calls.waits)],
+            _FINISH.get(event.finish_reason or "", "done"),
+            "tool_result" if event.response_kind == "TOOL_RESULT" else "other",
+            _YES[bool(q.calls.queued)],
+        )
+
+    def do_peer_waiting(self) -> None:
+        self.q.peer("waiting_tool")
+
+    def do_none_in_flight(self) -> None:
+        q = self.q
+        q.peer("none_in_flight")
+        q.pending_engine_correlation_id = 0
+        q.apply("calls", "forget_batch")
+
+    def do_to_ctx_build(self) -> None:
+        # Decode stopped; the turn is not finished. M_model is IDLE so the follow-up LLM_CALL after
+        # OperatorSteerReceived is a new CALLING.
+        self.q.dp = DpState.CTX_BUILD
+
+    def do_to_idle(self) -> None:
+        # Prefix discarded; a follow-up UserInputReceived starts a new turn.
+        q = self.q
+        q.dp = DpState.IDLE
+        q.peer("ctx_aborted")
+        q.scheduled_egress = "NONE"
+
+    def do_clear_queue(self) -> None:
+        self.q.apply("calls", "queue_clear")  # an error or a stop ends the one-at-a-time run
+
+    def do_evaluating(self) -> None:
+        self.q.dp = DpState.EVALUATING
+
+    def do_valid(self) -> None:
+        self.q.peer("valid")
+        coord("after_ingress_allowed", self.q)
+
+    def do_check_passed(self) -> tuple[str, ...]:
+        self.stopped = stop_if_passed(self.q, self.run, self.config)
+        return ("passed", _YES[self.stopped is not None], _YES[bool(self.q.calls.queued)])
+
+    def say_ask_result(self) -> None:
+        actions = [HitlResolveChoice.ALLOW, HitlResolveChoice.BLOCK, HitlResolveChoice.SKIP]
+        # User-facing "context"; kernel commits to working memory on ALLOW/steer.
+        ctx = tool_result_hitl_context(self.q, self.event, tool_name=self.tool_name)
+        self.ask(self.cid, "Include tool result in context?", HitlQuestionType.CONFIRM, actions, "NONE", ctx)
+
+    def say_ingress_denied(self) -> None:
+        self.out.append(RaiseBoundaryError(code="INGRESS_DENIED", recoverable=True))
+
+    def say_retry_exhausted(self) -> None:
+        self.out.append(RaiseBoundaryError(code="INGRESS_RETRY_EXHAUSTED", recoverable=True))
+
+    def say_backtrack(self) -> None:
+        assert self.decision is not None
+        self.out.append(
+            RaiseBoundaryError(
+                code="INGRESS_BACKTRACK", recoverable=True, message=self.decision.message or self.event.text
+            )
+        )
+
+    def say_block(self) -> None:
+        d = self.decision
+        assert d is not None
+        self.out.append(
+            RaiseBoundaryError(
+                code=d.boundary_code or "INGRESS_GOV_BLOCK", recoverable=d.recoverable, message=d.message
+            )
+        )
+
+    def say_terminate(self) -> None:
+        self.out.append(RaiseBoundaryError(code="INGRESS_GOV_TERMINATE", recoverable=False))
+
+    def say_missing_tool_name(self) -> None:
+        self.out.append(
+            RaiseBoundaryError(
+                code="MISSING_TOOL_NAME", recoverable=False, message="ENGINE returned TOOL_CALL without tool_name"
+            )
+        )
+
+    def say_passed(self) -> None:
+        assert self.stopped is not None
+        self.out.extend(self.stopped)
+
 
 def _ingress_hitl_skipped(q: QProduct, config: KernelConfig, event: EngineIoReturn) -> bool:
     """A result hold was already answered this turn, whether the flag or a plugin asked for it."""
-    return bool(config.hitl_once_per_turn and q.hitl_results_approved_turn and event.response_kind == "TOOL_RESULT")
+    return bool(
+        config.hitl_once_per_turn and q.facts.hitl_results_approved_turn and event.response_kind == "TOOL_RESULT"
+    )
 
 
 def commit_engine_io_return(
@@ -57,105 +354,13 @@ def commit_engine_io_return(
     evaluate,
     refused: bool = False,
 ) -> list[EgressSymbol]:
-    """Accept an engine return into the ledger. ``refused``: the row stands for a result governance dropped."""
-    inflight = pending_for_validate(q)
-    if event.next_step == "TOOL_CALL" and not (event.tool_name or "").strip():
-        q.dp = DpState.IDLE
-        return [
-            RaiseBoundaryError(
-                code="MISSING_TOOL_NAME",
-                recoverable=False,
-                message="ENGINE returned TOOL_CALL without tool_name",
-            )
-        ]
-    # A result that is not the newest id (siblings of a batch, a result released by a hold) goes in by id.
-    late = bool(run.events) and event.correlation_id < run.events[-1].correlation_id
-    run_append = run.append_inflight if inflight or late else run.append
-    row = from_engine_return(event)
-    if event.usage:
-        from mas.runtime.state.accounting import record_usage
-
-        record_usage(config, event.usage, event.pricing, cid=event.correlation_id)
-    called = q.pending_tools_by_cid.get(event.correlation_id)
-    if called is None and q.pending_tool_name and event.correlation_id == q.pending_engine_correlation_id:
-        called = (q.pending_tool_name, q.pending_tool_args)  # the single call just sent (a batch has its own map)
-    if called is not None and event.response_kind in {"TOOL_RESULT", "ERROR"}:
-        # Name the call this result answers: results can arrive and be released in any order, and the
-        # transcript binds a result to its tool call by this, not by position.
-        row.tool_name, row.tool_arguments = called[0], dict(called[1])
-    row.call_id = q.call_slots.get(event.correlation_id, "")
-    row.placeholder = refused
-    if config.policies is not None and row.tool_name and event.response_kind in {"TOOL_RESULT", "ERROR"}:
-        # hook dp_scheduler.result: the tables learn what came back (a workflow moves on); no value is offered
-        config.policies.offer(
-            "dp_scheduler.result",
-            {
-                "op": "TOOL_RESULT",
-                "tool": row.tool_name,
-                "args": row.tool_arguments,
-                "ok": event.response_kind == "TOOL_RESULT",
-            },
-        )
-    run_append(row)
-    if event.offered_tools is not None:
-        q.offered_tools = tuple(event.offered_tools)
-    if event.next_step == "TOOL_CALL":
-        q.pending_tool_name = event.tool_name
-        q.pending_tool_args = dict(event.tool_arguments)
-    if event.next_step == "PARALLEL_TOOL_CALLS":
-        q.parallel_tool_batch = [
-            {"tool_name": spec.tool_name, "tool_arguments": dict(spec.tool_arguments)} for spec in event.parallel_tools
-        ]
-    q.session = session_on_done(q.session)
-    q.memory = memory_on_ingress(q.memory)
-    q.transport = transport_on_ingress(q.transport, response_kind=event.response_kind)
-    if event.finish_reason in {"preempted", "replaced"}:
-        q.model = model_on_preempt(q.model)
-    elif q.model.value == "CALLING":
-        q.model = model_on_ingress(q.model, response_kind=event.response_kind)
-    if q.tool.value == "EXECUTING":
-        q.tool = tool_on_ingress(q.tool, response_kind=event.response_kind)
-    if inflight:
-        dismiss_inflight(q, event.correlation_id)
-        if q.inflight_correlation_ids:
-            q.inflight_kind = "TOOL"
-            q.dp = DpState.AWAITING_INGRESS
-            return [NoOp()]
-    q.inflight_kind = "NONE"
-    q.pending_engine_correlation_id = 0
-    q.pending_tools_by_cid.clear()
-    q.call_slots.clear()
-    if event.finish_reason == "preempted":
-        # Decode stopped; the turn is not finished. M_model is IDLE so the
-        # follow-up LLM_CALL after OperatorSteerReceived is a new CALLING.
-        q.dp = DpState.CTX_BUILD
-        apply_control_valid(q)
-        coord_after_ingress(q)
-        return [NoOp()]
-    if event.finish_reason == "replaced":
-        # Prefix discarded; a follow-up UserInputReceived starts a new turn.
-        q.dp = DpState.IDLE
-        q.ctx = ctx_on_abort(q.ctx)
-        q.scheduled_egress = "NONE"
-        apply_control_valid(q)
-        coord_after_ingress(q)
-        return [NoOp()]
-    if q.queued_tools and event.response_kind != "TOOL_RESULT":
-        q.queued_tools.clear()  # an error or a stop ends the one-at-a-time run
-    q.dp = DpState.EVALUATING
-    apply_control_valid(q)
-    coord_after_ingress(q)
-    stopped = stop_if_passed(q, run, config)
-    if stopped is not None:
-        q.queued_tools.clear()
-        return stopped
-    if q.queued_tools:
-        from mas.runtime.kernel.parallel_tools import advance_tool_queue
-
-        queued = advance_tool_queue(q, run, config)
-        if queued is not None:
-            return queued
-    return evaluate(q, run, config=config)
+    """Accept an engine return into the ledger (the table ``accept``). ``refused``: the row stands for a result
+    governance dropped."""
+    go = _In(q, run, config, evaluate, event, refused)
+    go.inflight = q.calls.ids()
+    unnamed = event.next_step == "TOOL_CALL" and not (event.tool_name or "").strip()
+    go.carry("accept", _YES[unnamed], _YES[bool(go.inflight)])
+    return go.out
 
 
 def _ingress_envelope_context(
@@ -164,39 +369,24 @@ def _ingress_envelope_context(
     *,
     config: KernelConfig,
 ) -> EnvelopeContext:
-    # q.tool.value flips EXECUTING -> DONE as soon as the FIRST result of an
-    # inflight batch (multiple tool calls dispatched together) is committed
-    # (see tool_on_ingress, called from commit_engine_io_return) — by the
-    # time the 2nd/3rd result's own apply_engine_io_return call reads it,
-    # it already reads "DONE", so this would wrongly resolve to "LLM_CALL"
-    # for every result but the first. That breaks CONTRACT_END's
-    # (correlation_id, op)-keyed lookup in ObservabilityOperator, silently
-    # leaking those calls' frames on the call-frame stack forever (they never
-    # get popped) — which then corrupts parent_call_id for every subsequent,
-    # unrelated call on that stack. q.pending_tools_by_cid holds an entry per
-    # correlation_id for every TOOL_CALL dispatched as part of a batch, and —
-    # unlike q.tool — isn't cleared until the WHOLE batch is dismissed, so it
-    # reliably answers "was THIS specific correlation_id a tool call" even
-    # after an earlier sibling's ingress already moved q.tool off EXECUTING.
-    # The wait registered for the cid names its op (a retried call has a new cid that is in no batch map).
-    wait_op = next((w.op for w in q.outbound_waits if w.correlation_id == event.correlation_id), "NONE")
+    # A result is a tool call's when the wait registered for its cid says so (a retried call has a new cid that is in no
+    # batch map), when the cid is in a batch map, or (no wait) when q.tool is still EXECUTING. Not q.tool alone: it
+    # flips to DONE at the FIRST result of a batch, so the 2nd and 3rd would resolve to "LLM_CALL", CONTRACT_END's
+    # (correlation_id, op) lookup would miss and the frames of those calls would stay on the observer's stack for good,
+    # corrupting the parent of every later call. The batch map is only cleared when the WHOLE batch is dismissed.
+    wait_op = q.calls.op_of(event.correlation_id)
     is_tool_call = (
         wait_op == "TOOL_CALL"
-        or event.correlation_id in q.pending_tools_by_cid
+        or event.correlation_id in q.calls.by_cid
         or (wait_op == "NONE" and q.tool.value == "EXECUTING")
     )
-    # Memory ops dispatch one at a time (no parallel-batch tracking needed the
-    # way tool calls have q.pending_tools_by_cid), so q.memory's own in-flight
-    # states are enough to tell a MEMORY_OP return apart from an LLM_CALL one.
-    # Without this, a memory op's ingress return silently resolved to
-    # "LLM_CALL", corrupting its (correlation_id, op)-keyed call_id lookup in
-    # ObservabilityOperator (it would look for "MEMORY_OP" at open time but
-    # "LLM_CALL" at close time — two different call_ids for the same call).
+    # A memory op dispatches one at a time, so q.memory's in-flight states tell it from an LLM_CALL return (else it
+    # would open as "MEMORY_OP" and close as "LLM_CALL": two call ids for one call in the observer).
     is_memory_op = not is_tool_call and (wait_op == "MEMORY_OP" or q.memory.value in ("QUERYING", "WRITING"))
     scheduled_op = "TOOL_CALL" if is_tool_call else "MEMORY_OP" if is_memory_op else "LLM_CALL"
-    tool_name = q.pending_tool_name
-    tool_arguments = dict(q.pending_tool_args or {})
-    by_cid = q.pending_tools_by_cid.get(event.correlation_id)
+    tool_name = q.calls.tool_name
+    tool_arguments = dict(q.calls.tool_args)
+    by_cid = q.calls.by_cid.get(event.correlation_id)
     if by_cid is not None:
         tool_name, tool_arguments = by_cid[0], dict(by_cid[1] or {})
     return EnvelopeContext(
@@ -221,94 +411,10 @@ def apply_engine_io_return(
     config: KernelConfig,
     evaluate,
 ) -> list[EgressSymbol]:
-    if any(row.correlation_id == event.correlation_id for row in run.events):
-        # The call was already answered in the ledger (a pause answered it as interrupted). The real result
-        # comes too late: it is dropped, not appended, so the ledger never holds two rows for one call.
-        logger.warning("late result for call %s dropped: the ledger already answered it", event.correlation_id)
-        return [NoOp()]
-    last_cid = run.events[-1].correlation_id if run.events else 0
-    inflight = pending_for_validate(q)
-    coord_before_ingress(q)
-    env_ctx = _ingress_envelope_context(q, event, config=config)
-    if not ingress_governance_valid(
-        event,
-        last_correlation_id=last_cid,
-        pending_correlation_id=q.pending_engine_correlation_id,
-        inflight_correlation_ids=inflight,
-    ):
-        apply_ingress_deny(q)
-        close_envelope(env_ctx, error="INGRESS_DENIED")
-        return [RaiseBoundaryError(code="INGRESS_DENIED", recoverable=True)]
-
-    try:
-        ingress_decision = run_ingress_validate_envelope(env_ctx)
-    except Exception as exc:
-        close_envelope(env_ctx, error="GOV_PLUGIN_ERROR")
-        apply_gov_error(q)
-        return [gov_plugin_boundary_error(exc)]
-    action = ingress_decision.action
-    control_on_result(q)
-    control_on_egress_gov(q)
-
-    if action == GovernanceAction.HITL:
-        # Allocated, not peeked: another hold or call raised in the same step must not get the same id.
-        cid = run.allocate_correlation_id()
-        return emit_ingress_hitl_pause(q, cid=cid, event=event)
-
-    if action == GovernanceAction.RETRY:
-        if q.gov_retry_count >= config.max_gov_retries:
-            end_turn(q)
-            return [RaiseBoundaryError(code="INGRESS_RETRY_EXHAUSTED", recoverable=True)]
-        q.gov_retry_count += 1
-        # The failed call is answered (by its error): drop its wait, then ask again for the same kind of call.
-        is_tool = env_ctx.scheduled_op == "TOOL_CALL"
-        if is_tool:
-            q.pending_tool_name, q.pending_tool_args = env_ctx.tool_name, dict(env_ctx.tool_arguments)
-        dismiss_inflight(q, event.correlation_id)
-        q.pending_tools_by_cid.pop(event.correlation_id, None)
-        q.pending_call_id = q.call_slots.pop(event.correlation_id, "")  # the retried call keeps its slot
-        q.scheduled_egress = "TOOL_CALL" if is_tool else "LLM_CALL"
-        q.dp = DpState.EGRESS_PENDING
-        q.inflight_kind = "NONE"
-        q.model = model_on_abort(q.model) if q.model.value == "ERROR" else q.model
-        q.tool = tool_on_abort(q.tool) if q.tool.value == "ERROR" else q.tool
-        out = emit_scheduled_egress(q, run, config)
-        if is_tool:
-            for sym in out:
-                if isinstance(sym, InvokeEngineIo) and sym.op == "TOOL_CALL":
-                    q.pending_tools_by_cid[sym.correlation_id] = (env_ctx.tool_name, dict(env_ctx.tool_arguments))
-        return out
-
-    if action == GovernanceAction.BACKTRACK:
-        apply_ingress_deny(q)
-        return [
-            RaiseBoundaryError(
-                code="INGRESS_BACKTRACK",
-                recoverable=True,
-                message=ingress_decision.message or event.text,
-            )
-        ]
-
-    if action == GovernanceAction.BLOCK:
-        end_turn(q)
-        code = ingress_decision.boundary_code or "INGRESS_GOV_BLOCK"
-        msg = ingress_decision.message
-        recoverable = ingress_decision.recoverable
-        return [RaiseBoundaryError(code=code, recoverable=recoverable, message=msg)]
-
-    if action == GovernanceAction.TERMINATE:
-        apply_gov_terminate(q)
-        return [RaiseBoundaryError(code="INGRESS_GOV_TERMINATE", recoverable=False)]
-
-    if action == GovernanceAction.BLACKLIST:
-        if env_ctx.scheduled_op == "TOOL_CALL" and env_ctx.tool_name not in q.tool_blacklist:
-            q.tool_blacklist.append(env_ctx.tool_name)
-        return _commit_skip(q, run, event, config=config, evaluate=evaluate)
-
-    if action == GovernanceAction.SKIP:
-        return _commit_skip(q, run, event, config=config, evaluate=evaluate)
-
-    return commit_engine_io_return(q, run, event, config=config, evaluate=evaluate)
+    late = any(row.correlation_id == event.correlation_id for row in run.events)
+    go = _In(q, run, config, evaluate, event, False)
+    go.carry("ingress", _YES[late])
+    return go.out
 
 
 _MORE = frozenset({"TOOL_CALL", "PARALLEL_TOOL_CALLS", "LLM_CALL"})  # the turn would go on
@@ -323,31 +429,3 @@ def stop_if_passed(q: QProduct, run: RunLedger, config: KernelConfig) -> list[Eg
     q.dp = DpState.IDLE
     q.scheduled_egress = "NONE"
     return [EmitClientResponse(content=PASSED)]
-
-
-def _commit_skip(
-    q: QProduct,
-    run: RunLedger,
-    event: EngineIoReturn,
-    *,
-    config: KernelConfig,
-    evaluate,
-) -> list[EgressSymbol]:
-    """Skip an accepted return without leaking it, and without running a tool.
-
-    A tool result keeps the original id with empty text so the tool machine
-    finishes. A model reply that asked for a tool is stopped; it is not
-    rewritten as a fake tool result (that would still schedule the tool).
-    """
-    if event.response_kind == "TOOL_RESULT":
-        skipped = event.model_copy(update={"text": "", "response_kind": "TOOL_RESULT"})
-        return commit_engine_io_return(q, run, skipped, config=config, evaluate=evaluate, refused=True)
-    skipped = event.model_copy(
-        update={
-            "response_kind": "MODEL_TEXT",
-            "next_step": "STOP",
-            "tool_name": "",
-            "parallel_tools": (),
-        }
-    )
-    return commit_engine_io_return(q, run, skipped, config=config, evaluate=evaluate)

@@ -6,17 +6,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import pytest
 from mas.runtime.boundary.obs.observability_plugin import ObservabilityPlugin
 from mas.runtime.boundary.obs.operator import ObservabilityOperator
 from mas.runtime.boundary.obs.transition import TransitionEvent
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.coupling import GovDecision
-from mas.runtime.kernel.inflight import pending_for_validate
 from mas.runtime.kernel.ingress_step import apply_engine_io_return
 from mas.runtime.kernel.parallel_tools import schedule_parallel_tools_egress
 from mas.runtime.kernel.runtime_context import runtime_binding
 from mas.runtime.kernel.state import DpState, QProduct, RunLedger
-from mas.runtime.schema.egress import InvokeEngineIo, RaiseBoundaryError
+from mas.runtime.schema.egress import InvokeEngineIo, NoOp, RaiseBoundaryError
 from mas.runtime.schema.ingress import EngineIoReturn, ToolCallSpec
 
 
@@ -143,7 +143,7 @@ def test_parallel_batch_one_denial_keeps_allowed_calls() -> None:
     assert len(allowed) == 2
     names = {q.pending_tools_by_cid[sym.correlation_id][0] for sym in allowed}
     assert names == {"tool_0", "tool_2"}
-    assert pending_for_validate(q) == [sym.correlation_id for sym in allowed]
+    assert q.calls.ids() == [sym.correlation_id for sym in allowed]
     denials = [row for row in run.events if row.placeholder]
     assert len(denials) == 1
     assert "tool_1 is denied" in denials[0].text
@@ -163,8 +163,8 @@ def test_parallel_batch_all_denied_hands_the_denials_back_to_the_pattern() -> No
 
     out = schedule_parallel_tools_egress(q, run, config, tools)
 
-    assert not any(isinstance(sym, (RaiseBoundaryError, InvokeEngineIo)) for sym in out)
-    assert q.dp == DpState.EVALUATING and q.scheduled_egress == "NONE"
+    assert out == [NoOp()]
+    assert q.dp == DpState.EVALUATING and q.scheduled_egress == "NONE" and q.calls.tool_name == ""
     assert {row.text for row in run.events if row.placeholder} == {
         "tool_0 is denied",
         "tool_1 is denied",
@@ -192,7 +192,7 @@ def test_parallel_batch_hitl_does_not_orphan_earlier_siblings() -> None:
     hitl_cid = next(sym.request_id for sym in out if isinstance(sym, EmitHitlRequest))
     invoked = {sym.correlation_id for sym in out if isinstance(sym, InvokeEngineIo)}
     assert len(invoked) == 1
-    assert set(pending_for_validate(q)) == {hitl_cid} | invoked
+    assert set(q.calls.ids()) == {hitl_cid} | invoked
     assert set(q.pending_tools_by_cid) == invoked
     assert [t["tool_name"] for t in q.queued_tools] == ["tool_2"]
 
@@ -225,7 +225,7 @@ def _batch_invariants(decisions: tuple[GovDecision, ...]) -> None:
     paused = {sym.request_id for sym in out if isinstance(sym, EmitHitlRequest)}
     ctx = f"decisions={[d.value for d in decisions]}"
     # 1. Every outbound wait has an emitted call, and every emitted call a wait.
-    assert set(pending_for_validate(q)) - paused == invoked, ctx
+    assert set(q.calls.ids()) - paused == invoked, ctx
     assert set(q.pending_tools_by_cid) == emitted, ctx
     # 2. A batch that ends in an error emits no tool call at all (a hold does not end it: see below).
     stopped = any(isinstance(sym, RaiseBoundaryError) for sym in out)
@@ -251,3 +251,63 @@ def test_parallel_batch_commits_as_a_unit_for_every_decision_combination() -> No
     for size in (2, 3):
         for combo in product(list(GovDecision), repeat=size):
             _batch_invariants(combo)
+
+
+class _Scripted:
+    """Governance that answers each tool by its name."""
+
+    def __init__(self, **answers: GovDecision) -> None:
+        self.answers = answers
+
+    def evaluate_egress(self, intent, *, config):  # noqa: ANN001, ARG002
+        return self.answers.get(intent.tool_name, GovDecision.ALLOW), "scripted", "scripted"
+
+
+def _specs(count: int) -> list[ToolCallSpec]:
+    return [ToolCallSpec(tool_name=f"tool_{i}", tool_arguments={}) for i in range(count)]
+
+
+def test_no_calls_asks_the_single_call_already_named() -> None:
+    # Kills: the row ``batch`` for no tool calls (the pattern named one call itself) not scheduling it.
+    q = QProduct()
+    q.apply("calls", "pending_tool", name="solo", args={"a": 1})
+    out = schedule_parallel_tools_egress(q, RunLedger(), KernelConfig(), [])
+    assert [type(s) for s in out] == [InvokeEngineIo] and q.calls.tool_name == "solo"
+
+
+@pytest.mark.parametrize("parallel", [True, False])
+def test_a_new_batch_forgets_the_map_of_the_previous_one(parallel: bool) -> None:
+    # Kills: a batch that keeps the calls of the reply before it (their results would be bound to the new calls).
+    q = QProduct()
+    q.apply("calls", "bind", cid=99, name="old", args={})
+    schedule_parallel_tools_egress(q, RunLedger(), KernelConfig(parallel_tool_calls=parallel), _specs(2))
+    assert 99 not in q.calls.by_cid
+
+
+def test_a_call_held_first_leaves_the_batch_waiting_for_the_human() -> None:
+    # Kills: a hold in a batch that leaves the kernel scheduling the held call (the dp and the scheduled call are the
+    # hold's: it waits on ingress and nothing is scheduled), and the calls after it not queued.
+    config = KernelConfig(parallel_tool_calls=True, egress_governance_plugin=_Scripted(tool_0=GovDecision.HITL))
+    q = QProduct()
+    out = schedule_parallel_tools_egress(q, RunLedger(), config, _specs(3))
+    assert [type(s).__name__ for s in out] == ["EmitHitlRequest"]
+    assert (q.dp, q.scheduled_egress) == (DpState.AWAITING_INGRESS, "NONE")
+    assert [t["tool_name"] for t in q.queued_tools] == ["tool_1", "tool_2"]
+
+
+def test_a_call_that_ends_the_session_abandons_the_calls_judged_before_it() -> None:
+    # Kills: an error in a batch that sends nothing (the error is the answer), or leaves a call judged before it
+    # registered.
+    config = KernelConfig(parallel_tool_calls=True, egress_governance_plugin=_Scripted(tool_1=GovDecision.TERMINATE))
+    q = QProduct()
+    out = schedule_parallel_tools_egress(q, RunLedger(), config, _specs(3))
+    assert [(type(s), s.code) for s in out] == [(RaiseBoundaryError, "GOV_TERMINATE")]
+    assert q.calls.waits == () and q.pending_tools_by_cid == {}
+
+
+def test_a_call_held_after_a_running_one_leaves_the_tool_waiting_on_governance() -> None:
+    # Kills: the calls that ran after the hold's request putting the tool back to running: the question is open.
+    config = KernelConfig(parallel_tool_calls=True, egress_governance_plugin=_Scripted(tool_1=GovDecision.HITL))
+    q = QProduct()
+    schedule_parallel_tools_egress(q, RunLedger(), config, _specs(3))
+    assert q.tool.value == "WAIT_GOV" and q.control_phase == "AUTHZ"

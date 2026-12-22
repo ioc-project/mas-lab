@@ -385,8 +385,7 @@ class Session:
     ) -> Any:
         """In-memory CoW node. Does not touch disk.
 
-        Freezes live kernel + working memory (O(1) sharing). The next
-        ``transition`` / ``sync_working_memory_out`` copies only if it writes.
+        Captures the live kernel as values (nothing is copied) and freezes working memory (O(1) sharing).
         """
         from mas.runtime.session.cow import capture_kernel
         from mas.runtime.session.snapshot import Snapshot, SnapshotRef, SnapshotTree
@@ -402,7 +401,7 @@ class Session:
         if kernel_obj is not None and hasattr(kernel_obj, "q"):
             cow = capture_kernel(kernel_obj)
             kernel_payload: Any = cow
-            kernel_version = cow.version
+            kernel_version = 0
         else:
             kernel_payload = self.instance.snapshot()
             kernel_version = 0

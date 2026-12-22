@@ -88,6 +88,7 @@ from mas.testkit.contracts.design_pattern_world import (
 # What a pattern must never write: the kernel owns the lifecycle, governance, human holds and the wait table.
 KERNEL_FIELDS = (
     "ctrl",
+    "peers",
     "gov_state",
     "obs_state",
     "hitl_holds",

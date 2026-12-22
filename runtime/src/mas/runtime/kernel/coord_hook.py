@@ -22,58 +22,8 @@ class CoordHook(Protocol):
     def after_ingress_allowed(self, q: QProduct) -> None: ...
 
 
-def bind_coordination(coord: CoordHook | None) -> None:
-    """Legacy bind — prefer :func:`runtime_context.runtime_binding` per feed."""
-    from mas.runtime.kernel.runtime_context import set_coordination
-
-    set_coordination(coord)
-
-
-def get_coordination() -> CoordHook | None:
-    from mas.runtime.kernel.runtime_context import get_coordination as _get
-
-    return _get()
-
-
-def coord_before_egress(q: QProduct) -> None:
-    coord = get_coordination()
-    if coord is not None:
-        coord.before_egress_governance(q)
-
-
-def coord_after_egress_allowed(q: QProduct) -> None:
-    coord = get_coordination()
-    if coord is not None:
-        coord.after_egress_allowed(q)
-
-
-def coord_on_egress_hitl(q: QProduct) -> None:
-    coord = get_coordination()
-    if coord is not None:
-        coord.on_egress_hitl(q)
-
-
-def coord_on_egress_blocked(q: QProduct) -> None:
-    coord = get_coordination()
-    if coord is not None:
-        coord.on_egress_blocked(q)
-
-
-def coord_on_gov_error(q: QProduct) -> None:
-    coord = get_coordination()
-    if coord is not None:
-        on_error = getattr(coord, "on_gov_error", None)
-        if callable(on_error):
-            on_error(q)
-
-
-def coord_before_ingress(q: QProduct) -> None:
-    coord = get_coordination()
-    if coord is not None:
-        coord.before_ingress_governance(q)
-
-
-def coord_after_ingress(q: QProduct) -> None:
-    coord = get_coordination()
-    if coord is not None:
-        coord.after_ingress_allowed(q)
+def coord(hook: str, q: QProduct) -> None:
+    """Tell the coordination bound to this feed, if any, that the kernel reached ``hook`` (a name of ``CoordHook``)."""
+    notify = getattr(get_coordination(), hook, None)  # a hook a coordination does not have is not called
+    if notify is not None:
+        notify(q)

@@ -6,12 +6,13 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import pytest
 from mas.runtime.boundary.gov.ingress_plugin import IngressGovDecision
 from mas.runtime.boundary.obs.operator import ObservabilityOperator
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.ingress_step import apply_engine_io_return
 from mas.runtime.kernel.runtime_context import runtime_binding
-from mas.runtime.kernel.state import QProduct, RunLedger, ToolState
+from mas.runtime.kernel.state import DpState, QProduct, RunEvent, RunLedger, ToolState
 from mas.runtime.schema.egress import InvokeEngineIo, NoOp, RaiseBoundaryError
 from mas.runtime.schema.envelope import INGRESS_ENVELOPE_SYMBOLS, EnvelopeSymbol
 from mas.runtime.schema.governance import GovernanceAction
@@ -21,10 +22,10 @@ from mas.runtime.schema.observability import ObsEventKind
 
 def test_apply_engine_io_return_prefers_tool_metadata_for_correlation_id():
     q = QProduct()
-    q.inflight_correlation_ids = [42]
+    q.apply("calls", "register", cid=42, kind="TOOL", op="TOOL_CALL")
     q.pending_tool_name = "tool_a"
     q.pending_tool_args = {"from": "fallback"}
-    q.pending_tools_by_cid[42] = ("tool_b", {"from": "by_cid"})
+    q.apply("calls", "bind", cid=42, name="tool_b", args={"from": "by_cid"})
 
     run = RunLedger()
     event = EngineIoReturn(
@@ -154,7 +155,7 @@ def test_backtrack_decision_returns_session_boundary_signal_without_committing_e
     assert isinstance(output[0], RaiseBoundaryError)
     assert output[0].code == "INGRESS_BACKTRACK"
     assert output[0].message == "connection refused"
-    assert run.events == []
+    assert run.events == ()
 
 
 def test_ingress_retry_reschedules_llm_call() -> None:
@@ -166,8 +167,8 @@ def test_ingress_retry_reschedules_llm_call() -> None:
 
     q = QProduct()
     q.pending_engine_correlation_id = 1
-    q.model = ModelState.CALLING
-    q.inflight_kind = "MODEL"
+    q.peers = q.peers._replace(model=ModelState.CALLING)
+    q.peers = q.peers._replace(inflight_kind="MODEL")
     run = RunLedger()
     event = EngineIoReturn(
         correlation_id=1,
@@ -207,7 +208,7 @@ def test_ingress_skip_commits_under_original_cid_and_updates_tool_machine() -> N
     """
     q = QProduct()
     q.pending_engine_correlation_id = 7
-    q.tool = ToolState.EXECUTING
+    q.peers = q.peers._replace(tool=ToolState.EXECUTING)
     run = RunLedger()
     event = EngineIoReturn(
         correlation_id=7,
@@ -278,7 +279,7 @@ def test_ingress_skip_of_model_tool_call_does_not_schedule_the_tool() -> None:
 
 def test_ingress_blacklist_skips_tool_result_and_sets_flag() -> None:
     q = QProduct()
-    q.tool = ToolState.EXECUTING
+    q.peers = q.peers._replace(tool=ToolState.EXECUTING)
     q.pending_tool_name = "secret_tool"
     event = EngineIoReturn(
         correlation_id=3,
@@ -287,7 +288,7 @@ def test_ingress_blacklist_skips_tool_result_and_sets_flag() -> None:
         text="secret",
     )
     q, run, _out, evaluate = _apply_ingress(GovernanceAction.BLACKLIST, event, q=q)
-    assert q.tool_blacklist == ["secret_tool"]
+    assert q.tool_blacklist == ("secret_tool",)
     assert run.events[0].text == ""
     evaluate.assert_called_once()
 
@@ -300,7 +301,7 @@ def test_ingress_terminate_does_not_append() -> None:
         text="hi",
     )
     q, run, out, evaluate = _apply_ingress(GovernanceAction.TERMINATE, event)
-    assert run.events == []
+    assert run.events == ()
     evaluate.assert_not_called()
     assert any(isinstance(sym, RaiseBoundaryError) and sym.code == "INGRESS_GOV_TERMINATE" for sym in out)
 
@@ -313,7 +314,7 @@ def test_ingress_block_does_not_append() -> None:
         text="secret",
     )
     _q, run, out, evaluate = _apply_ingress(GovernanceAction.BLOCK, event)
-    assert run.events == []
+    assert run.events == ()
     evaluate.assert_not_called()
     assert any(isinstance(sym, RaiseBoundaryError) for sym in out)
 
@@ -342,7 +343,7 @@ def test_preempted_decode_aborts_model_not_done() -> None:
     from mas.runtime.kernel.state import DpState, ModelState
 
     q = QProduct()
-    q.model = ModelState.CALLING
+    q.peers = q.peers._replace(model=ModelState.CALLING)
     run = RunLedger()
     event = EngineIoReturn(
         correlation_id=1,
@@ -355,3 +356,62 @@ def test_preempted_decode_aborts_model_not_done() -> None:
     assert isinstance(out[0], NoOp)
     assert q.model is ModelState.IDLE
     assert q.dp is DpState.CTX_BUILD
+
+
+@pytest.mark.parametrize(
+    ("kind", "left"),
+    [("ERROR", 0), ("MODEL_TEXT", 0), ("TOOL_RESULT", 1)],  # a tool result starts the next queued call
+)
+def test_the_calls_queued_behind_a_result_run_only_after_a_tool_result(kind: str, left: int) -> None:
+    # Kills: an error or a stop leaving the one-at-a-time queue to run (the rest of the batch went on after the
+    # turn failed), or a tool result clearing it (the rest of the batch was dropped).
+    from mas.runtime.kernel.ingress_step import commit_engine_io_return
+
+    q = QProduct()
+    q.apply(
+        "calls", "queue", items=[{"tool_name": "b", "tool_arguments": {}}, {"tool_name": "c", "tool_arguments": {}}]
+    )
+    event = EngineIoReturn(correlation_id=1, response_kind=kind, next_step="LLM_CALL", text="x")
+    commit_engine_io_return(q, RunLedger(), event, config=KernelConfig(), evaluate=MagicMock(return_value=[]))
+    assert len(q.calls.queued) == left
+
+
+def test_a_result_whose_queued_calls_are_all_refused_goes_to_the_pattern() -> None:
+    # Kills: the row ``started`` that evaluates when no queued call left (a refused call is its own result).
+    from mas.runtime.kernel.ingress_step import commit_engine_io_return
+
+    q = QProduct()
+    q.apply("facts", "blacklist", tool="b")
+    q.apply("calls", "queue", items=[{"tool_name": "b", "tool_arguments": {}}])
+    event = EngineIoReturn(correlation_id=1, response_kind="TOOL_RESULT", next_step="LLM_CALL", text="x")
+    evaluate = MagicMock(return_value=[NoOp()])
+    out = commit_engine_io_return(q, RunLedger(), event, config=KernelConfig(), evaluate=evaluate)
+    evaluate.assert_called_once()
+    assert q.calls.queued == () and out == [NoOp()]
+
+
+def test_a_turn_that_passed_its_token_clears_the_queue_it_stops_at_the_ingress() -> None:
+    # Kills: the stop of a turn that passed its token leaving the queue of the batch behind it.
+    from mas.runtime.boundary.turn_end import bound_turn_passed
+    from mas.runtime.kernel.ingress_step import commit_engine_io_return
+
+    q = QProduct()
+    run = RunLedger()
+    run.append(RunEvent(correlation_id=1, response_kind="MODEL_TEXT", next_step="TOOL_CALL", tool_name="a"))
+    q.apply("calls", "queue", items=[{"tool_name": "b", "tool_arguments": {}}])
+    event = EngineIoReturn(correlation_id=2, response_kind="TOOL_RESULT", next_step="LLM_CALL", text="x")
+    with bound_turn_passed(lambda agent: True):
+        out = commit_engine_io_return(q, run, event, config=KernelConfig(), evaluate=MagicMock())
+    assert q.calls.queued == () and q.dp is DpState.IDLE
+    assert [type(s).__name__ for s in out] == ["EmitClientResponse"]
+
+
+def test_ingress_terminate_stops_the_session_and_the_turn() -> None:
+    # Kills: a terminate verdict on a result that answers the client but leaves the session running.
+    from mas.runtime.kernel.state import LifecycleState
+
+    event = EngineIoReturn(correlation_id=1, response_kind="TOOL_RESULT", next_step="LLM_CALL", text="x")
+    q, run, out, evaluate = _apply_ingress(GovernanceAction.TERMINATE, event)
+    assert q.ctrl is LifecycleState.STOPPED and q.dp is DpState.IDLE
+    assert [e.code for e in out if isinstance(e, RaiseBoundaryError)] == ["INGRESS_GOV_TERMINATE"]
+    assert run.events == () and not evaluate.called

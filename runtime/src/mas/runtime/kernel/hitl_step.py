@@ -1,57 +1,42 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Apply operator HITL resolution — M_gov ingress only."""
+"""A human answers a hold: the tables ``answer`` and ``skipped`` of ``kernel.yaml``, carried out.
+
+The tables decide (which hold, what the answer does); the methods here are the steps they name, run in the order of
+the row, and the words they send. See :mod:`egress_gate` for the base they share with the other carriers.
+"""
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable
 
-from mas.runtime.boundary.gov.plugin import verify_hitl_resolve
+from mas.runtime.kernel.bus import VerifyHitl
 from mas.runtime.kernel.client_response import client_response_from_run
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.egress_gate import emit_scheduled_egress
-from mas.runtime.kernel.inflight import clear_inflight
+from mas.runtime.kernel.egress_gate import _YES, Flow, emit_scheduled_egress
 from mas.runtime.kernel.ingress_step import commit_engine_io_return
-from mas.runtime.kernel.state import (
-    CtxState,
-    DpState,
-    LifecycleState,
-    MemoryState,
-    ModelState,
-    QProduct,
-    RunLedger,
-    SessionState,
-    TransportState,
-    end_turn,
-)
+from mas.runtime.kernel.state import DpState, LifecycleState, QProduct, RunLedger, end_turn
 from mas.runtime.kernel.types import HitlHold
 from mas.runtime.machines.gov import gov_clear_hitl, gov_on_hitl_schedule
-from mas.runtime.machines.tool import tool_on_abort
-from mas.runtime.schema.egress import EgressSymbol, EmitHitlRequest, NoOp
+from mas.runtime.schema.egress import EgressSymbol, EmitHitlRequest
 from mas.runtime.schema.hitl import HitlQuestionType, HitlResolveChoice
 from mas.runtime.schema.ingress import EngineIoReturn, HitlResolve
 
 logger = logging.getLogger(__name__)
+
+_ALLOW = {HitlResolveChoice.ALLOW, HitlResolveChoice.SCHEDULE}
+_WORD = {HitlResolveChoice.BLOCK: "block", HitlResolveChoice.SKIP: "skip", HitlResolveChoice.TERMINATE: "terminate"}
 
 
 def _operator_tool_text(*, blocked: bool, tool_ran: bool, tool_name: str, steering: str) -> str:
     if not blocked and steering:
         return steering
     verb = "blocked" if blocked else "skipped"
-    if tool_ran:
-        base = f"Operator {verb} tool result for '{tool_name}' via HITL."
-    else:
-        base = f"Operator {verb} tool '{tool_name}' via HITL."
+    base = f"Operator {verb} tool {'result for ' if tool_ran else ''}'{tool_name}' via HITL."
     if blocked and steering:
         return f"{base} {steering}"
     return base
-
-
-def _end_turn_with_denial(q: QProduct, run: RunLedger, text: str) -> list[EgressSymbol]:
-    """BLOCK refuses the operation: no follow-up LLM call, the user sees the denial, the turn ends with its holds."""
-    end_turn(q)
-    return [client_response_from_run(run, fallback=text)]
 
 
 def _modified_ingress_return(pending: EngineIoReturn, text: str, *, blocked: bool) -> EngineIoReturn:
@@ -62,84 +47,164 @@ def _modified_ingress_return(pending: EngineIoReturn, text: str, *, blocked: boo
     return pending.model_copy(update=update)
 
 
-def _resolve_ingress_hitl(
-    q: QProduct,
-    run: RunLedger,
-    event: HitlResolve,
-    hold: HitlHold,
-    *,
-    config: KernelConfig,
-    evaluate: Callable,
-) -> list[EgressSymbol]:
-    pending = EngineIoReturn.model_validate(dict(hold.ingress_return))
-    resolution = event.resolution
+def _denial(q: QProduct, run: RunLedger, text: str) -> list[EgressSymbol]:
+    """BLOCK refuses the operation: no follow-up LLM call, the user sees the denial, the turn ends with its holds."""
+    end_turn(q)
+    return [client_response_from_run(run, fallback=text)]
 
-    if resolution in {HitlResolveChoice.ALLOW, HitlResolveChoice.SCHEDULE}:
-        q.hitl_results_approved_turn = True
-        gov_clear_hitl(q, hold.request_id)
-        return commit_engine_io_return(
-            q,
-            run,
-            pending,
-            config=config,
-            evaluate=evaluate,
+
+def _strictness(answer: HitlResolve) -> int:
+    """How much an answer refuses: an approval 0, a skip 1 (the call does not run, the turn goes on), the others 2
+    (a block ends the turn, a terminate stops the session)."""
+    if answer.resolution in _ALLOW:
+        return 0
+    return 1 if answer.resolution == HitlResolveChoice.SKIP else 2
+
+
+class _Ans(Flow, events=("answer", "skipped", "deferred")):
+    parked: EngineIoReturn | None = None
+    text = when = ""
+
+    def __init__(self, q: QProduct, run: RunLedger, config: KernelConfig, event: HitlResolve, hold: HitlHold | None):
+        super().__init__(q, run, config)
+        self.event, self.hold = event, hold
+
+    def do_log_unanswerable(self) -> None:
+        log_unanswerable_hitl(self.run, self.event.request_id, self.when)
+
+    def do_warn_kept(self) -> None:
+        """One answer per hold, as when running: the stricter wins, in either order (block over skip over approval), so
+        a refusal given during the pause cannot be undone by a later, milder answer."""
+        assert self.hold is not None
+        logger.warning(
+            "HITL request %s already has an answer (%s) while paused; ignoring %s",
+            self.hold.request_id,
+            self.hold.deferred["resolution"],
+            self.event.resolution.value,
         )
 
-    if resolution not in {HitlResolveChoice.BLOCK, HitlResolveChoice.SKIP}:
-        return [NoOp()]
+    def do_defer(self) -> None:
+        self.q.apply("holds", "defer", request_id=self.event.request_id, answer=self.event.model_dump(mode="json"))
 
-    blocked = resolution == HitlResolveChoice.BLOCK
-    text = _operator_tool_text(
-        blocked=blocked,
-        tool_ran=True,
-        tool_name=hold.tool_name or "tool",
-        steering=event.steering_text,
-    )
-    modified = _modified_ingress_return(pending, text, blocked=blocked)
-    if blocked:
-        # A denial ends the turn: the sibling holds and the calls still running go with it.
-        gov_clear_hitl(q)
-        clear_inflight(q)
-    else:
-        gov_clear_hitl(q, hold.request_id)
+    def _text(self, *, blocked: bool, tool_ran: bool) -> str:
+        hold = self.hold
+        assert hold is not None
+        self.text = _operator_tool_text(
+            blocked=blocked, tool_ran=tool_ran, tool_name=hold.tool_name or "tool", steering=self.event.steering_text
+        )
+        return self.text
 
-    def _evaluate_block(q_inner: QProduct, run_inner: RunLedger, **_: object) -> list[EgressSymbol]:
-        return _end_turn_with_denial(q_inner, run_inner, text)
+    # --- a result parked ---------------------------------------------------------------------------------------
 
-    return commit_engine_io_return(
-        q,
-        run,
-        modified,
-        config=config,
-        evaluate=_evaluate_block if blocked else evaluate,
-    )
+    def do_approve_result(self) -> None:
+        assert self.hold is not None
+        self.q.hitl_results_approved_turn = True
+        self.parked = EngineIoReturn.model_validate(dict(self.hold.ingress_return))
 
+    def do_deny_result(self) -> None:
+        """The result is replaced by the operator's text. A block stops the turn (the denial is what the user sees)."""
+        assert self.hold is not None
+        pending = EngineIoReturn.model_validate(dict(self.hold.ingress_return))
+        blocked = self.event.resolution == HitlResolveChoice.BLOCK
+        self.parked = _modified_ingress_return(pending, self._text(blocked=blocked, tool_ran=True), blocked=blocked)
+        if blocked:
+            self.evaluate = lambda q, run, **_: _denial(q, run, self.text)
 
-def _pending_egress_request(hold: HitlHold) -> EmitHitlRequest:
-    """The hold being answered, rebuilt from the hold (the emitted request is not kept)."""
-    pending = hold.pending_schedule
-    context: dict = {"op": pending}
-    if pending == "TOOL_CALL":
-        context.update(tool=hold.tool_name, arguments=hold.tool_arguments)
-    return EmitHitlRequest(
-        request_id=hold.request_id,
-        question_type=HitlQuestionType(hold.question_type or HitlQuestionType.CONFIRM.value),
-        pending_schedule=pending,
-        context_data=context,
-    )
+    def do_clear_waits(self) -> None:
+        self.q.apply("calls", "clear_waits")  # a denial ends the turn: the calls still running go with it
 
+    def do_commit_parked(self) -> None:
+        assert self.parked is not None
+        self.out.extend(
+            commit_engine_io_return(self.q, self.run, self.parked, config=self.config, evaluate=self.evaluate)
+        )
 
-def _refuse_unverified_allow(hold: HitlHold, event: HitlResolve, *, config: KernelConfig) -> HitlResolve:
-    """An ALLOW answer takes effect only if the governance plugin accepts it; a refusal turns it into BLOCK."""
-    verdict = verify_hitl_resolve(config.egress_governance_plugin, _pending_egress_request(hold), event)
-    if verdict is None:
-        return event
-    return event.model_copy(
-        update={
-            "resolution": HitlResolveChoice.BLOCK,
-            "operator_context": {**event.operator_context, "steering": verdict[2]},
-        }
-    )
+    # --- a call held ---------------------------------------------------------------------------------------------
+
+    def do_release(self) -> None:
+        assert self.hold is not None
+        gov_clear_hitl(self.q, self.hold.request_id)
+
+    def do_release_all(self) -> None:
+        gov_clear_hitl(self.q)
+
+    def do_verify(self) -> tuple[str, ...]:
+        """An allow takes effect only if the governance plugin accepts it; a refusal turns it into a block."""
+        hold, event = self.hold, self.event
+        assert hold is not None
+        pending = hold.pending_schedule
+        context: dict = {"op": pending}
+        if pending == "TOOL_CALL":
+            context.update(tool=hold.tool_name, arguments=hold.tool_arguments)
+        question = EmitHitlRequest(
+            request_id=hold.request_id,
+            question_type=HitlQuestionType(hold.question_type or HitlQuestionType.CONFIRM.value),
+            pending_schedule=pending,
+            context_data=context,
+        )
+        verdict = self.config.bus.ask(VerifyHitl(question, event))
+        if verdict is not None:
+            update = {
+                "resolution": HitlResolveChoice.BLOCK,
+                "operator_context": {**event.operator_context, "steering": verdict[2]},
+            }
+            self.event = event.model_copy(update=update)
+        return ("answer", "call", "block" if verdict is not None else "verified", "yes", "yes")
+
+    def do_held_call(self) -> None:
+        """The held call is the one this answer is about, whatever the state was moved to since."""
+        hold = self.hold
+        assert hold is not None
+        self.q.apply("calls", "pending_tool", name=hold.tool_name, args=hold.tool_arguments)
+
+    def do_approve_call(self) -> None:
+        q, hold = self.q, self.hold
+        assert hold is not None
+        q.scheduled_egress = hold.pending_schedule
+        q.hitl_gov_override = True
+        q.call_cid = hold.request_id  # the held call is judged again under its own id
+        q.pending_call_id = hold.call_id
+        if hold.pending_schedule == "TOOL_CALL":
+            q.hitl_tools_approved_turn = True
+
+    def do_rejudge(self) -> None:
+        gov_on_hitl_schedule(self.q)
+        self.out.extend(emit_scheduled_egress(self.q, self.run, self.config))
+
+    def do_stop_answered(self) -> None:
+        q = self.q
+        q.ctrl = LifecycleState.STOPPED
+        q.dp = DpState.IDLE
+        q.scheduled_egress = "NONE"
+        q.peer("terminated")
+
+    def do_refuse_call(self) -> None:
+        self.q.scheduled_egress = "NONE"
+        self.q.peer("hold_denied")
+
+    def _answer(self, *, blocked: bool) -> None:
+        """The held call gets the operator's text as its result in the ledger."""
+        hold, q = self.hold, self.q
+        assert hold is not None
+        q.hitl_block_committed, q.hitl_skip_committed = blocked, not blocked
+        self.run.append_placeholder(
+            cid=hold.request_id,
+            text=self._text(blocked=blocked, tool_ran=False),
+            next_step="STOP" if blocked else "LLM_CALL",
+            tool_name=hold.tool_name,
+            tool_arguments=hold.tool_arguments,
+            call_id=hold.call_id,
+        )
+
+    def do_answer_block(self) -> None:
+        self._answer(blocked=True)
+
+    def do_answer_skip(self) -> tuple[str, ...]:
+        self._answer(blocked=False)
+        return ("skipped", _YES[bool(self.q.calls.queued)], _YES[bool(self.q.calls.waits)])
+
+    def say_denial(self) -> None:
+        self.out.append(client_response_from_run(self.run, fallback=self.text))
 
 
 def log_unanswerable_hitl(run: RunLedger, request_id: int, when: str) -> None:
@@ -164,96 +229,26 @@ def apply_hitl_resolve(
     evaluate: Callable | None = None,
 ) -> list[EgressSymbol]:
     """Governance resolves HITL; DP stays AWAITING_INGRESS (waiting on tool chain)."""
-    hold = q.hitl_holds.get(event.request_id)
-    if hold is None:
-        log_unanswerable_hitl(run, event.request_id, "")
-        return [NoOp()]
-
-    if hold.is_ingress:
-        if evaluate is None:
-            return [NoOp()]
-        return _resolve_ingress_hitl(q, run, event, hold, config=config, evaluate=evaluate)
-
-    pending = hold.pending_schedule
-    if event.resolution in {HitlResolveChoice.ALLOW, HitlResolveChoice.SCHEDULE} and pending != "NONE":
-        event = _refuse_unverified_allow(hold, event, config=config)
+    hold = q.holds.by_id.get(event.request_id)
+    go = _Ans(q, run, config, event, hold)
+    go.evaluate = evaluate
     resolution = event.resolution
-    # The held call is the one this answer is about, whatever the state was moved to since.
-    q.pending_tool_name, q.pending_tool_args = hold.tool_name, dict(hold.tool_arguments)
+    go.carry(
+        "answer",
+        "none" if hold is None else "result" if hold.is_ingress else "call",
+        "allow" if resolution in _ALLOW else _WORD.get(resolution, "other"),
+        _YES[hold is not None and hold.pending_schedule != "NONE"],
+        _YES[evaluate is not None],
+    )
+    return go.out
 
-    if resolution in {HitlResolveChoice.ALLOW, HitlResolveChoice.SCHEDULE} and pending != "NONE":
-        q.scheduled_egress = pending
-        q.hitl_gov_override = True
-        q.call_cid = hold.request_id  # the held call is judged again under its own id
-        q.pending_call_id = hold.call_id
-        if pending == "TOOL_CALL":
-            q.hitl_tools_approved_turn = True
-        gov_clear_hitl(q, hold.request_id)
-        gov_on_hitl_schedule(q)
-        return emit_scheduled_egress(q, run, config)
 
-    if resolution == HitlResolveChoice.TERMINATE:
-        q.ctrl = LifecycleState.STOPPED
-        q.dp = DpState.IDLE
-        q.ctx = CtxState.IDLE
-        q.scheduled_egress = "NONE"
-        q.inflight_kind = "NONE"
-        q.model = ModelState.IDLE
-        q.tool = tool_on_abort(q.tool)
-        q.memory = MemoryState.IDLE
-        q.transport = TransportState.IDLE
-        q.session = SessionState.IDLE
-        gov_clear_hitl(q)
-        return [NoOp()]
-
-    if resolution in {HitlResolveChoice.BLOCK, HitlResolveChoice.SKIP}:
-        q.scheduled_egress = "NONE"
-        q.inflight_kind = "NONE"
-        q.tool = tool_on_abort(q.tool)
-        gov_clear_hitl(q, hold.request_id)
-        blocked = resolution == HitlResolveChoice.BLOCK
-        result_msg = _operator_tool_text(
-            blocked=blocked,
-            tool_ran=False,
-            tool_name=hold.tool_name or "tool",
-            steering=event.steering_text,
-        )
-        if blocked:
-            q.hitl_block_committed = True
-            run.append_placeholder(
-                cid=hold.request_id,
-                text=result_msg,
-                next_step="STOP",
-                tool_name=hold.tool_name,
-                tool_arguments=hold.tool_arguments,
-                call_id=hold.call_id,
-            )
-            return _end_turn_with_denial(q, run, result_msg)
-        q.hitl_skip_committed = True
-        run.append_placeholder(
-            cid=hold.request_id,
-            text=result_msg,
-            next_step="LLM_CALL",
-            tool_name=hold.tool_name,
-            tool_arguments=hold.tool_arguments,
-            call_id=hold.call_id,
-        )
-        if q.queued_tools or q.inflight_correlation_ids:
-            # The rest of the batch is still to run or to answer: the model is asked after the last result.
-            q.dp = DpState.AWAITING_INGRESS
-            if q.queued_tools:
-                from mas.runtime.kernel.parallel_tools import advance_tool_queue
-
-                queued = advance_tool_queue(q, run, config)
-                if queued is not None:
-                    return queued
-            return [NoOp()]
-        # Nothing is left to run: the pattern decides what follows, as after a denied call (a pattern with a
-        # model loop asks its model, a deterministic one decides from the results).
-        q.pending_tool_name = ""
-        q.pending_tool_args = {}
-        q.scheduled_egress = "NONE"
-        q.dp = DpState.EVALUATING
-        return [NoOp()]
-
-    return [NoOp()]
+def defer_hitl_answer(q: QProduct, run: RunLedger, answer: HitlResolve) -> None:
+    """An answer came while paused: its hold keeps it, to be applied on resume (the table ``deferred``)."""
+    hold = q.holds.by_id.get(answer.request_id)
+    go = _Ans(q, run, None, answer, hold)  # type: ignore[arg-type]
+    go.when = "while paused"
+    kept = "none"
+    if hold is not None and hold.deferred:
+        kept = "stricter" if _strictness(answer) > _strictness(HitlResolve.model_validate(hold.deferred)) else "milder"
+    go.carry("deferred", "none" if hold is None else "result" if hold.is_ingress else "call", kept)

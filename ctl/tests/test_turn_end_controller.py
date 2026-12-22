@@ -104,7 +104,9 @@ def test_a_peer_turn_that_waits_for_a_human_ends_once_when_the_operator_answers_
     held = _trace(paused=True)
     held.hitl_requests = [SimpleNamespace(request_id="r1")]
     peer = _Instance(held, _trace("a2 approved"))  # a2 asks a human, then goes on with the answer
-    peer.kernel = SimpleNamespace(q=SimpleNamespace(hitl_holds={1}))  # its kernel holds the request
+    peer.kernel = SimpleNamespace(
+        q=SimpleNamespace(holds=SimpleNamespace(by_id={1: None}))
+    )  # its kernel holds the request
     send = make_workflow_send(
         SimpleNamespace(instances={"a2": peer}, bus=None), display=None, verbose=0, session_id="s1", handles=handles
     )
@@ -135,3 +137,38 @@ def test_a_peer_turn_that_waits_for_a_human_ends_once_when_the_operator_answers_
     assert done.text == "a2 approved" and not done.awaiting_hitl and handles.held == {}
     ((name, message, tid, sender),) = calls  # a2's turn ended once, when the answer carried it on
     assert (name, message, sender) == ("send", "a2 approved", "a1") and tid.endswith(":a2:1")
+
+
+def test_a_steer_on_an_idle_agent_begins_its_turn_in_the_slot_of_the_inbox() -> None:
+    """An operator steer is a message to the agent like any other: the slot is active while the kernel takes it
+    and idle again after (kernel-invariants#7)."""
+    seen: list[tuple[str, str]] = []
+
+    class Steered(_Instance):
+        async def afeed(self, event: Any) -> Any:
+            seen.append((type(event).__name__, controller.turn_end_inbox._state(("a1", "s1", ""))))
+            return self.answer
+
+    controller, _ = _setup(Steered(_trace("never"), _trace("a1 steered")))
+    asyncio.run(controller.arun_turn("/steer take another look", auto_hitl=False))
+    assert seen == [("OperatorSteerReceived", "active")]
+    assert controller.turn_end_inbox._state(("a1", "s1", "")) == "idle"
+
+
+def test_a_steer_on_a_paused_session_starts_no_turn() -> None:
+    import pytest
+    from mas.runtime.boundary.control.contract import SessionPaused
+    from mas.runtime.session import SessionStatus
+
+    fed: list[Any] = []
+
+    class Steered(_Instance):
+        async def afeed(self, event: Any) -> Any:
+            fed.append(event)
+            return self.answer
+
+    controller, _ = _setup(Steered(_trace("never"), _trace("x")))
+    controller.managed_session = SimpleNamespace(session_id="s1", status=SessionStatus.PAUSED, pause_reason="p")  # type: ignore[assignment]
+    with pytest.raises(SessionPaused):
+        asyncio.run(controller.arun_turn("/steer now", auto_hitl=False))
+    assert fed == []

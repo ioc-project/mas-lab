@@ -177,8 +177,8 @@ class ErrorOnce(SimulatedEngine):
 
 def _no_waits(inst) -> None:
     q = inst.kernel.q
-    assert q.outbound_waits == []
-    assert q.inflight_correlation_ids == []
+    assert q.outbound_waits == ()
+    assert q.calls.ids() == []
     assert q.pending_tools_by_cid == {}
     assert q.pending_engine_correlation_id == 0
 
@@ -574,7 +574,7 @@ def test_a_blacklist_covers_the_named_tool_for_the_session_and_no_other_tool() -
     plugin = _BlacklistOnce()
     inst = RuntimeInstance.from_parts(engine=engine, config=KernelConfig(egress_governance_plugin=plugin))
     inst.run_user_text("one")
-    assert inst.kernel.q.tool_blacklist == ["a"]
+    assert inst.kernel.q.tool_blacklist == ("a",)
     engine.tools = ["b"]
     inst.run_user_text("two", turn_id="u2")
     assert engine.tool_runs == ["b"]
@@ -597,7 +597,7 @@ def test_a_hold_in_a_parallel_batch_keeps_the_calls_before_it_and_queues_the_one
     assert engine.tool_runs == ["read_file", "delete_file", "write_file"]
     assert [r.content for r in done.client_responses] == ["final"]
     _no_waits(inst)
-    assert inst.kernel.q.queued_tools == []
+    assert inst.kernel.q.queued_tools == ()
 
 
 def test_skipping_a_held_call_of_a_batch_still_runs_the_rest_before_the_model_is_asked() -> None:
@@ -743,13 +743,15 @@ def test_a_transition_that_raises_restores_the_state_and_the_ledger(monkeypatch)
     inst.run_user_text("one")
     kernel = inst.kernel
 
-    def broken(plugin, q, run, event, *, config, rollback):  # noqa: ARG001
-        q.hitl_tools_approved_turn = True
-        q.dp = DpState.EVALUATING
-        run.append(RunEvent(correlation_id=run.allocate_correlation_id(), response_kind="MODEL_TEXT", next_step="STOP"))
+    def broken(self, event, rollback):  # noqa: ARG001
+        self.q.hitl_tools_approved_turn = True
+        self.q.dp = DpState.EVALUATING
+        self.run.append(
+            RunEvent(correlation_id=self.run.allocate_correlation_id(), response_kind="MODEL_TEXT", next_step="STOP")
+        )
         raise MemoryError("not a pattern error")
 
-    monkeypatch.setattr(orchestrator, "step_design_pattern", broken)
+    monkeypatch.setattr(orchestrator.RuntimeKernel, "_pattern_step", broken)
     before = (q_product_to_dict(kernel.q), run_to_dict(kernel.run))
     with pytest.raises(MemoryError):
         kernel.transition(UserInputReceived(user_turn_id="u2", text="two"))
@@ -758,7 +760,7 @@ def test_a_transition_that_raises_restores_the_state_and_the_ledger(monkeypatch)
 
 def test_an_answer_deferred_by_a_pause_is_released_once_even_if_the_hold_outlives_it() -> None:
     # Kills: a deferred answer that stays on its hold after resume and is replayed at every later resume
-    # (an answer a result hold cannot take, TERMINATE, leaves the hold in place).
+    # (an answer that leaves the hold in place). A terminate stops the session and drops the hold.
     _engine, inst = _batch_with_result_holds(["alpha"])
     inst.run_user_text("go")
     q = inst.kernel.q
@@ -767,7 +769,9 @@ def test_an_answer_deferred_by_a_pause_is_released_once_even_if_the_hold_outlive
     _answer(inst, hold_id, HitlResolveChoice.TERMINATE)
     assert q.hitl_holds[hold_id].deferred
     inst.resume()
-    assert list(q.hitl_holds) == [hold_id] and q.hitl_holds[hold_id].deferred == {}
+    assert q.hitl_holds == {} and q.ctrl == LifecycleState.STOPPED
+    inst.resume()  # nothing is replayed
+    assert q.hitl_holds == {} and q.ctrl == LifecycleState.STOPPED
 
 
 # --- Phase 3: answers during a pause, call ids, retries in a batch, held state across a pause ---------------
@@ -1108,15 +1112,14 @@ def test_a_pause_answers_the_tool_calls_it_interrupts_as_unknown_not_as_a_result
     # Kills: a pause that leaves an interrupted tool call without an answer, or answers it as a normal result
     # ("cancelled") although a running tool is not stopped, so a pattern result list or the model takes it as
     # the outcome and may repeat a call that already executed.
-    from mas.runtime.kernel.inflight import register_inflight
     from mas.runtime.schema.ingress import LifecyclePause
 
     inst = RuntimeInstance.from_parts(engine=ScriptedEngine(), config=KernelConfig())
     kernel = inst.kernel
     cid = kernel.run.allocate_correlation_id()
-    register_inflight(kernel.q, cid, kind="TOOL", op="TOOL_CALL")
-    kernel.q.pending_tools_by_cid[cid] = ("slow_tool", {"n": 1})
-    kernel.q.call_slots[cid] = "call_1_0"
+    kernel.q.apply("calls", "register", cid=cid, kind="TOOL", op="TOOL_CALL")
+    kernel.q.apply("calls", "bind", cid=cid, name="slow_tool", args={"n": 1})
+    kernel.q.call_slots = {cid: "call_1_0"}
     kernel.transition(LifecyclePause())
     (row,) = [r for r in kernel.run.events if r.correlation_id == cid]
     assert (row.response_kind, row.tool_name, row.tool_arguments, row.call_id, row.placeholder) == (
@@ -1127,7 +1130,7 @@ def test_a_pause_answers_the_tool_calls_it_interrupts_as_unknown_not_as_a_result
         True,
     )
     assert "may have executed" in row.text and "unknown" in row.text
-    assert cid not in kernel.q.pending_tools_by_cid and kernel.q.outbound_waits == []
+    assert cid not in kernel.q.pending_tools_by_cid and kernel.q.outbound_waits == ()
 
 
 # --- Round 5: approvals without an id, interrupted calls, identical calls, skips in a batch, pause races ---
@@ -1476,11 +1479,29 @@ def test_an_older_checkpoint_that_saved_the_held_result_is_rebuilt_as_a_result_h
     assert hold.is_ingress and hold.request_id == request_id
 
 
+@pytest.mark.no_cassette  # it runs another plugin than the one its tape was recorded with
 def test_a_state_that_cannot_be_copied_does_not_stop_the_kernel(caplog) -> None:
     # Kills: a design pattern keeping a lock (or any object deepcopy refuses) in dp_data making every step raise.
     import threading
 
+    from mas.library.standard.plugins.design_patterns.react import ReactPlugin
+    from mas.runtime.machines.design_pattern.protocol import DesignPatternPlugin
+
+    class FirstApi(DesignPatternPlugin):  # moves the state itself: its data is copied for the rollback
+        plugin_id = "first_api"
+        USES = ReactPlugin.USES
+
+        def __init__(self) -> None:
+            self.real = ReactPlugin()
+
+        def handle_event(self, q, run, event, *, config):
+            return self.real.handle_event(q, run, event, config=config)
+
+        def evaluate_next(self, q, run, *, config):
+            return self.real.evaluate_next(q, run, config=config)
+
     inst = RuntimeInstance.from_parts(engine=ScriptedEngine(), config=KernelConfig())
+    inst.kernel.plugin = FirstApi()
     inst.kernel.q.dp_data["handle"] = threading.Lock()
     with caplog.at_level("WARNING"):
         first = inst.run_user_text("one")
@@ -1533,14 +1554,14 @@ def test_a_restored_deterministic_pattern_reads_only_this_turns_results() -> Non
     row = {"response_kind": "TOOL_RESULT", "next_step": "LLM_CALL", "tool_name": "delegate_to_b"}
     run.append(RunEvent(correlation_id=1, text="old", **row))
     plugin = DeterministicLinearPlugin()
-    st = plugin._start(q, ["b"], "task")
+    st = plugin._start(q.dp_data, ["b"], "task")
     st.ledger_mark = run.max_seq()
-    plugin._save(q, st)
+    plugin._save(q.dp_data, st)
     run.append(RunEvent(correlation_id=2, text="new", **row))
     q2 = q_product_from_dict(json.loads(json.dumps(q_product_to_dict(q))))
     run2 = run_from_dict(json.loads(json.dumps(run_to_dict(run))))
     fresh = DeterministicLinearPlugin()
-    replies = fresh._replies(run2, fresh._state(q2).ledger_mark)
+    replies = fresh._replies(run2, fresh._state(q2.dp_data).ledger_mark)
     assert [(r.agent, r.text) for r in replies.values()] == [("b", "new")]
 
 
@@ -1573,15 +1594,14 @@ def _error_rows(kernel):
 def test_an_abort_answers_the_tool_call_it_interrupts_as_unknown_like_a_pause() -> None:
     # Kills: an abort that leaves an in-flight tool call without a result row (an invalid transcript in traces and
     # snapshots), or answers it as a normal result.
-    from mas.runtime.kernel.inflight import register_inflight
     from mas.runtime.schema.ingress import LifecycleAbort
 
     inst = RuntimeInstance.from_parts(engine=ScriptedEngine(), config=KernelConfig())
     kernel = inst.kernel
     cid = kernel.run.allocate_correlation_id()
-    register_inflight(kernel.q, cid, kind="TOOL", op="TOOL_CALL")
-    kernel.q.pending_tools_by_cid[cid] = ("slow_tool", {"n": 1})
-    kernel.q.call_slots[cid] = "call_1_0"
+    kernel.q.apply("calls", "register", cid=cid, kind="TOOL", op="TOOL_CALL")
+    kernel.q.apply("calls", "bind", cid=cid, name="slow_tool", args={"n": 1})
+    kernel.q.call_slots = {cid: "call_1_0"}
     kernel.transition(LifecycleAbort())
     (row,) = [r for r in kernel.run.events if r.correlation_id == cid]
     assert (row.response_kind, row.tool_name, row.tool_arguments, row.call_id, row.placeholder) == (
@@ -1592,7 +1612,7 @@ def test_an_abort_answers_the_tool_call_it_interrupts_as_unknown_like_a_pause() 
         True,
     )
     assert "abort" in row.text and "unknown" in row.text
-    assert cid not in kernel.q.pending_tools_by_cid and kernel.q.outbound_waits == []
+    assert cid not in kernel.q.pending_tools_by_cid and kernel.q.outbound_waits == ()
 
 
 @pytest.mark.parametrize("paused_first", [False, True])
@@ -1614,14 +1634,13 @@ def test_an_abort_answers_a_call_held_for_a_human_answer(paused_first) -> None:
 
 def test_a_pause_then_an_abort_does_not_answer_an_interrupted_call_twice() -> None:
     # Kills: the abort answering again a call the pause already answered.
-    from mas.runtime.kernel.inflight import register_inflight
     from mas.runtime.schema.ingress import LifecycleAbort, LifecyclePause
 
     inst = RuntimeInstance.from_parts(engine=ScriptedEngine(), config=KernelConfig())
     kernel = inst.kernel
     cid = kernel.run.allocate_correlation_id()
-    register_inflight(kernel.q, cid, kind="TOOL", op="TOOL_CALL")
-    kernel.q.pending_tools_by_cid[cid] = ("slow_tool", {})
+    kernel.q.apply("calls", "register", cid=cid, kind="TOOL", op="TOOL_CALL")
+    kernel.q.apply("calls", "bind", cid=cid, name="slow_tool", args={})
     kernel.transition(LifecyclePause())
     kernel.transition(LifecycleAbort())
     assert len([r for r in kernel.run.events if r.correlation_id == cid]) == 1
@@ -1698,18 +1717,17 @@ def test_an_abort_answers_the_calls_queued_behind_a_held_call() -> None:
     declared, results = _transcript(inst)
     assert sorted(declared.values()) == ["b", "c", "held"]
     assert sorted(n for n, _c in results) == sorted(declared.values())  # every declared call has a result row
-    assert inst.kernel.q.queued_tools == []
+    assert inst.kernel.q.queued_tools == ()
 
 
 def _inflight_kernel():
-    from mas.runtime.kernel.inflight import register_inflight
 
     inst = RuntimeInstance.from_parts(engine=ScriptedEngine(), config=KernelConfig())
     kernel = inst.kernel
     cid = kernel.run.allocate_correlation_id()
-    register_inflight(kernel.q, cid, kind="TOOL", op="TOOL_CALL")
-    kernel.q.pending_tools_by_cid[cid] = ("slow_tool", {"n": 1})
-    kernel.q.call_slots[cid] = "call_1_0"
+    kernel.q.apply("calls", "register", cid=cid, kind="TOOL", op="TOOL_CALL")
+    kernel.q.apply("calls", "bind", cid=cid, name="slow_tool", args={"n": 1})
+    kernel.q.call_slots = {cid: "call_1_0"}
     return kernel, cid
 
 
@@ -1720,7 +1738,7 @@ def test_abandoning_a_turn_answers_its_in_flight_call_and_drops_the_late_result(
     kernel.abandon_turn()
     (row,) = [r for r in kernel.run.events if r.correlation_id == cid]
     assert (row.response_kind, row.tool_name, row.call_id, row.placeholder) == ("ERROR", "slow_tool", "call_1_0", True)
-    assert "unknown" in row.text and kernel.q.outbound_waits == [] and cid not in kernel.q.pending_tools_by_cid
+    assert "unknown" in row.text and kernel.q.outbound_waits == () and cid not in kernel.q.pending_tools_by_cid
     kernel.transition(_ret_for(cid))
     assert len([r for r in kernel.run.events if r.correlation_id == cid]) == 1
 
@@ -1731,8 +1749,8 @@ def _ret_for(cid: int):
     return EngineIoReturn(correlation_id=cid, response_kind="TOOL_RESULT", next_step="LLM_CALL", text="late")
 
 
-def test_abandoning_a_turn_does_not_change_a_frozen_snapshot() -> None:
-    # Kills: abandon_turn ending the turn on the very state a snapshot froze (copy-on-write was skipped).
+def test_abandoning_a_turn_does_not_change_a_captured_snapshot() -> None:
+    # Kills: abandon_turn ending the turn on the very state a snapshot froze (a capture shared the state it changed).
     kernel, cid = _inflight_kernel()
     frozen = kernel.freeze_cow()
     before_waits = len(frozen.q.outbound_waits)
@@ -1764,3 +1782,69 @@ def test_a_duplicate_answer_to_a_resolved_request_is_info_not_a_warning(caplog) 
     _answer(inst, rid)
     records = [r for r in caplog.records if str(rid) in r.getMessage() and "HITL" in r.getMessage()]
     assert records and all(r.levelname == "INFO" for r in records)
+
+
+def test_the_usage_a_model_call_reports_is_accounted_once_per_call() -> None:
+    # Kills: the usage executor of the bus not being asked (the tokens a budget reads were never added), or asked
+    # twice for one result. The cassette of this test also holds its line (``account.usage``).
+    from mas.runtime.schema.ingress import CtxAssemblyComplete, UserInputReceived
+    from mas.runtime.state.accounting import ACCOUNTING_MAP
+
+    config = KernelConfig(agent_id="a")
+    from mas.runtime.kernel.orchestrator import RuntimeKernel
+
+    kernel = RuntimeKernel(config=config)
+    kernel.transition(UserInputReceived(user_turn_id="t1", text="hi"))
+    kernel.transition(CtxAssemblyComplete())
+    usage = {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
+    kernel.transition(
+        EngineIoReturn(
+            correlation_id=kernel.run.allocated_high,
+            response_kind="MODEL_TEXT",
+            next_step="STOP",
+            text="ok",
+            usage=usage,
+        )
+    )
+    assert config.state.owned(ACCOUNTING_MAP).usage[("a", "total_tokens")] == 10.0
+
+
+@pytest.mark.parametrize(
+    ("finish", "dp", "scheduled"), [("preempted", DpState.CTX_BUILD, "NONE"), ("replaced", DpState.IDLE, "NONE")]
+)
+def test_a_model_return_that_was_preempted_or_replaced_does_not_end_the_turn_as_an_answer(
+    finish, dp, scheduled
+) -> None:
+    # Kills: the finish reasons ``preempted`` (the turn asks for a new context) and ``replaced`` (the turn is
+    # dropped, a new user input starts another) being read as an ordinary stop that the pattern evaluates.
+    from mas.runtime.kernel.orchestrator import RuntimeKernel
+    from mas.runtime.schema.ingress import CtxAssemblyComplete, UserInputReceived
+
+    kernel = RuntimeKernel()
+    kernel.transition(UserInputReceived(user_turn_id="t1", text="hi"))
+    kernel.transition(CtxAssemblyComplete())
+    out = kernel.transition(
+        EngineIoReturn(
+            correlation_id=kernel.run.allocated_high,
+            response_kind="MODEL_TEXT",
+            next_step="STOP",
+            text="part",
+            finish_reason=finish,
+        )
+    ).egress
+    assert [type(s).__name__ for s in out] == ["NoOp"]
+    assert (kernel.q.dp, kernel.q.scheduled_egress) == (dp, scheduled)
+    assert kernel.q.calls.waits == ()
+
+
+def test_a_turn_that_passed_its_token_drops_the_tool_calls_queued_behind_it() -> None:
+    # Kills: the queue of a batch (parallel calls off) surviving a turn that ended: its calls ran in the next turn.
+    from mas.runtime.boundary.turn_end import PASSED, bound_turn_passed
+
+    engine = BatchEngine(["a", "b", "c"])
+    inst = RuntimeInstance.from_parts(engine=engine, config=KernelConfig(parallel_tool_calls=False))
+    with bound_turn_passed(lambda agent: bool(engine.tool_runs)):  # the first tool is the send that ends it
+        trace = inst.run_user_text("go")
+    assert PASSED in [r.content for r in trace.client_responses]
+    assert inst.kernel.q.calls.queued == () and inst.kernel.q.dp == DpState.IDLE
+    assert engine.tool_runs == ["a"]

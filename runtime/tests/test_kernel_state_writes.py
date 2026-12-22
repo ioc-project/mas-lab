@@ -51,16 +51,15 @@ def test_nothing_outside_kernel_machines_and_patterns_writes_the_product_state()
 
 
 def test_the_driver_does_not_register_a_call_wait() -> None:
-    # Kills: the driver calling register_inflight after an await. The assignment scan above misses a helper.
+    # Kills: the driver moving a store (``q.apply``) after an await. The assignment scan above misses a call.
     driver = _REPO / "runtime" / "src" / "mas" / "runtime" / "driver" / "driver.py"
     tree = ast.parse(driver.read_text(encoding="utf-8"), filename=str(driver))
     calls = [
         node.lineno
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        and (
-            (isinstance(node.func, ast.Name) and node.func.id == "register_inflight")
-            or (isinstance(node.func, ast.Attribute) and node.func.attr == "register_inflight")
-        )
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "apply"
+        and _is_product_state(node.func.value)
     ]
     assert calls == []

@@ -240,6 +240,8 @@ def test_the_outputs_say_what_the_host_does() -> None:
 
     assert step(Slot(), "start") == (Slot(1, 0), BEGIN)
     assert step(Slot(1, 0), "start") == (Slot(2, 0), COUNT)
+    assert step(Slot(0, 1), "start") == (Slot(1, 1), BEGIN)  # a delegation waits, no turn runs: the message begins one
+    assert step(Slot(1, 1), "start") == (Slot(2, 1), COUNT)
     assert step(Slot(1, 0), "delegate") == (Slot(1, 1), WAIT)
     assert step(Slot(1, 1), "answer") == (Slot(1, 0), RESUME)
     assert step(Slot(1, 2), "answer") == (Slot(1, 1), WAIT)

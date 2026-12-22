@@ -227,6 +227,14 @@ HOST_ONLY: dict[str, tuple[str, ...]] = {
         "dp_batch.skip",
         "dp_batch.block",
     ),
+    "the session's checkpoint": (
+        # the kernel allocates ids, counts calls and holds results for a human; a session checkpoints and restores it
+        "checkpoint.call",
+        "checkpoint.hold",
+        "checkpoint.resolve",
+        "checkpoint.snapshot",
+        "checkpoint.restore",
+    ),
     "the host's own queue": ("dp_scheduler.stale", "dp_scheduler.late"),
 }
 

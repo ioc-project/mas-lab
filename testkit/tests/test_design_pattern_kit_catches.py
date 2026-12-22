@@ -18,6 +18,7 @@ from mas.library.standard.plugins.design_patterns.moderated_rounds import Modera
 from mas.library.standard.plugins.design_patterns.react import ReactPlugin
 from mas.library.standard.plugins.design_patterns.single_pass import SinglePassPlugin as SinglePass
 from mas.runtime.engine.simulated import SimulatedEngine
+from mas.runtime.kernel.ledger import step as ledger_step
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.kernel.state import DpState
 from mas.runtime.registry import get_registry
@@ -295,7 +296,7 @@ class AcceptsAnyParams(ReactPlugin):
 
 class WritesKernelField(ReactPlugin):
     def handle_event(self, q, run, event, *, config):
-        q.gov_state = "IDLE"
+        q.peers = q.peers._replace(gov_state="IDLE")
         return super().handle_event(q, run, event, config=config)
 
 
@@ -406,7 +407,7 @@ MUTANTS = [
     ("DP-07", ForgetsOnRestore, "restored"),
     ("DP-08", ReadsClock, "time.time"),
     ("DP-08", ReadsUuid, "uuid.uuid4"),
-    ("DP-09", WritesKernelField, "gov_state"),
+    ("DP-09", WritesKernelField, "peers"),
     ("DP-10", SkipsGovernance, "without the chain"),
     ("DP-11", RemembersTurnOne, "turn two"),
     ("DP-12", AnswersStaleReturns, "unknown id"),
@@ -481,10 +482,18 @@ def _interrupted(kernel):
     return [r for r in kernel.run.events if r.placeholder and r.response_kind == "ERROR"]
 
 
+def _set_rows(kernel, rows) -> None:
+    """Put other rows in the ledger (a mutant's way: the kernel itself never edits a row)."""
+    state = kernel.run.state
+    kernel.run.state, _ = ledger_step(
+        state, "restore", rows=tuple(rows), allocated_high=state.allocated_high, next_seq=state.next_seq
+    )
+
+
 def _unanswered_abort(monkeypatch: pytest.MonkeyPatch) -> None:
     def after(kernel, event, _result):  # the interrupted calls get no answer
         if isinstance(event, (LifecycleAbort, LifecyclePause)):
-            kernel.run.events[:] = [r for r in kernel.run.events if r not in _interrupted(kernel)]
+            _set_rows(kernel, [r for r in kernel.run.events if r not in _interrupted(kernel)])
 
     _around_transition(monkeypatch, after=after)
 
@@ -492,7 +501,9 @@ def _unanswered_abort(monkeypatch: pytest.MonkeyPatch) -> None:
 def _answered_twice(monkeypatch: pytest.MonkeyPatch) -> None:
     def after(kernel, event, _result):  # an abort writes the answers of the calls again
         if isinstance(event, LifecycleAbort):
-            kernel.run.events.extend(dataclasses.replace(r, seq=r.seq + 1000) for r in _interrupted(kernel))
+            _set_rows(
+                kernel, [*kernel.run.events, *(dataclasses.replace(r, seq=r.seq + 1000) for r in _interrupted(kernel))]
+            )
 
     _around_transition(monkeypatch, after=after)
 
@@ -510,7 +521,7 @@ def _deferred(monkeypatch: pytest.MonkeyPatch, keep) -> None:
         answer = self._as_resolve(event)
         hold = self.q.hitl_holds.get(answer.request_id) if answer is not None else None
         if hold is not None and keep(hold, answer):
-            hold.deferred = answer.model_dump(mode="json")
+            self.q.apply("holds", "defer", request_id=answer.request_id, answer=answer.model_dump(mode="json"))
 
     monkeypatch.setattr(RuntimeKernel, "_defer_hitl_answer", defer)
 

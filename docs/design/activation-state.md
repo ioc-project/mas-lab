@@ -36,6 +36,8 @@ The table is the spec of the activation machine (see "The machine as a Mealy mac
 spec is right. A refused event changes nothing. Outputs (the Mealy side): start turn, queue message, end loop, refuse with a reason, run the `turn_end` call.
 "Refuse" always returns the existing `[send] ...` text, so models read the same errors.
 A turn that stops for a human (HITL) is **active** with its loop parked: no new state.
+A turn starts (`begin`) whenever none runs, also in a `waiting` slot that has no running turn: the message that reaches it
+is run, and the host, which counted a turn, can only free the slot when that turn ends.
 
 A delegated turn (started by a `task` or `ask`) is active like any other; its end is the answer to its caller, so a
 send with the end flag in it is refused (as today, `check_end`).
@@ -240,7 +242,7 @@ The table of `activation`, written from `mas/runtime/machines/specs/activation.y
 
 | Input | When | Next state | Output | Answers |
 |---|---|---|---|---|
-| `start` | always | `turns` = `turns + 1` | `'begin' if turns == 0 and open == 0 else 'count'` | `activation-state#start` |
+| `start` | always | `turns` = `turns + 1` | `'begin' if turns == 0 else 'count'` | `activation-state#start`, `kernel-invariants#46` |
 | `finish` | `turns > 0` | `turns` = `turns - 1` | `'drain' if turns == 1 and open == 0 else 'count'` | `activation-state#finish` |
 | `finish` | `turns == 0` | unchanged (refused) | `'refuse'` | `activation-state#finish` |
 | `delegate` | `open < limit` | `open` = `open + 1` | `'wait'` | `activation-state#delegate` |

@@ -54,6 +54,7 @@ CHECKS = (
     "machines/export.py",
     "machines/docs.py",
     "machines/activation.py",
+    "machines/checkpoint.py",
     "machines/children.py",
     "machines/dp_scheduler.py",
     "machines/dp_batch.py",
@@ -542,6 +543,12 @@ def _observed(s: MachineSubject) -> None:
     assert not bad, _first(bad)
 
 
+@invariant("MC-17", "No rule of the table can never fire: a rule no reachable state enables is wrong or left over.")
+def _no_dead_rule(s: MachineSubject) -> None:
+    dead = s.machine.dead_rules()
+    assert not dead, f"{len(dead)} rule(s) no reachable state enables: {_first(dead)}"
+
+
 def declared(subject: MachineSubject) -> set[str]:
     """The optional features of the subject: other real objects for its table, and a ``timed`` hook on its driver."""
     out = set()
@@ -573,6 +580,10 @@ def load_target(target: str) -> tuple[type, str]:
         from mas.library.standard.lib.comm.activation import Activation
 
         return Activation, target
+    if target == "checkpoint":
+        from mas.runtime.kernel.orchestrator import RuntimeKernel
+
+        return RuntimeKernel, target
     if target == "children":
         from mas.ctl.executor.engine_tool_context import MaterializedEngineToolContext
 
@@ -627,6 +638,8 @@ def subject_for(cls: type, name: str, params: dict) -> MachineSubject:
 
         make = drivers.ActivationDriver
         scaled = lambda n: (activation.build(n), lambda: drivers.ActivationDriver(n))  # noqa: E731
+    elif name == "checkpoint":
+        make = drivers.CheckpointDriver
     elif name == "children":
         from mas.testkit.machines import children
 

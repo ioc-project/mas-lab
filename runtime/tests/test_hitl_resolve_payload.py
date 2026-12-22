@@ -13,7 +13,7 @@ from mas.runtime.kernel.hitl_step import (
     _operator_tool_text,
     apply_hitl_resolve,
 )
-from mas.runtime.kernel.state import DpState, QProduct, RunLedger
+from mas.runtime.kernel.state import DpState, LifecycleState, QProduct, RunLedger
 from mas.runtime.machines.gov import gov_enter_hitl_pending
 from mas.runtime.schema.egress import EmitClientResponse, NoOp
 from mas.runtime.schema.hitl import HitlResolveChoice
@@ -195,7 +195,7 @@ def test_ingress_skip_uses_steering_as_the_tool_result() -> None:
     assert latest.next_step == "LLM_CALL"
 
 
-def test_ingress_unknown_resolution_is_a_noop() -> None:
+def test_a_terminate_on_a_parked_result_stops_the_session() -> None:
     pending = EngineIoReturn(
         correlation_id=9,
         response_kind="TOOL_RESULT",
@@ -213,7 +213,8 @@ def test_ingress_unknown_resolution_is_a_noop() -> None:
         evaluate=MagicMock(return_value=[NoOp()]),
     )
     assert out == [NoOp()]
-    assert set(q.hitl_holds) == {9}
+    assert q.hitl_holds == {} and q.ctrl == LifecycleState.STOPPED  # it used to be ignored, the hold staying
+    assert run.latest() is None  # the parked result is not committed
 
 
 def test_hitl_resolve_reads_message_as_steering_and_defaults_operator() -> None:

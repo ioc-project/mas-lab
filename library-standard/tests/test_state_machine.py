@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-from mas.library.standard.plugins.design_patterns import state_machine as sm_module
 from mas.library.standard.plugins.design_patterns.moderated_rounds import build_table
 from mas.library.standard.plugins.design_patterns.state_machine import (
     MachineError,
@@ -28,8 +27,10 @@ from mas.library.standard.plugins.design_patterns.state_machine import (
 )
 from mas.runtime.boundary.context.assemble import assemble_llm_messages
 from mas.runtime.driver.instance import RuntimeInstance
+from mas.runtime.kernel import pattern as pattern_glue
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.state import DpState, QProduct, RunEvent
+from mas.runtime.kernel.state import RunEvent, RunLedger
+from mas.runtime.machines.design_pattern.decision import Turn
 from mas.runtime.registry import get_registry
 from mas.runtime.schema.egress import InvokeEngineIo, RaiseBoundaryError
 from mas.runtime.schema.ingress import EngineIoReturn, OperatorSteerReceived, ToolCallSpec
@@ -894,12 +895,12 @@ def test_a_signal_can_fire_between_the_rounds_of_a_parallel_state(monkeypatch: p
 
 def _machine(
     table: dict, config: KernelConfig | None = None
-) -> tuple[StateMachinePlugin, KernelConfig, QProduct, ToolCallSpec | None]:
+) -> tuple[StateMachinePlugin, KernelConfig, dict, ToolCallSpec | None]:
     """A machine driven by hand (as a region on its own state ``q``): it records the call it wants next instead
     of sending it, and returns it."""
     machine = StateMachinePlugin()
     config = config or KernelConfig(agent_spec=_spec(), agent_id="desk")
-    q = QProduct()
+    q: dict = {}
     wanted = machine.region_start(q, table, {}, "the task", TOWN, config)
     return machine, config, q, wanted
 
@@ -1118,7 +1119,7 @@ def test_a_failed_state_keeps_the_replies_it_had() -> None:
 
 def test_a_boundary_error_in_the_middle_of_a_batch_reaches_the_kernel_as_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        sm_module,
+        pattern_glue,
         "schedule_parallel_tools_egress",
         lambda *a, **k: [RaiseBoundaryError(code="GOV_DENY", recoverable=True)],
     )
@@ -1128,7 +1129,7 @@ def test_a_boundary_error_in_the_middle_of_a_batch_reaches_the_kernel_as_it_is(m
 
 def test_state_from_a_failed_turn_does_not_follow_into_the_next() -> None:
     plugin = StateMachinePlugin()
-    q = QProduct()
+    q: dict = {}
     st = plugin._start(q, TOWN, "first")
     st.failure, st.result, st.finished = "boom", "boom", True
     plugin._save(q, st)
@@ -1139,8 +1140,8 @@ def test_state_from_a_failed_turn_does_not_follow_into_the_next() -> None:
 
 def test_abandoning_a_state_clears_the_lines_of_nested_machines_too() -> None:
     machine = StateMachinePlugin()
-    q = QProduct()
-    q.dp_data.update(
+    q: dict = {}
+    q.update(
         state_machine_lines=["a"],
         state_machine_child="react",
         state_machine_lines_1=["b"],
@@ -1149,13 +1150,13 @@ def test_abandoning_a_state_clears_the_lines_of_nested_machines_too() -> None:
         turn_1={"drop": "a nested pattern's turn state"},
         other=1,
     )
-    machine._abandon(machine._state(QProduct()), q)
-    assert q.dp_data == {"other": 1, "turn": {"keep": "its own turn state"}}
+    machine._abandon(machine._state({}), q)
+    assert q == {"other": 1, "turn": {"keep": "its own turn state"}}
     inner = StateMachinePlugin()
     inner._depth = 1
-    q.dp_data.update(state_machine_lines=["keep"], state_machine_lines_1=["drop"], turn_1={}, turn_2={})
-    inner._abandon(inner._state(QProduct()), q)
-    assert q.dp_data == {
+    q.update(state_machine_lines=["keep"], state_machine_lines_1=["drop"], turn_1={}, turn_2={})
+    inner._abandon(inner._state({}), q)
+    assert q == {
         "other": 1,
         "turn": {"keep": "its own turn state"},
         "state_machine_lines": ["keep"],
@@ -1258,10 +1259,11 @@ def _steer(text: str, intent: str = "") -> OperatorSteerReceived:
     return OperatorSteerReceived(steer_id="s1", context_text=text, sender="ops", source="peer", intent=intent)
 
 
-def _mid_run(q: QProduct) -> QProduct:
-    """What the kernel holds when a steer arrives during a run that was preempted: not idle."""
-    q.dp = DpState.CTX_BUILD
-    return q
+def _steered(machine: StateMachinePlugin, config: KernelConfig, data: dict, event: object, *, idle: bool) -> None:
+    """What the kernel does with a steer: the pattern returns its new data, the kernel keeps it."""
+    new = machine.steer(Turn(data, RunLedger(), config, idle=idle), event)
+    data.clear()
+    data.update(new)
 
 
 def test_the_pattern_declares_every_steer_mode_and_leaves_delivery_to_the_runtime() -> None:
@@ -1273,7 +1275,7 @@ def test_a_steer_during_a_run_is_a_signal_that_moves_the_machine() -> None:
     table["vars"] = {"why": ""}
     machine, config, q, wanted = _machine(table)
     assert wanted is not None and wanted.tool_name == "delegate_to_billing"
-    assert machine.on_steer(_mid_run(q), _steer("please wrap up", "wrap_up"), config=config) == DpState.CTX_BUILD
+    _steered(machine, config, q, _steer("please wrap up", "wrap_up"), idle=False)
     assert machine.region_deliver(q, None, config) is None
     st = machine._state(q)
     assert st.finished and st.result == "wrapped after 2 states; please wrap up"
@@ -1282,7 +1284,7 @@ def test_a_steer_during_a_run_is_a_signal_that_moves_the_machine() -> None:
 
 def test_a_steer_that_matches_no_signal_starts_the_interrupted_state_again() -> None:
     machine, config, q, _ = _machine(_loop(signals=[{"when": {"signal.intent": "wrap_up"}, "goto": "wrap"}]))
-    machine.on_steer(_mid_run(q), _steer("just chatting"), config=config)
+    _steered(machine, config, q, _steer("just chatting"), idle=False)
     wanted = machine.region_deliver(q, None, config)
     st = machine._state(q)
     assert not st.finished and wanted is not None and wanted.tool_name == "delegate_to_billing"
@@ -1291,13 +1293,13 @@ def test_a_steer_that_matches_no_signal_starts_the_interrupted_state_again() -> 
 
 def test_without_signals_a_steer_restarts_the_machine_on_the_steer_text() -> None:
     machine, config, q, _ = _machine(_loop())
-    assert machine.on_steer(_mid_run(q), _steer("new request"), config=config) == DpState.CTX_BUILD
+    _steered(machine, config, q, _steer("new request"), idle=False)
     assert machine._state(q).original_task == "new request" and not machine._state(q).configured
 
 
 def test_an_idle_kernel_restarts_even_when_the_table_has_signals() -> None:
     machine, config, q, _ = _machine(_loop(signals=[{"when": {"steps": {"gte": 9}}, "goto": "wrap"}]))
-    machine.on_steer(q, _steer("later"), config=config)  # dp is IDLE: no run to signal
+    _steered(machine, config, q, _steer("later"), idle=True)  # at rest: no run to signal
     assert machine._state(q).original_task == "later" and machine._state(q).steer is None
 
 

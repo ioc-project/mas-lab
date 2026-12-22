@@ -36,7 +36,18 @@ def _pass() -> None:
 DOORS: dict[str, Callable[..., Any]] = {name: _pass for name in _ASKS}
 
 
+_DECLARED: dict[type, frozenset[str]] = {}
+
+
 def pattern_declared(cls: type) -> frozenset[str]:
+    """What :func:`_declared` says, read once for a class."""
+    found = _DECLARED.get(cls)
+    if found is None:
+        found = _DECLARED[cls] = _declared(cls)
+    return found
+
+
+def _declared(cls: type) -> frozenset[str]:
     """The APIs a pattern class declares: its ``USES`` and flags; a class with no ``USES`` is a pattern written
     before them, read for one release as one that asks the model and takes the steers its ``STEER_MODES`` names."""
     try:
@@ -64,7 +75,11 @@ def pattern_declared(cls: type) -> frozenset[str]:
 
 
 class PatternGate:
-    """One pattern's API, and the checks the kernel makes with it."""
+    """One pattern's API, and the checks the kernel makes with it.
+
+    What a pattern declared is read once. The API object (the refusers and their ``api_refused`` events) is built the
+    first time something is refused, or asked for (``api``): a gate whose pattern keeps to its declaration builds none.
+    """
 
     def __init__(
         self,
@@ -76,39 +91,40 @@ class PatternGate:
         debug_on: bool | None = None,
     ) -> None:
         self.plugin = plugin
-        name = str(getattr(plugin, "plugin_id", "") or type(plugin).__name__)
-        self.api: Api = build_api(
-            KIND,
-            name,
-            pattern_declared(type(plugin)),
-            DOORS,
-            context=context,
-            emit=emit,
-            probe=probe,
-            debug_on=debug_on,
-        )
+        self.declared = pattern_declared(type(plugin))
+        self._wiring = {"context": context, "probe": probe, "emit": emit, "debug_on": debug_on}
+        self._api: Api | None = None
+
+    @property
+    def api(self) -> Api:
+        if self._api is None:
+            plugin = self.plugin
+            name = str(getattr(plugin, "plugin_id", "") or type(plugin).__name__)
+            self._api = build_api(KIND, name, self.declared, DOORS, **self._wiring)
+        return self._api
 
     def refused_symbol(self, egress: Iterable[EgressSymbol]) -> ApiNotDeclared | None:
         """The refusal for the first symbol the pattern returned and did not declare, or ``None``."""
-        api = self.api
+        declared = self.declared
         try:
             for symbol in egress:
                 if type(symbol) is InvokeEngineIo:
                     if symbol.op == "LLM_CALL":
-                        api.model.call()
-                    elif symbol.op == "TOOL_CALL":
-                        api.tools.call()
+                        if "model.call" not in declared:
+                            self.api.model.call()
+                    elif symbol.op == "TOOL_CALL" and "tools.call" not in declared:
+                        self.api.tools.call()
         except ApiNotDeclared as exc:
             return exc
         return None
 
     def refused_steer(self, *, idle: bool) -> ApiNotDeclared | None:
         """The refusal for a steer the pattern did not declare it takes, or ``None``."""
+        name = "steer.interrupt" if idle else "steer.redirect"
+        if name in self.declared:
+            return None
         try:
-            if idle:
-                self.api.steer.interrupt()
-            else:
-                self.api.steer.redirect()
+            (self.api.steer.interrupt if idle else self.api.steer.redirect)()
         except ApiNotDeclared as exc:
             return exc
         return None

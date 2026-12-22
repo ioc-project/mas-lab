@@ -6,6 +6,10 @@
 # turn running, ``waiting`` while an answer is awaited. The counters are whole numbers with no upper bound. A checker that
 # walks the graph of states caps them (two of each by default, ``bounded(n)`` for more) and that cap is also the
 # ``limit`` a delegation may leave open; the host gives its own limit (or none) to each step.
+#
+# A turn begins whenever no turn runs, even while a delegation waits for its answer: a ``waiting`` slot with no turn is
+# the state a delegation leaves behind, and the message that reaches it starts a turn that the host runs (``begin``).
+# ``count`` is only for a turn that starts while another one runs.
 schema: machine/v1
 name: activation
 doc: "The activation slot: who is active in one slot of an agent (agent, session, context id)."
@@ -21,12 +25,12 @@ derived:
   state: "'waiting' if open > 0 else 'active' if turns > 0 else 'idle'"
 observe: ["turns", "open", "state"]
 inputs:
-  start: {where: "turns < bound", doc: "a turn begins (idle to active; another turn is counted)", spec: ["activation-state#start"]}
+  start: {where: "turns < bound", doc: "a turn begins (idle to active; another turn is counted)", spec: ["activation-state#start", "kernel-invariants#46"]}
   finish: {doc: "a turn is over", spec: ["activation-state#finish"]}
   delegate: {doc: "a call is sent and its answer is wanted, up to the limit", spec: ["activation-state#delegate"]}
   answer: {doc: "a delegation's answer came back", spec: ["activation-state#answer"]}
 rules:
-  - {input: "start", set: {turns: "turns + 1"}, out: "'begin' if turns == 0 and open == 0 else 'count'"}
+  - {input: "start", set: {turns: "turns + 1"}, out: "'begin' if turns == 0 else 'count'"}
   - {input: "finish", guard: "turns > 0", set: {turns: "turns - 1"}, out: "'drain' if turns == 1 and open == 0 else 'count'"}
   - {input: "finish", guard: "turns == 0", out: "'refuse'", accepted: false}
   - {input: "delegate", guard: "open < limit", set: {open: "open + 1"}, out: "'wait'"}

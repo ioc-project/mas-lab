@@ -41,6 +41,20 @@ Design-pattern plugins ship in `library-standard`, under
 design-pattern contract (`runtime/src/mas/runtime/machines/design_pattern/protocol.py`) and composes with
 governance and observability on the kernel envelope path. `mas-ctl registry list` shows the registered patterns.
 
+### Writing a pattern
+
+A pattern implements `decide(turn) -> (data, decision)` (`machines/design_pattern/decision.py`). `turn` carries the
+pattern's own `data` (a plain dict that is checkpointed), the run ledger, the config and why it is asked (`cause`).
+`decide` returns the new data (never change the old one) and one decision: `Answer`, `CallModel`, `CallTool`,
+`CallTools`, `CallMemory`, `CallTransport` or `Wait`. It never calls the model, a tool or the operator and never
+touches the kernel state: the kernel carries the decision out, so governance, the ledger, the waits and the telemetry
+are the same for every pattern. Override `start(turn, event)` and `steer(turn, event)` to prepare the data for a turn
+or a steer, `sent(data, receipt)` to learn which call ids a `CallTools` got, and set `EVALUATED` to the peer event
+the kernel applies after a result.
+
+The first API (a pattern that overrides `handle_event` and moves the kernel state itself) is deprecated for one
+release: it still runs, with a warning once per class.
+
 Integration tests: `runtime/tests/integration/test_design_pattern_plugins_integration.py`.
 
 ## Formal model

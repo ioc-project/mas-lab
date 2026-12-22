@@ -53,7 +53,7 @@ def test_a_paused_batch_that_answers_is_found() -> None:
 def test_a_call_that_survives_the_end_of_the_turn_is_found() -> None:
     def change(r: Rule) -> Rule:
         if r.input == "abort" and r.set:
-            return replace(r, set={k: v for k, v in r.set.items() if k != "c"})
+            return replace(r, set={**r.set, "c": "'done'"})  # the call is not gone: it is over, but not answered
         return r
 
     assert check_properties(

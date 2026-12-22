@@ -40,7 +40,7 @@ def test_a_kernel_built_from_a_spec_that_asks_observes_the_machines_it_names() -
         assert [e["machine"] for e in got] == ["activation"]
         RuntimeKernel(config=KernelConfig(machine_events=True))
         spec.load("timer_inbox").run(("off", "off"), "arm_a")
-        assert [e["machine"] for e in got] == ["activation", "timer_inbox"]
+        assert [e["machine"] for e in got if e["event"] == "machine_step"] == ["activation", "timer_inbox"]
     finally:
         trace.set_trace(old)
 
@@ -58,6 +58,7 @@ def test_a_step_is_one_event_with_the_machine_the_input_the_states_and_the_outpu
             "out": "wait",
             "accepted": True,
             "cause": "",
+            "instance": "",
         }
     ]
     assert (state, out) == ((1, 1), "wait")
@@ -70,16 +71,28 @@ def test_a_refused_step_is_an_event_too(events) -> None:
 
 
 def test_an_event_holds_the_variables_of_the_machine_and_no_text(events) -> None:
-    kernel = RuntimeKernel(config=KernelConfig(verify_machines=True))
+    kernel = RuntimeKernel(config=KernelConfig(machine_events=True))
     secret = "the-text-of-a-message-nobody-may-read"
     kernel.transition(UserInputReceived(user_turn_id="t1", text=secret))
     kernel.transition(CtxAssemblyComplete())
-    assert events
     assert secret not in repr(events)
-    assert {e["machine"] for e in events} == {"dp_scheduler"}
+    events = [e for e in events if e["event"] == "machine_step"]  # the run also says which tables it loaded
+    assert events
+    assert {e["machine"] for e in events} == {"dp_scheduler", "kernel"}  # the rows of the kernel table are steps too
+    events = [e for e in events if e["machine"] != "kernel"]
     assert [e["cause"] for e in events] == ["UserInputReceived", "CtxAssemblyComplete"]
     for event in events:
-        assert set(event) == {"event", "machine", "input", "before", "after", "out", "accepted", "cause"}
+        assert set(event) == {
+            "event",
+            "machine",
+            "input",
+            "before",
+            "after",
+            "out",
+            "accepted",
+            "cause",
+            "instance",
+        }
 
 
 def test_the_event_goes_through_the_event_stream_when_no_sink_takes_it(monkeypatch) -> None:

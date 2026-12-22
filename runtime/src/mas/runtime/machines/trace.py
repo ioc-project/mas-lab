@@ -10,11 +10,30 @@ A step is the event ``machine_step``::
 
     {"event": "machine_step", "machine": "activation", "input": "delegate",
      "before": {"turns": 1, "open": 0}, "after": {"turns": 1, "open": 1}, "out": "wait", "accepted": true,
-     "cause": "UserInputReceived"}
+     "cause": "UserInputReceived", "instance": "agent-1:2"}
+
+The rows of the kernel table (``kernel.yaml``) are observed too, one event for each row that fires, from the one place
+that fires them (``Carrier.carry``)::
+
+    {"event": "machine_step", "machine": "kernel", "version": "1", "input": "verdict", "row": "verdict.11",
+     "reads": ["allow", "tool", "left"], "cause": "CtxAssemblyComplete", "instance": "agent-1:2"}
+
+A transition inside a plugin (a governance policy table, a pattern's own states) is not a row of the kernel table:
+it is observed only when it is itself a table run by the engine (``engine.machine_events`` names it).
 
 It is value-free like ``api_refused``: only the variables of the machine (phases, counters, flags) and the names of its
 inputs and outputs, never the text of a message, an argument or a result. ``cause`` is what the host was handling when
 it took the step (the kernel's event, the host's call), empty when the caller says nothing; :func:`caused_by` sets it.
+``instance`` (added later, additive) is the kernel that took it, ``<agent id>:<number>``, so several kernels in one
+``events.jsonl`` can be told apart; :func:`in_instance` sets it, and it is empty when nobody says.
+
+Once per kernel, when it is built with the steps observed, the event ``machines_loaded`` says which tables it runs::
+
+    {"event": "machines_loaded", "instance": "agent-1:2", "kit": "0.9.0",
+     "machines": [{"name": "dp_scheduler", "version": "", "sha256": "…", "signature": null, "proof": "unproven"}]}
+
+``sha256`` is the digest of the canonical form of the file (``spec.canonical_sha256``); a judge of the run compares it
+with the table it is given.
 
 The event goes through the path every other event takes (:func:`mas.runtime.boundary.obs.event_stream.publish_event`
 and the pipeline channel), so it reaches ``events.jsonl`` and the trace exporters.
@@ -33,7 +52,10 @@ from mas.runtime.machines import spec as _spec
 logger = logging.getLogger(__name__)
 
 EVENT = "machine_step"
+KERNEL = "kernel"  # the name the rows of ``kernel.yaml`` go by in ``machine_step`` and ``machines_loaded``
+KERNEL_VERSION = [""]  # the ``version`` of ``kernel.yaml``, set when the table is read
 _cause: contextvars.ContextVar[str] = contextvars.ContextVar("machine_step_cause", default="")
+_instance: contextvars.ContextVar[str] = contextvars.ContextVar("machine_step_instance", default="")
 _probing: contextvars.ContextVar[bool] = contextvars.ContextVar("machine_step_probing", default=False)
 _names: frozenset[str] | None = None  # the machines observed; None: all of them (while a listener is installed)
 _sink: Callable[[dict[str, Any]], None] | None = None  # tests and tools may take the events themselves
@@ -47,6 +69,16 @@ def caused_by(name: str) -> Iterator[None]:
         yield
     finally:
         _cause.reset(token)
+
+
+@contextmanager
+def in_instance(name: str) -> Iterator[None]:
+    """Say which kernel the steps taken inside belong to; read only when tracing is on."""
+    token = _instance.set(name)
+    try:
+        yield
+    finally:
+        _instance.reset(token)
 
 
 @contextmanager
@@ -65,6 +97,32 @@ def observe(machine: Any, inp: str, before: tuple, after: tuple, out: Any, accep
         _listen(machine, inp, before, after, out, accepted, force=True)
 
 
+def row(key: tuple[str, ...], move: Any) -> None:
+    """A row of the kernel table (``kernel.yaml``) fired: one ``machine_step`` event, the one place rows are observed.
+
+    ``input`` is the event of the table, ``row`` the row (``verdict.3``), ``reads`` the facts it was chosen by (words
+    of the table, never a value of the run). It has no ``before``/``after``: the kernel table is carried out by code
+    that holds the state, and what a step does to it is in the ledger and the other events.
+    """
+    if _probing.get() or (_names is not None and KERNEL not in _names) or not enabled():
+        return
+    try:
+        _emit(
+            {
+                "event": EVENT,
+                "machine": KERNEL,
+                "version": KERNEL_VERSION[0],
+                "input": key[0],
+                "row": move.row,
+                "reads": list(key[1:]),
+                "cause": _cause.get(),
+                "instance": _instance.get(),
+            }
+        )
+    except Exception:  # noqa: BLE001  (a row is carried out even when its event cannot be written)
+        logger.debug("machine_step event could not be written", exc_info=True)
+
+
 def event_of(machine: Any, inp: str, before: tuple, after: tuple, out: Any, accepted: bool) -> dict[str, Any]:
     names = [v.name for v in machine.vars]
     return {
@@ -76,7 +134,29 @@ def event_of(machine: Any, inp: str, before: tuple, after: tuple, out: Any, acce
         "out": str(out),
         "accepted": accepted,
         "cause": _cause.get(),
+        "instance": _instance.get(),
     }
+
+
+def describe(machines: Iterable[Any], proofs: dict[str, str] | None = None) -> list[dict[str, Any]]:
+    """What ``machines_loaded`` and the ``meta`` of the ``events`` artifact say about the tables a kernel runs."""
+    proofs = proofs or {}
+    return [
+        {
+            "name": m.name,
+            "version": m.version,
+            "sha256": m.sha256,
+            "signature": None,
+            "proof": proofs.get(m.name, "unproven"),
+        }
+        for m in machines
+    ]
+
+
+def loaded(instance: str, machines: Iterable[Any], *, kit: str = "", proofs: dict[str, str] | None = None) -> None:
+    """Say which tables a kernel runs (the event ``machines_loaded``). Only when the steps are observed."""
+    if enabled():
+        _emit({"event": "machines_loaded", "instance": instance, "kit": kit, "machines": describe(machines, proofs)})
 
 
 def _emit(event: dict[str, Any]) -> None:

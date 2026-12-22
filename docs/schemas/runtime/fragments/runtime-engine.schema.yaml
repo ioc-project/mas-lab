@@ -51,7 +51,10 @@ properties:
           Observe the steps the Mealy machines take: one value-free `machine_step` event for each (machine, input,
           control variables before and after, output, accepted, the kernel event that caused it), through the run's
           event stream, so it is in `events.jsonl` and the trace exporters. `true` observes every machine, a list
-          observes those named (`dp_scheduler`, `activation`, ...). Off costs one global read per step.
+          observes those named (`dp_scheduler`, `activation`, `kernel`, ...). Each row of the kernel's own table
+          (`kernel.yaml`) that fires is a step of the machine `kernel`: `row` (`verdict.3`) and `reads` (the facts the
+          row was chosen by) in place of the control variables, `version` of the table, `instance` and `cause`; the
+          event is only added to the existing ones. Off costs one global read per row.
       api_debug:
         type: boolean
         default: false
@@ -63,9 +66,18 @@ properties:
         type: boolean
         default: false
         description: >
-          Put every step of the kernel to a spec (the shadow run): from the state the kernel was in, some input of
-          that kind of event must lead to the state it is in and to what it sent, or the step fails with
-          `ShadowMismatch`. The react pattern is held to `dp_scheduler`, any other step to `dp_laws`. A debug and verification setting: it only watches.
+          Old name of `machine_events: true`. A run is no longer put to a spec while it runs: it writes its steps
+          and is judged offline (`mas-ctl trace judge`).
+      require_proofs:
+        type: string
+        enum: [off, warn, refuse]
+        default: off
+        description: >
+          What a kernel does with a machine table nobody has checked. A certificate (`<machine>.proof.json` beside
+          the table, made outside this repository) says a checker proved the table with this exact content; a kernel
+          reads it, never makes one. `off` says nothing; `warn` logs each table that is not `proven` or `bounded`;
+          `refuse` does not start. The state of each table (`proven`, `bounded`, `unproven`, `changed`, `invalid`)
+          is in the `machines_loaded` event whenever `machine_events` is on.
       tool_worker:
         type: string
         enum: [inline, thread]

@@ -14,7 +14,7 @@ from mas.runtime.kernel.envelope import (
     LlmCallRequest,
     close_envelope,
     contract_kind_for_op,
-    execute_contract_call,
+    run_contract_execute_obs,
     run_egress_authorize_envelope,
     run_ingress_validate_envelope,
 )
@@ -208,38 +208,24 @@ def test_llm_post_execute_emits_parallel_tool_calls() -> None:
     ]
 
 
-def test_execute_contract_call_in_process() -> None:
+def test_a_call_that_runs_is_opened_executed_and_closed() -> None:
     ctx = _ctx()
-    seen: list[str] = []
-
-    def _run() -> str:
-        seen.append("execute")
-        return "ok"
-
-    result = execute_contract_call(ctx.contract, "call", ctx, execute_fn=_run)
-    assert result == "ok"
-    assert seen == ["execute"]
+    run_egress_authorize_envelope(ctx)
+    run_contract_execute_obs(ctx)
+    ctx.ingress_event = EngineIoReturn(correlation_id=1, response_kind="TOOL_RESULT", next_step="STOP", text="ok")
+    close_envelope(ctx)
     assert any(e.kind == ObsEventKind.ENGINE_IO for e in ctx.observability.events)  # type: ignore[union-attr]
+    symbols = _activity_symbols(ctx)
+    assert EnvelopeSymbol.CONTRACT_EXECUTE.value in symbols
+    assert symbols[-len(INGRESS_ENVELOPE_SYMBOLS) :] == [s.value for s in INGRESS_ENVELOPE_SYMBOLS]
 
 
-def test_execute_contract_call_closes_on_error() -> None:
-    """CONTRACT_EXECUTE is always followed by the ingress close, even when
-    execute_fn raises — the failure is recorded as ENGINE_IO_RETURN.
-    """
+def test_a_call_that_failed_is_closed_with_its_error() -> None:
+    """CONTRACT_EXECUTE is followed by the ingress close, and a failure is recorded as ENGINE_IO_RETURN."""
     ctx = _ctx()
-
-    def _boom() -> str:
-        raise RuntimeError("Tool 'get_deployments' not found in manifest or overlays")
-
-    try:
-        execute_contract_call(ctx.contract, "call", ctx, execute_fn=_boom)
-        raise AssertionError("expected execute_fn to raise")
-    except RuntimeError as exc:
-        assert "get_deployments" in str(exc)
-
-    kinds = [e.kind for e in ctx.observability.events]  # type: ignore[union-attr]
-    assert ObsEventKind.ENGINE_IO in kinds
-    assert ObsEventKind.ENGINE_IO_RETURN in kinds
+    run_egress_authorize_envelope(ctx)
+    run_contract_execute_obs(ctx)
+    close_envelope(ctx, error="Tool 'get_deployments' not found in manifest or overlays")
     ends = [e for e in ctx.observability.events if e.kind == ObsEventKind.ENGINE_IO_RETURN]  # type: ignore[union-attr]
     assert ends[-1].payload.get("response_kind") == "ERROR"
     assert "get_deployments" in str(ends[-1].payload.get("text") or "")
@@ -288,7 +274,6 @@ def test_composer_continues_after_machine_failure() -> None:
 def test_egress_block_closes_contract_envelope() -> None:
     from mas.runtime.kernel.coupling import GovDecision
     from mas.runtime.kernel.egress_gate import emit_scheduled_egress
-    from mas.runtime.kernel.inflight import pending_for_validate
     from mas.runtime.kernel.runtime_context import runtime_binding
     from mas.runtime.kernel.state import DpState, RunLedger
     from mas.runtime.schema.egress import NoOp
@@ -306,7 +291,7 @@ def test_egress_block_closes_contract_envelope() -> None:
     with runtime_binding(None, ctx_obs):
         out = emit_scheduled_egress(q, run, config)
     assert isinstance(out[0], NoOp)
-    assert pending_for_validate(q) == []
+    assert q.calls.ids() == []
     assert q.dp == DpState.EVALUATING
     assert run.events[-1].placeholder
     assert "blocked for test" in (run.events[-1].text or "")

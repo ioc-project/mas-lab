@@ -7,8 +7,8 @@ from __future__ import annotations
 from mas.library.standard.plugins.design_patterns.base import _DeterministicBase, _TurnState, check_template
 from mas.library.standard.plugins.design_patterns.utils import dispatch_single
 from mas.runtime.kernel.config import KernelConfig
-from mas.runtime.kernel.state import QProduct, RunLedger
-from mas.runtime.schema.egress import EgressSymbol
+from mas.runtime.kernel.state import RunLedger
+from mas.runtime.machines.design_pattern.decision import Decision
 
 DEFAULT_VERIFY_PROMPT = (
     "Review and verify the proposal below for the task. Check facts, logic, and completeness.\n\n"
@@ -48,26 +48,25 @@ class DeterministicVerifierPlugin(_DeterministicBase):
         check_template("verify_prompt", str(params["verify_prompt"]), frozenset({"task", "proposer", "proposal"}))
         check_template("result", str(params["result"]), frozenset({"proposer", "proposal", "verifier", "verdict"}))
 
-    def _advance(self, st: _TurnState, q: QProduct, run: RunLedger, config: KernelConfig) -> list[EgressSymbol]:
+    def _advance(self, st: _TurnState, data: dict, run: RunLedger, config: KernelConfig) -> Decision:
         proposer, verifier = str(st.params["proposer"]), str(st.params["verifier"])
         if st.next_idx == 0:
             st.next_idx = 1
-            return dispatch_single(self, q, run, config, st.original_task, proposer)
+            return dispatch_single(self, st.original_task, proposer)
         replies = self._replies(run, st.ledger_mark)
         proposal = replies.get(proposer)
         if proposal is None or not proposal.answered:
-            return self._finish(q, self._label(proposal) if proposal else "Verification complete.")
+            return self._finish(self._label(proposal) if proposal else "Verification complete.")
         if st.next_idx == 1:
             st.next_idx = 2
             prompt = str(st.params["verify_prompt"]).format(
                 task=st.original_task, proposer=proposer, proposal=proposal.text
             )
-            return dispatch_single(self, q, run, config, prompt, verifier)
+            return dispatch_single(self, prompt, verifier)
         verdict = replies.get(verifier)
         if verdict is None or not verdict.answered:
-            return self._finish(q, self._labelled([proposal, *([verdict] if verdict else [])]))
+            return self._finish(self._labelled([proposal, *([verdict] if verdict else [])]))
         return self._finish(
-            q,
             str(st.params["result"]).format(
                 proposer=proposer, proposal=proposal.text, verifier=verifier, verdict=verdict.text
             ),

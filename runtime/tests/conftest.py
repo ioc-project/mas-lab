@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -16,17 +17,21 @@ os.environ.pop("MAS_WORKSPACE_ROOT", None)
 
 def pytest_addoption(parser):
     parser.addoption(
-        "--verify-machines",
-        action="store_true",
-        help="put every kernel step of the run to the spec of its design pattern (the shadow run)",
+        "--kernel-cassette",
+        default="check",
+        choices=("check", "record", "off"),
+        help="what a kernel does under a test is compared with its cassette (check), written to it (record) or not "
+        "watched (off); a test without a cassette is not checked",
+    )
+    parser.addoption(
+        "--kernel-cassette-dir",
+        default=str(Path(__file__).with_name("cassettes")),
+        help="where the cassettes are read or written (default: runtime/tests/cassettes)",
     )
 
 
 def pytest_configure(config):
-    if config.getoption("--verify-machines", default=False):
-        from mas.runtime.kernel import shadow
-
-        shadow.set_shadow(True)
+    config.addinivalue_line("markers", "no_cassette: the test builds its own cassette tape; the autouse one stays off")
 
 
 @pytest.fixture(autouse=True)
@@ -113,3 +118,43 @@ def _restore_model_catalog_aliases() -> Any:
     catalog._alias_index.update(saved)
     catalog.models.clear()
     catalog.models.update(models)
+
+
+@pytest.fixture(autouse=True)
+def _no_step_trace_left_on():
+    """A kernel built with ``machine_events`` turns the step events on for the process: no test leaves them on for the
+    next one (a cassette is taken by its own listener)."""
+    yield
+    from mas.runtime.machines import trace
+
+    if trace.enabled():
+        trace.set_trace(None)
+
+
+@pytest.fixture(autouse=True)
+def _kernel_cassette(request):
+    """Hold the kernel to its cassette: the stream of a test is the oracle of a change of the kernel (see
+    ``mas.testkit.machines.cassette``). Off the hot path unless a cassette exists or one is being recorded."""
+    mode = request.config.getoption("--kernel-cassette")
+    if mode == "off" or request.node.get_closest_marker("no_cassette"):
+        yield
+        return
+    from mas.testkit.machines.cassette import Tape, find, path_for
+
+    directory = Path(request.config.getoption("--kernel-cassette-dir"))
+    golden = find(directory, request.node.nodeid) if mode == "check" else None
+    if mode == "check" and golden is None:
+        yield
+        return
+    with Tape() as tape:
+        yield
+    if not tape.cassette.lines:
+        return
+    if mode == "record":
+        file = path_for(directory, request.node.nodeid)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(tape.cassette.dump(), encoding="utf-8")
+        return
+    bad = tape.cassette.differences(golden)
+    if bad:
+        pytest.fail("the kernel no longer gives the cassette stream:\n" + "\n".join(bad), pytrace=False)

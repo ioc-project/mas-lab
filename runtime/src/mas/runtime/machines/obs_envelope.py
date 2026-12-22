@@ -62,6 +62,7 @@ class ObsEnvelopeMachine:
     """M_obs_j — records every envelope σ (span bookends via start/end events)."""
 
     machine_id: str = "M_obs"
+    reacts = None  # every symbol
 
     def step(self, symbol: EnvelopeSymbol, ctx: EnvelopeContext) -> None:
         obs = ctx.observability

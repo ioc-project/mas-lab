@@ -25,16 +25,12 @@ def test_single_pass_engine_io_return_uses_apply_engine_io_return():
     config = KernelConfig()
 
     with patch(
-        "mas.library.standard.plugins.design_patterns.single_pass.apply_engine_io_return",
+        "mas.runtime.kernel.pattern.apply_engine_io_return",
         return_value=[MagicMock()],
     ) as apply_mock:
         out = plugin.handle_event(q, run, event, config=config)
 
-    apply_mock.assert_called_once_with(
-        q,
-        run,
-        event,
-        config=config,
-        evaluate=plugin._evaluate,
-    )
+    apply_mock.assert_called_once()
+    assert apply_mock.call_args.args == (q, run, event)
+    assert apply_mock.call_args.kwargs["config"] is config
     assert out == apply_mock.return_value

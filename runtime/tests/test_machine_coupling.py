@@ -379,3 +379,28 @@ def test_a_pool_needs_an_owner_that_conserves_its_counter() -> None:
     )
     fixed = Coupling("t", (), (), {}).assemble({"owner": loads(conserving), "taker": loads(taker)})
     assert not any("conservation" in p for p in fixed.problems())
+
+
+def test_a_route_names_an_external_input_and_an_input_that_exists() -> None:
+    assert HOST.routes == {("dp_scheduler", "steer"): ("host_flow", "msg")}
+    good = replace(HOST, routes={("dp_scheduler", "steer"): ("host_flow", "msg")})
+    assert good.problems(TABLES) == []
+    bad = replace(
+        HOST,
+        routes={
+            ("dp_scheduler", "user"): ("host_flow", "msg"),  # linked, not external
+            ("dp_scheduler", "steer"): ("host_flow", "nope"),
+            ("nowhere", "x"): ("host_flow", "msg"),
+        },
+    )
+    found = bad.problems(TABLES)
+    assert any("dp_scheduler.user is not an external input" in p for p in found)
+    assert any("host_flow has no input 'nope'" in p for p in found)
+    assert any("both machines must be in the coupling" in p for p in found)
+
+
+def test_a_coupling_file_reads_its_routes() -> None:
+    from mas.runtime.machines.coupling import from_dict
+
+    data = {"schema": "coupling/v1", "name": "r", "machines": [], "routes": {"a.x": "b.y"}}
+    assert from_dict(data).routes == {("a", "x"): ("b", "y")}

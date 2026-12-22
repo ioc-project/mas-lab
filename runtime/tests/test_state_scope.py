@@ -4,20 +4,19 @@
 
 from __future__ import annotations
 
-from dataclasses import MISSING, fields
-
 import pytest
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.orchestrator import RuntimeKernel
-from mas.runtime.kernel.state import QProduct
+from mas.runtime.kernel.state import STORE_FIELDS, STORE_SCOPES, QProduct, scopes
 from mas.runtime.registry import get_registry
 from mas.runtime.schema.ingress import UserInputReceived
 
 SCOPES = {"turn", "session", "flow", "pattern"}
 
 
-def _initial(f):
-    return f.default_factory() if f.default_factory is not MISSING else f.default
+def _initial(name: str):
+    """The value a field has in a fresh state (read through the name a design pattern knows it by)."""
+    return getattr(QProduct(), name)
 
 
 def _dirty(value):
@@ -27,17 +26,20 @@ def _dirty(value):
         return value + 7
     if isinstance(value, str):
         return value + "x"
-    if isinstance(value, dict):
-        return {"k": 1}
-    if isinstance(value, list):
-        return [1]
     return value
 
 
 def test_every_state_field_declares_a_scope() -> None:
     # Kills: adding a field to QProduct without saying whether a new turn clears it.
-    missing = [f.name for f in fields(QProduct) if f.metadata.get("scope") not in SCOPES]
-    assert missing == []
+    declared = scopes()
+    assert {name: scope for name, scope in declared.items() if scope not in SCOPES} == {}
+    from dataclasses import fields
+
+    plain = {f.name for f in fields(QProduct) if f.metadata.get("scope") != "store"}
+    stores = {f.name for f in fields(QProduct) if f.metadata.get("scope") == "store"}
+    assert set(declared) == plain | set(STORE_FIELDS)
+    assert {store for store, _at in STORE_FIELDS.values()} == stores  # a store field no table names has no scope
+    assert set(STORE_SCOPES) == set(STORE_FIELDS)
 
 
 def _patterns() -> dict[str, type]:
@@ -56,12 +58,12 @@ def _patterns() -> dict[str, type]:
 def test_a_user_input_from_idle_clears_every_turn_scoped_field(pattern_cls: type) -> None:
     # Kills: a turn-scoped field cleared only inside one pattern's transition (the leak that kept an
     # approval or a retry count across turns), or a turn-scoped field no pattern clears.
-    turn = [f for f in fields(QProduct) if f.metadata.get("scope") == "turn"]
+    turn = [name for name, scope in scopes().items() if scope == "turn"]
     assert turn
     kernel = RuntimeKernel(config=KernelConfig(), plugin=pattern_cls())
-    for f in turn:
-        setattr(kernel.q, f.name, _dirty(_initial(f)))
-        assert getattr(kernel.q, f.name) != _initial(f)
+    for name in turn:
+        setattr(kernel.q, name, _dirty(_initial(name)))
+        assert getattr(kernel.q, name) != _initial(name)
     kernel.transition(UserInputReceived(user_turn_id="u1", text="hi"))
-    leaked = {f.name: getattr(kernel.q, f.name) for f in turn if getattr(kernel.q, f.name) != _initial(f)}
+    leaked = {name: getattr(kernel.q, name) for name in turn if getattr(kernel.q, name) != _initial(name)}
     assert leaked == {}

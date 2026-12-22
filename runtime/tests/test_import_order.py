@@ -14,9 +14,9 @@ import sys
 import pytest
 
 FIRST = (
-    "mas.runtime.machines.model",
+    "mas.runtime.kernel.peers",
     "mas.runtime.machines.gov",
-    "mas.runtime.machines.tool",
+    "mas.runtime.machines.gov_envelope",
     "mas.runtime.boundary.gov.filter",
     "mas.runtime.boundary.gov.plugin",
 )

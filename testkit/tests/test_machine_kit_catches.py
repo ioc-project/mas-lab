@@ -14,7 +14,13 @@ from mas.library.standard.lib.comm import activation as real_activation
 from mas.testkit import certify, machines
 from mas.testkit.contracts import design_pattern, dp_model, machine
 from mas.testkit.contracts.machine import INVARIANTS, MachineSubject, load_target, run_invariants, subject_for
-from mas.testkit.contracts.machine_drivers import ActivationDriver, DpSchedulerDriver, HostFlowDriver, TimerInboxDriver
+from mas.testkit.contracts.machine_drivers import (
+    ActivationDriver,
+    CheckpointDriver,
+    DpSchedulerDriver,
+    HostFlowDriver,
+    TimerInboxDriver,
+)
 from mas.testkit.machines import activation as activation_table
 from mas.testkit.machines import dp_scheduler, export
 from mas.testkit.machines.model import Machine, Rule, evaluate
@@ -34,6 +40,7 @@ def test_the_real_code_conforms_to_its_table(name: str) -> None:
         outside
         == {
             "activation": {"MC-10", "MC-11"},
+            "checkpoint": {"MC-10", "MC-11", "MC-16"},
             "children": {"MC-10", "MC-11", "MC-16"},
             "dp_batch": {"MC-10", "MC-11", "MC-16"},
             "dp_batch_retry": {"MC-10", "MC-11", "MC-16"},
@@ -55,6 +62,7 @@ def test_every_table_is_total_and_reaches_what_it_says(name: str) -> None:
         len(graph.states)
         == {
             "activation": 9,
+            "checkpoint": 20,
             "children": 10,
             "dp_batch": 16,
             "dp_batch_retry": 11,
@@ -70,6 +78,7 @@ def test_certify_all_covers_the_machines() -> None:
     # certify-all (a job of the workflow) runs the same checks as test_the_real_code_conforms_to_its_table on these
     names = [
         "activation",
+        "checkpoint",
         "children",
         "dp_batch",
         "dp_batch_retry",
@@ -386,7 +395,7 @@ def test_a_source_file_the_certificate_does_not_hash_is_caught() -> None:
 
 
 def test_every_invariant_has_a_mutant() -> None:
-    covered = {*MUTANTS, "MC-04", "MC-08", "MC-09", "MC-10", "MC-11", "MC-13", "MC-14", "MC-15", "MC-16"}
+    covered = {*MUTANTS, "MC-04", "MC-08", "MC-09", "MC-10", "MC-11", "MC-13", "MC-14", "MC-15", "MC-16", "MC-17"}
     assert covered == set(INVARIANTS)
 
 
@@ -565,9 +574,9 @@ def _scheduler_subject() -> MachineSubject:
 
 def test_a_kernel_that_keeps_the_first_answer_whatever_the_next_one_is_caught(monkeypatch) -> None:
     # Kills: a pause that keeps a skip when a block follows (the stricter answer must win).
-    from mas.runtime.kernel import orchestrator
+    from mas.runtime.kernel import hitl_step
 
-    monkeypatch.setattr(orchestrator, "_strictness", lambda *a, **k: 0)
+    monkeypatch.setattr(hitl_step, "_strictness", lambda *a, **k: 0)
     assert verdict(_scheduler_subject(), "MC-01") == "fail"
 
 
@@ -619,9 +628,9 @@ def test_a_pause_that_resets_the_queue_of_a_held_batch_is_caught(monkeypatch) ->
         real(q, keep_holds=keep_holds)
         q.queued_tools = [] if queued else q.queued_tools
 
-    from mas.runtime.kernel import coupling
+    from mas.runtime.kernel import orchestrator
 
-    monkeypatch.setattr(coupling, "end_turn", forgetful)
+    monkeypatch.setattr(orchestrator, "end_turn", forgetful)
     assert verdict(_batch_subject(), "MC-01") == "fail"
 
 
@@ -712,3 +721,180 @@ def test_the_specs_are_part_of_what_a_certificate_hashes() -> None:
     hashed = {p.name for p in certify.tree_of("machines", Path(mas.runtime.__file__).parent)}
     assert {f"{n}.yaml" for n in machines.NAMES} <= hashed
     assert "host.yaml" in hashed  # the coupling too
+
+
+def test_a_rule_that_can_never_fire_is_caught() -> None:
+    # Kills: MC-17 (a rule no reachable state enables: here a copy of a rule whose guard contradicts itself).
+    from dataclasses import replace
+
+    table = machines.get("dp_batch")
+    cls, name = load_target("dp_batch")
+    real = subject_for(cls, name, {"depth": 6})
+    assert table.dead_rules() == [] and verdict(MachineSubject(table, name, real.make, 6), "MC-17") == "ok"
+    rule = next(r for r in table.rules if r.input == "a_result")
+    dead = replace(rule, guard=f"({rule.guard}) and c == 'inflight' and c == 'queued'")
+    wrong = replace(table, rules=(dead, *table.rules))
+    assert wrong.dead_rules() == [f"a_result (rule 1): {dead.guard}"]
+    assert verdict(MachineSubject(wrong, name, real.make, 6), "MC-17") == "fail"
+
+
+# ---- the claims of the kernel table (kernel.yaml) ------------------------------------------------------------------
+
+
+def _kernel_table() -> dict:
+    from mas.runtime.kernel import control
+    from mas.runtime.spec.yaml_errors import safe_yaml_load
+
+    control.events()  # the classes that carry the rows are imported and known to the compiler
+    return safe_yaml_load(control.TABLE_FILE.read_text(encoding="utf-8"))
+
+
+def _row(data: dict, event: str, **when) -> dict:
+    return next(r for r in data["events"][event] if all((r.get("when") or {}).get(k) == v for k, v in when.items()))
+
+
+def test_the_kernel_table_keeps_its_claims_and_every_claim_cites_a_row_of_the_documents() -> None:
+    from mas.runtime.kernel import control
+    from mas.testkit.machines import spec as written
+
+    data = _kernel_table()
+    assert len(data["claims"]) >= 6 and control._compile(data)
+    known = written.rows()
+    for name, claim in data["claims"].items():
+        assert claim["spec"] and set(claim["spec"]) <= set(known), name
+
+
+def test_a_retry_that_is_not_bound_to_the_call_that_failed_is_refused() -> None:
+    # Kills: the judged retry row without ``bind_tool`` (the call that leaves is not the one that was answered),
+    # and the same step before the call is scheduled (it binds nothing).
+    from mas.runtime.kernel import control
+
+    for steps in (
+        lambda do: [s for s in do if s != "bind_tool"],
+        lambda do: ["bind_tool", *[s for s in do if s != "bind_tool"]],
+    ):
+        data = _kernel_table()
+        row = _row(data, "judged", action="retry", op="tool")
+        assert "retries" not in row["when"] and row["do"][-1] == "bind_tool"
+        row["do"] = steps(row["do"])
+        with pytest.raises(ValueError, match="a_retry_is_bound_to_the_call_that_failed"):
+            control._compile(data)
+    data = _kernel_table()
+    rows = [r for r in data["events"]["judged"] if (r.get("when") or {}).get("action") == "retry"]
+    rows[-1]["do"] = [*rows[-1]["do"], "bind_tool"]  # a model call bound to a tool
+    with pytest.raises(ValueError, match="a_retry_that_is_not_a_tool_call_binds_no_tool"):
+        control._compile(data)
+
+
+def test_a_steer_that_closes_the_turn_it_reaches_is_refused() -> None:
+    # Kills: a steer read the other way (a steer in a turn closes the old turn): the row that ends the turn or starts it
+    # clean is refused, so the tables, the documents and the tests keep one reading.
+    from mas.runtime.kernel import control
+
+    for step in ("end_turn", "reset_turn", "end_turn_keep_holds"):
+        data = _kernel_table()
+        row = data["events"]["steer"][-1]  # steer.4: a steer in a turn
+        assert "when" not in row
+        row["do"] = [step, *row.get("do", [])]
+        with pytest.raises(ValueError, match="a_steer_in_a_turn_keeps_the_turn"):
+            control._compile(data)
+
+
+def test_a_blacklist_that_covers_the_session_instead_of_the_tool_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Kills: the fact ``listed`` worked out as "any tool is blacklisted" (or for any kind of call), and a table whose
+    # blacklisted tool is judged again or whose other calls are skipped.
+    from mas.runtime.kernel import control, facts
+
+    assert control._compile(_kernel_table())
+    for wrong in (
+        lambda blacklist, scheduled, tool: scheduled == "TOOL_CALL" and bool(blacklist),
+        lambda blacklist, scheduled, tool: tool in blacklist,
+    ):
+        monkeypatch.setattr(facts, "listed", wrong)
+        with pytest.raises(ValueError, match="a_blacklist_covers_the_tool_not_the_session"):
+            control._compile(_kernel_table())
+    monkeypatch.undo()
+    data = _kernel_table()
+    _row(data, "egress", op="tool", listed=True)["do"] = ["claim", "judge"]
+    with pytest.raises(ValueError, match="a_blacklisted_tool_is_skipped_without_asking_governance"):
+        control._compile(data)
+    data = _kernel_table()
+    _row(data, "egress", op="tool", listed=True)["when"].pop("op")  # every kind of call is skipped
+    with pytest.raises(ValueError, match="a_blacklist_covers_no_other_kind_of_call"):
+        control._compile(data)
+
+
+# ---- what a restore must not lose (checkpoint) ---------------------------------------------------------------------
+
+
+class _Restore(CheckpointDriver):
+    """A kernel whose restore is wrong in one way: ``broken`` names it, the rest is the real one."""
+
+    broken = ""
+
+    def apply(self, inp):
+        if inp != "restore" or self.saved is None or not self.broken:
+            return super().apply(inp)
+        saved = json.loads(json.dumps(self.saved))
+        if self.broken == "parked":  # the hold is written without the result parked with it
+            for hold in saved["q"]["hitl_holds"].values():
+                hold["ingress_return"] = {}
+        if self.broken == "ids":  # the allocator is rebuilt from the rows, not from the ids handed out
+            saved["run"]["allocated_high"] = max((r["correlation_id"] for r in saved["run"]["events"]), default=0)
+        if self.broken == "budget":  # the budget's count is not in the checkpoint
+            saved["maps"] = {}
+        self.saved, kept = saved, self.saved
+        try:
+            return super().apply(inp)
+        finally:
+            self.saved = kept
+
+
+def _restore_verdict(broken: str) -> str:
+    cls, name = load_target("checkpoint")
+    make = type("Driver", (_Restore,), {"broken": broken})
+    return verdict(MachineSubject(machines.get(name), name, make, 6, cls=cls), "MC-01")
+
+
+def test_a_restore_that_is_right_passes_and_each_way_it_can_lose_something_is_caught() -> None:
+    # Kills: kernel-invariants#47 (the budget count left out of the checkpoint), #48 (the allocator rebuilt from the
+    # rows only, which hands out the id of a held call again) and #49 (a hold written without its parked result).
+    assert _restore_verdict("") == "ok"
+    for broken in ("budget", "ids", "parked"):
+        assert _restore_verdict(broken) == "fail", broken
+
+
+def _checkpoint_with(restore_sets: dict[str, str]) -> Machine:
+    table = machines.get("checkpoint")
+    rule = next(r for r in table.rules if r.input == "restore" and r.accepted)
+    wrong = replace(rule, set={**rule.set, **restore_sets})
+    return replace(table, rules=tuple(wrong if r is rule else r for r in table.rules))
+
+
+@pytest.mark.parametrize(
+    ("sets", "property_name"),
+    [
+        ({"spent": "0", "calls": "s_calls"}, "the_budget_counts_the_calls_the_kernel_knows"),
+        ({"alloc": "s_rows + 1"}, "no_id_is_handed_out_twice"),
+        ({"parked": "'no'"}, "a_hold_carries_its_result"),
+        ({"rows": "0"}, "a_restore_gives_back_the_checkpoint"),
+    ],
+)
+def test_a_table_that_loses_something_on_a_restore_breaks_its_property(sets: dict, property_name: str) -> None:
+    from mas.testkit.machines.model import check_properties
+
+    assert check_properties(machines.get("checkpoint")) == []
+    broken = check_properties(_checkpoint_with(sets))
+    assert any(property_name in line for line in broken), broken
+
+
+def test_a_step_of_the_checkpoint_table_is_an_event() -> None:
+    from mas.runtime.machines import trace
+
+    seen: list[dict] = []
+    old = trace.set_trace(True, sink=lambda e: seen.append(e) if e.get("event") == "machine_step" else None)
+    try:
+        machines.get("checkpoint").run(machines.get("checkpoint").initial(), "snapshot")
+    finally:
+        trace.set_trace(old if old else None)
+    assert [(e["machine"], e["input"], e["out"]) for e in seen] == [("checkpoint", "snapshot", "saved")]

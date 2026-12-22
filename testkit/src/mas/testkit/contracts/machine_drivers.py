@@ -901,3 +901,102 @@ class WalletDriver:
 
     def close(self) -> None:
         self.loop.close()
+
+
+class CheckpointDriver:
+    """The id allocator, the budget counter and a held result of the kernel, through a checkpoint written as JSON.
+
+    The objects are the kernel's own: the ledger (``RunLedger``), the budget's count (the kernel's ``Accounting`` in a
+    state registry) and the holds of the product state. ``snapshot`` writes all three as a session does; ``restore``
+    reads them into fresh objects, which is what a restored session runs on. The calls are tool calls, one at a time.
+    """
+
+    TOOL = "TOOL_CALL"
+
+    def __init__(self, bound: int = 3) -> None:
+        self.bound = bound
+        self.saved: dict[str, Any] | None = None
+        self.copy: dict[str, Any] = {}
+        self._fresh()
+
+    def _fresh(self) -> None:
+        from mas.runtime.kernel.state import QProduct, RunLedger
+        from mas.runtime.state.accounting import ensure_accounting
+        from mas.runtime.state.registry import StateRegistry
+
+        self.q, self.run, self.registry = QProduct(), RunLedger(), StateRegistry()
+        self.accounting = ensure_accounting(self.registry)
+
+    def _row(self, cid: int) -> None:
+        from mas.runtime.kernel.ledger import RunEvent
+
+        self.run.append(RunEvent(correlation_id=cid, response_kind="TOOL_RESULT", next_step="LLM_CALL", text="r"))
+
+    def _held(self) -> int:
+        return next(iter(self.q.holds.by_id), 0)
+
+    def apply(self, inp: str) -> tuple[str, bool]:
+        import json
+
+        from mas.runtime.kernel.state_serialize import (
+            q_product_from_dict,
+            q_product_to_dict,
+            run_from_dict,
+            run_to_dict,
+        )
+        from mas.runtime.machines.gov import gov_clear_hitl, gov_enter_hitl_pending
+
+        if inp in ("call", "hold"):
+            if self._held():
+                return "busy", False
+            cid = self.run.allocate_correlation_id()
+            self.accounting.record(self.TOOL, agent="kit", cid=cid)
+            if inp == "call":
+                self._row(cid)
+                return "ran", True
+            parked = {"correlation_id": cid, "response_kind": "TOOL_RESULT", "next_step": "LLM_CALL", "text": "r"}
+            gov_enter_hitl_pending(
+                self.q, request_id=cid, pending_schedule="NONE", tool_name="t", ingress_return=parked
+            )
+            return "held", True
+        if inp == "resolve":
+            held = self._held()
+            if not held:
+                return "unknown", True
+            gov_clear_hitl(self.q, held)
+            self._row(held)
+            return "committed", True
+        if inp == "snapshot":
+            wire = {"q": q_product_to_dict(self.q), "run": run_to_dict(self.run), "maps": self.registry.snapshot()}
+            self.saved = json.loads(json.dumps(wire))
+            self.copy = self._view()
+            return "saved", True
+        if self.saved is None:
+            return "none", False
+        self._fresh()
+        self.q, self.run = q_product_from_dict(self.saved["q"]), run_from_dict(self.saved["run"])
+        self.registry.restore(self.saved["maps"], in_process=False)
+        return "restored", True
+
+    def _view(self) -> dict[str, Any]:
+        held = self._held()
+        parked = bool(held and self.q.holds.by_id[held].ingress_return)
+        return {
+            "alloc": self.run.allocated_high + 1,
+            "rows": max((r.correlation_id for r in self.run.events), default=0),
+            "held": held,
+            "parked": "yes" if parked else "no",
+            "spent": self.accounting.count(self.TOOL),
+            "calls": len(self.run.events) + (1 if held else 0),
+        }
+
+    def visible(self) -> dict[str, Any]:
+        copy = self.copy or {"alloc": 1, "rows": 0, "held": 0, "parked": "no", "spent": 0, "calls": 0}
+        return {**self._view(), "snapped": int(self.saved is not None), **{f"s_{k}": v for k, v in copy.items()}}
+
+    def internals(self) -> dict[str, Any]:
+        """What the kernel's objects keep beyond the table: the rows, the calls awaited, the ids the budget has seen."""
+        return {"events": len(self.run.events), "waits": sorted(self.q.calls.ids()), "seen": len(self.accounting.seen)}
+
+    def close(self) -> None:
+        return None

@@ -8,6 +8,7 @@ from mas.library.standard.plugins.design_patterns.single import DeterministicSin
 from mas.runtime.kernel.config import KernelConfig
 from mas.runtime.kernel.orchestrator import RuntimeKernel
 from mas.runtime.kernel.state import DpState
+from mas.runtime.machines.design_pattern.decision import Turn
 from mas.runtime.schema.egress import RequestCtxAssembly
 from mas.runtime.schema.ingress import OperatorSteerReceived
 
@@ -93,7 +94,7 @@ def test_deterministic_patterns_apply_operator_steer() -> None:
         assert kernel.q.dp is DpState.CTX_BUILD, plugin.plugin_id
         assert isinstance(out.egress[-1], RequestCtxAssembly), plugin.plugin_id
         assert out.egress[-1].collect_id == "steer-1"
-        assert plugin._state(kernel.q).original_task == "go"
+        assert plugin._state(kernel.q.dp_data).original_task == "go"
         assert plugin.STEER_MODES == frozenset({"after"})
 
 
@@ -124,10 +125,8 @@ def test_a_node_is_found_by_its_id_or_its_agent() -> None:
 def test_no_participants_warns(caplog) -> None:
     import logging
 
-    from mas.runtime.kernel.state import QProduct
-
     with caplog.at_level(logging.WARNING):
-        DeterministicLinearPlugin()._no_participants(QProduct())
+        DeterministicLinearPlugin()._no_participants()
     assert "no participants" in caplog.text
 
 
@@ -139,38 +138,39 @@ def _group_spec(**params: str) -> dict:
 
 
 def test_deterministic_parallel_addresses_a_group_with_one_send_to_its_name() -> None:
-    from mas.runtime.kernel.state import QProduct, RunLedger
+    from mas.runtime.kernel.state import RunLedger
 
     cfg = _cfg(_group_spec(group="workers"), "mod")
     plugin = DeterministicParallelPlugin()
     assert plugin._participants_from_spec(cfg) == ["workers"]
-    q = QProduct()
-    plugin._start(q, plugin._participants_from_spec(cfg), "question")
-    plugin.evaluate_next(q, RunLedger(), config=cfg)
+    data: dict = {}
+    plugin._start(data, plugin._participants_from_spec(cfg), "question")
+    _, decision = plugin.decide(Turn(data, RunLedger(), cfg))
     # the sender's communication pattern for the group decides who receives it; the pattern only names the group
-    assert (q.pending_tool_name, q.pending_tool_args) == ("send", {"to": "workers", "message": "question"})
+    (spec,) = decision.specs
+    assert (spec.tool_name, spec.tool_arguments) == ("send", {"to": "workers", "message": "question"})
 
 
 def test_without_a_group_the_task_still_goes_to_every_peer_and_an_unaddressable_group_is_nobody() -> None:
-    from mas.runtime.kernel.state import QProduct, RunLedger
+    from mas.runtime.kernel.state import RunLedger
 
     plain = _cfg({"communication": {"peers": ["w1", "w2"]}}, "mod")
     plugin = DeterministicParallelPlugin()
-    q = QProduct()
-    plugin._start(q, plugin._participants_from_spec(plain), "q")
-    plugin.evaluate_next(q, RunLedger(), config=plain)
-    assert sorted(name for name, _ in q.pending_tools_by_cid.values()) == ["delegate_to_w1", "delegate_to_w2"]
+    data: dict = {}
+    plugin._start(data, plugin._participants_from_spec(plain), "q")
+    _, decision = plugin.decide(Turn(data, RunLedger(), plain))
+    assert sorted(spec.tool_name for spec in decision.specs) == ["delegate_to_w1", "delegate_to_w2"]
     ghost = _cfg(_group_spec(group="ghost"), "mod")
     assert DeterministicParallelPlugin()._participants_from_spec(ghost) == []
 
 
 def test_the_group_reply_is_what_the_one_send_returned() -> None:
-    from mas.runtime.kernel.state import QProduct, RunEvent, RunLedger
+    from mas.runtime.kernel.state import RunEvent, RunLedger
 
     cfg = _cfg(_group_spec(group="workers"), "mod")
-    plugin, run, q = DeterministicParallelPlugin(), RunLedger(), QProduct()
-    plugin._start(q, ["workers"], "question")
-    plugin.evaluate_next(q, run, config=cfg)  # the send
+    plugin, run, data = DeterministicParallelPlugin(), RunLedger(), {}
+    plugin._start(data, ["workers"], "question")
+    data, _ = plugin.decide(Turn(data, run, cfg))  # the send
     run.append(
         RunEvent(
             correlation_id=1,
@@ -181,5 +181,5 @@ def test_the_group_reply_is_what_the_one_send_returned() -> None:
             seq=1,
         )
     )
-    symbols = plugin.evaluate_next(q, run, config=cfg)
-    assert [getattr(sym, "content", None) for sym in symbols] == ["[w1] a\n[w2] b"]
+    _, decision = plugin.decide(Turn(data, run, cfg))
+    assert decision.response.content == "[w1] a\n[w2] b"

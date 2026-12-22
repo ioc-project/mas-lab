@@ -1,0 +1,59 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# What outlives a turn: the id allocator, the budget counter and the result held for a human, across a checkpoint and a
+# restore.
+#
+# The kernel hands out correlation ids (``alloc`` is the next one), commits results to its ledger (``rows`` is the
+# highest id of a row), holds a result for a human (``held`` is the id of that call, ``parked`` says its result is kept with
+# the hold) and counts every call it lets through (``spent`` is the budget's count, ``calls`` is the calls the kernel
+# knows of: its rows and the held one). A checkpoint copies all of them (``s_*``); a restore puts the copy back.
+# The checker's walk stops at three calls; the ids and counts are whole numbers with no upper bound.
+#
+# One call at a time. A call is allowed through and counted first, then its result commits (``call``) or is held for a
+# human (``hold``) until the answer commits it (``resolve``). The properties are what a restore must not lose:
+# - the budget counts the calls the kernel knows of, restored or not, so the ceiling holds for the run;
+# - the allocator stays above every id that is live (a row, the held call), so no id is handed out twice;
+# - a held result is restored with its hold, never a hold that lost its result.
+schema: machine/v1
+name: checkpoint
+doc: "What outlives a turn: the id allocator, the budget counter and the held result, across a checkpoint and a restore."
+external:
+  "the session": [call, hold, resolve, snapshot, restore]
+check_bound: 3
+vars:
+  alloc: {domain: "nat", init: 1}
+  rows: {domain: "nat", init: 0}
+  held: {domain: "nat", init: 0}
+  parked: {domain: ["no", "yes"], init: "no"}
+  spent: {domain: "nat", init: 0}
+  calls: {domain: "nat", init: 0}
+  snapped: {domain: "nat", init: 0}
+  s_alloc: {domain: "nat", init: 1}
+  s_rows: {domain: "nat", init: 0}
+  s_held: {domain: "nat", init: 0}
+  s_parked: {domain: ["no", "yes"], init: "no"}
+  s_spent: {domain: "nat", init: 0}
+  s_calls: {domain: "nat", init: 0}
+observe: ["alloc", "rows", "held", "parked", "spent", "calls", "snapped", "s_alloc", "s_rows", "s_held", "s_parked", "s_spent", "s_calls"]
+inputs:
+  call: {where: "alloc < bound and spent < bound", doc: "a call is counted by the budget and sent; its result commits to the ledger", spec: ["kernel-invariants#47", "kernel-invariants#48"]}
+  hold: {where: "alloc < bound and spent < bound", doc: "a call is counted and sent; its result is held for a human, with the hold", spec: ["kernel-invariants#47", "kernel-invariants#49"]}
+  resolve: {doc: "a human answers: the held result commits to the ledger", spec: ["kernel-invariants#49"]}
+  snapshot: {doc: "the kernel is checkpointed: every field is copied", spec: ["kernel-invariants#12"]}
+  restore: {doc: "a fresh kernel is restored from the checkpoint", spec: ["kernel-invariants#12", "kernel-invariants#48"]}
+rules:
+  - {input: "call", guard: "held == 0", set: {alloc: "alloc + 1", rows: "alloc", spent: "spent + 1", calls: "calls + 1"}, out: "'ran'"}
+  - {input: "call", guard: "held > 0", out: "'busy'", accepted: false}
+  - {input: "hold", guard: "held == 0", set: {alloc: "alloc + 1", held: "alloc", parked: "'yes'", spent: "spent + 1", calls: "calls + 1"}, out: "'held'"}
+  - {input: "hold", guard: "held > 0", out: "'busy'", accepted: false}
+  - {input: "resolve", guard: "held > 0", set: {rows: "held", held: "0", parked: "'no'"}, out: "'committed'"}
+  - {input: "resolve", guard: "held == 0", out: "'unknown'"}
+  - {input: "snapshot", set: {snapped: "1", s_alloc: "alloc", s_rows: "rows", s_held: "held", s_parked: "parked", s_spent: "spent", s_calls: "calls"}, out: "'saved'"}
+  - {input: "restore", guard: "snapped == 1", set: {alloc: "s_alloc", rows: "s_rows", held: "s_held", parked: "s_parked", spent: "s_spent", calls: "s_calls"}, out: "'restored'"}
+  - {input: "restore", guard: "snapped == 0", out: "'none'", accepted: false}
+properties:
+  a_held_result_can_be_committed: {kind: reaches, expr: "held == 0", doc: "from every state the held result can be answered, and the kernel has none held"}
+  the_budget_counts_the_calls_the_kernel_knows: {kind: invariant, expr: "spent == calls", doc: "the budget's count is the calls of the ledger and the held one, restored or not"}
+  no_id_is_handed_out_twice: {kind: invariant, expr: "alloc > rows and alloc > held", doc: "the allocator is above every live id: a row of the ledger and the held call"}
+  a_hold_carries_its_result: {kind: invariant, expr: "(held > 0) == (parked == 'yes')", doc: "a hold has its parked result, and a parked result has its hold"}
+  a_restore_gives_back_the_checkpoint: {kind: transition, expr: "next_alloc == s_alloc and next_rows == s_rows and next_held == s_held and next_parked == s_parked and next_spent == s_spent and next_calls == s_calls", when: "input == 'restore' and out == 'restored'", doc: "a restore puts back every field the checkpoint copied"}

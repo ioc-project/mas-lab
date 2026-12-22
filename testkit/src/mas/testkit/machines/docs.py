@@ -26,7 +26,12 @@ from mas.testkit.machines import spec as written
 
 BLOCK = re.compile(r"(<!-- machine-table: (\w+) -->\n)(.*?)(<!-- /machine-table -->)", re.S)
 LAYERS = re.compile(r"(<!-- machine-layers: (\w+) -->\n)(.*?)(<!-- /machine-layers -->)", re.S)
-FILES = ("design/activation-state.md", "design/timer-events.md", "references/trust.md")
+FILES = (
+    "design/activation-state.md",
+    "design/timer-events.md",
+    "references/trust.md",
+    "references/kernel-invariants.md",
+)
 
 
 def _cell(text: str) -> str:

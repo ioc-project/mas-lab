@@ -229,6 +229,14 @@ class PluginRegistry:
         self._spec_defaults: dict[str, str] = {}
         self._runtime_spec_keys: set[str] = set()
         self._by_type: dict[str, list[PluginEntry]] = {}
+        # Which entries answer to a type they were registered under before (``deprecated_types``), built when a
+        # lookup needs it and built again when the catalog changed (``_touch``) or an index list changed size.
+        self._epoch = 0
+        self._legacy: tuple[tuple[int, tuple[int, ...]], dict[str, list[PluginEntry]]] | None = None
+
+    def _touch(self) -> None:
+        """The catalog, or an attribute a lookup reads, changed: the index of deprecated types is stale."""
+        self._epoch += 1
 
     # ── Snapshot ─────────────────────────────────────────────────────────
 
@@ -259,6 +267,7 @@ class PluginRegistry:
             else:
                 current.clear()
                 current.update(value)
+        self._touch()
 
     # ── Registration ─────────────────────────────────────────────────────
 
@@ -289,6 +298,7 @@ class PluginRegistry:
             typed = self._by_type.setdefault(plugin_type, [])
             if all(item.urn != entry.urn for item in typed):
                 typed.append(entry)
+        self._touch()
         # register_alias() can append to entry.shortcuts (for the entry
         # that owns the alias' target URN). Iterate a snapshot rather than
         # the live list so registering an alias mid-loop can't change what
@@ -309,6 +319,7 @@ class PluginRegistry:
                 self._by_type[plugin_type] = remaining
             else:
                 self._by_type.pop(plugin_type, None)
+        self._touch()
         for alias, target in list(self._aliases.items()):
             if target == urn:
                 del self._aliases[alias]
@@ -399,18 +410,29 @@ class PluginRegistry:
     def _entry_type(entry: PluginEntry) -> str:
         return _canonical_type_name(str(entry.attributes.get("plugin_type") or ""))
 
+    def _legacy_index(self) -> dict[str, list[PluginEntry]]:
+        """Per canonical type, the entries that declare it in ``deprecated_types`` (in catalog order)."""
+        signature = (self._epoch, tuple(len(items) for items in self._by_type.values()))
+        cached = self._legacy
+        if cached is not None and cached[0] == signature:
+            return cached[1]
+        index: dict[str, list[PluginEntry]] = {}
+        for entries in self._by_type.values():
+            for entry in entries:
+                for legacy in {
+                    _canonical_type_name(token) for token in (entry.attributes.get("deprecated_types") or ())
+                }:
+                    index.setdefault(legacy, []).append(entry)
+        self._legacy = (signature, index)
+        return index
+
     def _entries_for_type(self, plugin_type: str) -> list[PluginEntry]:
         canonical = _canonical_type_name(plugin_type)
         found = list(self._by_type.get(canonical, ()))
-        seen = {id(entry) for entry in found}
-        for entries in self._by_type.values():
-            for entry in entries:
-                if id(entry) in seen:
-                    continue
-                legacy = {_canonical_type_name(token) for token in (entry.attributes.get("deprecated_types") or ())}
-                if canonical in legacy:
-                    found.append(entry)
-                    seen.add(id(entry))
+        legacy = self._legacy_index().get(canonical)
+        if legacy:
+            seen = {id(entry) for entry in found}
+            found.extend(entry for entry in legacy if id(entry) not in seen)
         return found
 
     @staticmethod

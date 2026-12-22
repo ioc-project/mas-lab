@@ -8,11 +8,11 @@ import asyncio
 
 import pytest
 from dp_kernel_driver import driver
-from mas.library.standard.plugins.design_patterns import utils as utils_mod
 from mas.library.standard.plugins.design_patterns.linear import DeterministicLinearPlugin
 from mas.library.standard.plugins.design_patterns.parallel import DeterministicParallelPlugin
 from mas.library.standard.plugins.design_patterns.single import DeterministicSingleAgentPlugin
 from mas.library.standard.plugins.design_patterns.utils import majority_vote, normalize_answer
+from mas.runtime.kernel import pattern as pattern_glue
 from mas.runtime.kernel.coupling import GovDecision
 from mas.runtime.kernel.state import DpState
 from mas.runtime.schema.ingress import CtxAssemblyComplete
@@ -33,7 +33,7 @@ def test_a_checkpoint_restored_mid_turn_into_a_new_plugin_finishes_the_turn() ->
 def test_a_step_rolled_back_by_the_kernel_leaves_no_progress_behind(monkeypatch: pytest.MonkeyPatch) -> None:
     # Kills: progress kept on the plugin: the kernel undid the failed step, the pattern still believed it had
     # sent the batch, and the retried step answered without asking anyone.
-    real = utils_mod.schedule_parallel_tools_egress
+    real = pattern_glue.schedule_parallel_tools_egress
     failures = [asyncio.CancelledError()]
 
     def once(*args, **kwargs):
@@ -41,7 +41,7 @@ def test_a_step_rolled_back_by_the_kernel_leaves_no_progress_behind(monkeypatch:
             raise failures.pop()
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(utils_mod, "schedule_parallel_tools_egress", once)
+    monkeypatch.setattr(pattern_glue, "schedule_parallel_tools_egress", once)
     d = driver(DeterministicParallelPlugin, ["a", "b"])
     with pytest.raises(asyncio.CancelledError):
         d.start("q")
