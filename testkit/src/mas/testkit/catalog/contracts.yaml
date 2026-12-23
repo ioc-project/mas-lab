@@ -203,3 +203,11 @@ spec:
   uncovered:
     release_policy:
       reason: no kit yet; the contract is one method, decide(candidate), and the shipped policy is tested by the release layer tests
+    catalog_source:
+      reason: no kit yet; the shipped sources are tested against fake servers in library-ioa and library-skill-catalog
+    bundle_codec:
+      reason: no kit yet; the shipped codecs are tested with the extraction tests of the runtime catalog
+    artifact_verifier:
+      reason: no kit yet; the shipped digest verifier is tested with the runtime catalog digest tests
+    artifact_format:
+      reason: no kit yet; the shipped skill and prompt formats are tested in library-skills

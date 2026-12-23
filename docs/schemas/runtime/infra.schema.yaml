@@ -58,6 +58,7 @@ properties:
       - LLMProxy
       - LLMLocal
       - ToolServerRegistry
+      - ArtifactLibraryRegistry
       - PersonalSecrets
       - Application
       - ToolRegistry
@@ -471,6 +472,12 @@ properties:
         type: array
         items:
           $ref: "./fragments/infra-tool-server.schema.yaml"
+
+      # ── ArtifactLibraryRegistry ───────────────────────────────────────────────
+      libraries:
+        type: array
+        items:
+          $ref: "./fragments/infra-artifact-library.schema.yaml"
 
       # ── ToolRegistry ────────────────────────────────────────────────────
       tools:

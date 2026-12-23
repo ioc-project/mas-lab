@@ -52,6 +52,8 @@ GENERIC_IMPORTS: dict[tuple[str, str], str] = {}
 # rule 2: (importing plugin, imported plugin): reason
 EDGES = {
     (f"{IOA}/plugins/a2a", f"{IOA}/plugins/slim"): "the slimrpc binding of A2A rides the SLIM link",
+    (f"{IOA}/plugins/github", f"{IOA}/plugins/http_layer"): "the catalog source fetches through the http layer",
+    (f"{IOA}/plugins/http_index", f"{IOA}/plugins/http_layer"): "the catalog source fetches through the http layer",
     (f"{STD}/plugins/layers", f"{STD}/plugins/llm"): "the structured layer reuses the LLM provider call",
     (f"{STD}/plugins/system_tools", f"{STD}/plugins/hitl"): "the wrappers ask the HITL responder",
     (f"{STD}/plugins/system_tools", f"{STD}/plugins/send_api"): "the send tool uses the send API plugin",

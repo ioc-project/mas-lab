@@ -18,7 +18,8 @@ Usage:
   python scripts/version_manager.py set <version> [package] # Set version
 
     package: mas-lab-runtime | mas-lab-ctl | mas-lab-library-standard | mas-lab-library-samples |
-             mas-lab-library-skills | mas-lab-library-eval | mas-lab-library-lab | mas-lab-library-ioa |
+             mas-lab-library-skills | mas-lab-library-skill-catalog | mas-lab-library-eval |
+             mas-lab-library-lab | mas-lab-library-ioa |
              mas-lab-library-kg | mas-lab-library-telemetry | mas-lab | mas-lab-component-core |
              mas-lab-component-bench | mas-lab-component-controller | all
   type:    rc | patch | minor | major
@@ -41,6 +42,7 @@ PACKAGES: dict[str, Path] = {
     "mas-lab-library-standard": ROOT / "library-standard" / "pyproject.toml",
     "mas-lab-library-samples": ROOT / "library-samples" / "pyproject.toml",
     "mas-lab-library-skills": ROOT / "library-skills" / "pyproject.toml",
+    "mas-lab-library-skill-catalog": ROOT / "library-skill-catalog" / "pyproject.toml",
     "mas-lab-library-eval": ROOT / "library-eval" / "pyproject.toml",
     "mas-lab-library-lab": ROOT / "library-lab" / "pyproject.toml",
     "mas-lab-library-ioa": ROOT / "library-ioa" / "pyproject.toml",
@@ -59,6 +61,7 @@ ALIASES: dict[str, str] = {
     "library": "mas-lab-library-standard",
     "samples": "mas-lab-library-samples",
     "skills": "mas-lab-library-skills",
+    "skill-catalog": "mas-lab-library-skill-catalog",
     "eval": "mas-lab-library-eval",
     "lab-library": "mas-lab-library-lab",
     "ioa": "mas-lab-library-ioa",

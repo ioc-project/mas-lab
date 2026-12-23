@@ -7,3 +7,13 @@ Protocol-specific compliance workflows live in separate subdirectories:
 
 Install and run each workflow from its own directory. Generated results and
 third-party TCK checkouts are ignored and must not be committed.
+
+## Pinned standards
+
+`compliance/pins.yaml` is the single list of external suites and spec
+revisions (MCP conformance runner, MCP spec revisions, A2A TCK sha, A2A spec,
+the MCP skills extension, Agent Skills). `mcp-conformance.sh` and `pin_tck.py`
+read their pin from that file; a command-line or env override still wins.
+`scripts/dependency_watch.py` opens one `Standard: <name>` issue when a pin is
+behind. A patch-level change on a suite is not reported; a new spec revision
+always is.

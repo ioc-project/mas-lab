@@ -177,6 +177,21 @@ The default is MAS Lab's native skills support, which runs scripts with `skill-s
 Adapters for Google ADK and LangChain use the same skill directory but need optional extras; this tutorial does not use them.
 Use the native implementation unless your application already depends on another framework.
 
+## Skills from a remote library
+
+A skill can also come from a remote library. Infra names the library (protocol,
+URL, cache, trust). The agent spec names the selector
+(`@team-skills/answer-expert@sha256:<hex>`). Scripts from a remote skill do not
+run unless that library sets `trust.allow_scripts`.
+
+This repository's tests serve the tutorial `skills/` folder with
+`mas-http-index` on loopback and pull `answer-expert` into the cache. There is
+no live GitHub call. `mas-ctl library pull` writes `mas.lock.yaml`;
+`mas-ctl validate --check-updates` reports `updated-upstream` when the index
+digest moves. A second run with `--offline` uses the cache only.
+
+See [artifact source](../../references/artifact-source.md).
+
 ## What you learned
 
 - A skill separates reusable expertise from the agent. An overlay attaches it with `$op: add`.

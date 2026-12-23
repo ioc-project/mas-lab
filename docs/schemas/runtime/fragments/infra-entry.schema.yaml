@@ -27,6 +27,7 @@ properties:
       - tool_provider
       - tool_registry
       - tool_server_registry
+      - artifact_library_registry
       - otel_collector
       - datastore
       - secrets_provider

@@ -240,6 +240,28 @@ def instantiate_runtime(
     if options.agent_manifest and skill_base:
         from mas.library.skills.plugins.sk_catalog import attach_skill_catalog_plugin
 
+        pulled = []
+        libraries = options.resolved_infra.artifact_libraries if options.resolved_infra is not None else {}
+        from agentskills import skill_refs_from_manifest
+        from mas.library.skills.lib.remote import has_remote_skill_refs
+
+        if libraries or has_remote_skill_refs(options.agent_manifest):
+            from mas.ctl.library.pull import materialise_refs
+            from mas.ctl.library.service import configs_from_infra, lock_workspace_root
+            from mas.ctl.workspace.config import UserConfig
+
+            configs = configs_from_infra(libraries)
+            cache_dir = UserConfig.load().cache_dir
+            if options.workspace is not None:
+                workspace_root = lock_workspace_root(options.workspace)
+            else:
+                workspace_root = options.manifest_dir
+            remote_refs = [
+                str(ref).strip()
+                for ref in skill_refs_from_manifest(options.agent_manifest)
+                if str(ref).strip().startswith("@")
+            ]
+            pulled = materialise_refs(remote_refs, configs, cache_dir=cache_dir, workspace=workspace_root)
         attach_skill_catalog_plugin(
             ctx,
             options.agent_manifest,
@@ -248,6 +270,7 @@ def instantiate_runtime(
             auto_load=skill_cfg.auto_load,
             pin_activated=skill_cfg.pin_activated,
             allow_unload=skill_cfg.allow_unload,
+            pulled=pulled or None,
         )
         ctx.handles.skill_pin_activated = skill_cfg.pin_activated
         ctx.handles.skill_allow_unload = skill_cfg.allow_unload

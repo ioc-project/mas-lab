@@ -56,6 +56,8 @@ properties:
     $ref: "../infra.schema.yaml#/properties/spec/properties/endpoints"
   tool_servers:
     $ref: "../infra.schema.yaml#/properties/spec/properties/tool_servers"
+  libraries:
+    $ref: "../infra.schema.yaml#/properties/spec/properties/libraries"
   tools:
     $ref: "../infra.schema.yaml#/properties/spec/properties/tools"
   token_refs:

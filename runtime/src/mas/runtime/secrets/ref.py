@@ -24,7 +24,9 @@ HTTP_SECRET_HEADERS = frozenset(
 
 # Schema-typed secret fields: their value is a SecretRef, never a literal. Matched without case
 # and without ``_`` or ``-`` (see :func:`is_secret_field`), so ``apiKey`` and ``API-KEY`` are ``api_key``.
-SECRET_FIELDS = frozenset({"api_key", "password", "token", "secret", "embed_api_key", "client_secret", "private_key"})
+SECRET_FIELDS = frozenset(
+    {"api_key", "password", "token", "secret", "embed_api_key", "client_secret", "private_key", "auth"}
+)
 _SEPARATORS_RE = re.compile(r"[_-]")
 
 

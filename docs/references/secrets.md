@@ -55,7 +55,7 @@ A required secret that is missing refuses the start and names `name/key` and the
 
 Names and keys match `[a-z0-9][a-z0-9._-]{0,127}`. `prefix` is one auth scheme word and a space (`Bearer `, `Basic `, `DPoP `) or empty.
 
-A ref is accepted in a secret field (`api_key`, `password`, `token`, `secret`, `embed_api_key`, `client_secret`, `private_key`, matched without case, `_` or `-`), in any header map (`headers` or a key ending in `headers`), in an MCP stdio server's `env`, in A2A `a2a.admission.callers` (name to ref), in the otel plugin's OTLP `headers`, and in the `env` of a lab service, fixture or shell step.
+A ref is accepted in a secret field (`api_key`, `password`, `token`, `secret`, `embed_api_key`, `client_secret`, `private_key`, `auth`, matched without case, `_` or `-`), in any header map (`headers` or a key ending in `headers`), in an MCP stdio server's `env`, in A2A `a2a.admission.callers` (name to ref), in the otel plugin's OTLP `headers`, and in the `env` of a lab service, fixture or shell step.
 
 Refused at load:
 

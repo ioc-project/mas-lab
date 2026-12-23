@@ -105,6 +105,8 @@ HTTP_SENDERS = {
         "builds the Authorization header of a DID-JWT signed with its own key (a SecretRef the resolver reveals) and "
         "returns it as scheme evidence; it sends nothing, the identity layer does"
     ),
+    "ctl/src/mas/ctl/library/service.py": "the library's auth SecretRef, revealed by reveal_headers_for",
+    "library-ioa/src/library_ioa/plugins/github/cli.py": "the mas-github tool's own --token flag, sent to its url",
     "testkit/src/mas/testkit/contracts/identity.py": (
         "the identity kit builds a fake inbound and parent evidence carrying a canary credential; nothing is sent"
     ),

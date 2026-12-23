@@ -11,6 +11,8 @@ Agents keep the same tool names and arguments. MCP endpoints come from infra `To
 - `src/library_ioa/plugins/mcp/client` — SDK-backed client (one session after `connect`; the sync wrapper keeps that session for list and call)
 - `src/library_ioa/plugins/mcp/provider.py` — `kind: mcp` tool-provider plugin
 - `src/library_ioa/plugins/mcp/server` — wrap a MAS tool manifest as an MCP server (`mas-mcp`)
+- `src/library_ioa/plugins/github` — GitHub catalog source and `mas-github` CLI
+- `src/library_ioa/plugins/http_index` — static HTTP index source, `mas-http-index` CLI, and `serve DIR` fixture
 - `src/library_ioa/utils` — result/error helpers
 - `docs/` — tutorial and protocol-compliance notes (`docs/mcp/`, `docs/a2a/`)
 

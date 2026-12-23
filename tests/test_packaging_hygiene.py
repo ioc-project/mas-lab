@@ -57,6 +57,7 @@ _SCAN_ROOTS = (
     "lab",
     "library-standard",
     "library-skills",
+    "library-skill-catalog",
     "library-samples",
     "library-lab",
     "library-eval",

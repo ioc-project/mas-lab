@@ -15,6 +15,7 @@ dependencies = [
     "mas-lab-component-controller",
     "mas-lab-library-standard",
     "mas-lab-library-skills",
+    "mas-lab-library-skill-catalog",
     "mas-lab-library-samples",
     "mas-lab-library-lab",
     "mas-lab-library-eval",
@@ -60,6 +61,7 @@ members = [
     "ctl",
     "library-standard",
     "library-skills",
+    "library-skill-catalog",
     "library-samples",
     "library-lab",
     "library-eval",
@@ -87,6 +89,7 @@ mas-lab-runtime = { workspace = true }
 mas-lab-ctl         = { workspace = true }
 mas-lab-library-standard = { workspace = true }
 mas-lab-library-skills   = { workspace = true }
+mas-lab-library-skill-catalog = { workspace = true }
 mas-lab-library-samples  = { workspace = true }
 mas-lab-library-lab      = { workspace = true }
 mas-lab-library-eval     = { workspace = true }

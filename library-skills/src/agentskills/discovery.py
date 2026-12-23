@@ -220,5 +220,14 @@ def skill_name_variants(ref: str) -> list[str]:
 
 
 def _skill_leaf_name(ref: str) -> str:
-    """Strip namespace prefixes so ``skills/foo`` and ``global/foo`` → ``foo``."""
-    return ref.strip().strip("/").removeprefix("skills/").removeprefix("global/")
+    """Strip namespace prefixes so ``skills/foo`` and ``global/foo`` → ``foo``.
+
+    A trailing ``@selector`` is dropped so ``pdf-tools@1.2.0`` still finds the local folder ``pdf-tools``.
+    A remote ``@source/name`` ref stays empty here.
+    """
+    raw = ref.strip().strip("/")
+    if raw.startswith("@"):
+        return ""
+    if "@" in raw:
+        raw, _selector = raw.rsplit("@", 1)
+    return raw.removeprefix("skills/").removeprefix("global/")

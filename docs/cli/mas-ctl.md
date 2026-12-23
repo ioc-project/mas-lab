@@ -379,7 +379,12 @@ mas-ctl serve agent.yaml --listen "qa-agent=a2a://127.0.0.1:9006"
 
 | Command | Purpose | Typical flags |
 | --- | --- | --- |
-| `mas-ctl validate PATH …` | Schema-check manifests. | `-k/--kind`, `--strict/--no-strict`, `--no-validate`, `--resolve-refs/--no-resolve-refs`, `-o/--overlay` |
+| `mas-ctl validate PATH …` | Schema-check manifests. Reports `locked` / `unlocked` / `updated-upstream` for remote skills. | `-k/--kind`, `--strict/--no-strict`, `--no-validate`, `--resolve-refs/--no-resolve-refs`, `-o/--overlay`, `--check-updates`, `--offline`, `--infra-ref` |
+| `mas-ctl library ls` | List artifacts a library offers. | `--infra-ref`, `--source`, `--kind`, `--query`, `--offline` |
+| `mas-ctl library pull REF…` | Download into the cache and write `mas.lock.yaml`. | `--infra-ref`, `--all`, `--kind`, `--offline` |
+| `mas-ctl library update [REF…]` | Re-resolve latest/ranges and rewrite the lock. | `--infra-ref`, `--dry-run` |
+| `mas-ctl library outdated` | Exit 1 when upstream moved. | `--infra-ref` |
+| `mas-ctl library show REF` | Print metadata, files, digest, and trust flags. | `--infra-ref` |
 | `mas-ctl identity list [MANIFEST]` | List the `Identity` records, their scheme, the names of their secret params, and which agents use them, then the `Authorization` policies (id, provider, users). Never a value. See [Identity](#identity). | `--flavour`, `--infra-ref`, `--override`, `--middleware`, `--control`, `--json` |
 | `mas-ctl identity check [MANIFEST]` | Preflight: schemes installed, params valid, secrets set, gate requirements well formed and readable. Exit 1 with each problem and its fix. | as `list`, plus `--require-gate` |
 | `mas-ctl identity describe RECORD [MANIFEST]` | Print the `facts` of the public view of each identity of the record's wallet, as the agent's own tools show them (no attestation, no advertisement, never a proof). | as `list` |

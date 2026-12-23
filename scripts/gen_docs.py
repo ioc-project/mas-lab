@@ -512,6 +512,7 @@ PACKAGE_REGISTRY: list[tuple[str, str, str]] = [
     ("lab/components/controller/pyproject.toml", "lab/components/controller", "Lab framework"),
     ("library-standard/pyproject.toml", "library-standard", "Libraries"),
     ("library-skills/pyproject.toml", "library-skills", "Libraries"),
+    ("library-skill-catalog/pyproject.toml", "library-skill-catalog", "Libraries"),
     ("library-eval/pyproject.toml", "library-eval", "Libraries"),
     ("library-lab/pyproject.toml", "library-lab", "Libraries"),
     ("library-samples/pyproject.toml", "library-samples", "Libraries"),
@@ -524,6 +525,7 @@ PACKAGE_REGISTRY: list[tuple[str, str, str]] = [
 LIBRARY_MANIFESTS: list[str] = [
     "library-standard/library.yaml",
     "library-skills/library.yaml",
+    "library-skill-catalog/library.yaml",
     "library-samples/library.yaml",
     "library-telemetry/library.yaml",
     "library-kg/library.yaml",

@@ -1,0 +1,140 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+$schema: "https://json-schema.org/draft-07/schema#"
+$id: "infra/v1#artifact-library"
+title: InfraArtifactLibrary
+description: >
+  One remote skill or prompt library. Protocol, URL, cache, and trust live here.
+  The spec holds selectors, never secrets.
+type: object
+required: [id, protocol]
+additionalProperties: false
+properties:
+  id:
+    type: string
+    minLength: 1
+    description: Stable infra key. spec.skills uses @id/name.
+  protocol:
+    type: string
+    minLength: 1
+    description: catalog_source plugin name (github, http-index, mcp, …).
+  kinds:
+    type: array
+    items:
+      type: string
+      minLength: 1
+    default: [skill]
+  url:
+    type: string
+    description: Source URL. mcp libraries omit this and set tool_server instead.
+  path:
+    type: string
+    description: Subdirectory holding one folder per skill.
+  ref:
+    type: string
+    default: main
+    description: Default branch or tag searched when a selector is latest.
+  api_url:
+    type: string
+    description: Override the protocol API root (tests, GitHub Enterprise).
+  auth:
+    $ref: "./secret-ref.schema.yaml"
+  tool_server:
+    type: string
+    description: ToolServerRegistry id. mcp libraries reuse that connection.
+  discovery:
+    type: boolean
+    default: true
+  entries:
+    description: '"*" or an allow-list of names.'
+    oneOf:
+      - type: string
+        const: "*"
+      - type: array
+        items:
+          type: string
+          minLength: 1
+  format:
+    type: string
+    description: artifact_format plugin name. Default inferred from kind.
+  codec:
+    type: string
+    description: bundle_codec plugin name (tree, tar-gz, zip).
+  verify:
+    type: array
+    items:
+      type: string
+    default: [digest]
+  refresh:
+    type: object
+    additionalProperties: false
+    properties:
+      mode:
+        type: string
+        enum: [always, ttl, never, on-change]
+      ttl:
+        description: "For ttl mode, e.g. 6h. Default 1h."
+        oneOf:
+          - type: string
+          - type: integer
+            minimum: 0
+      stale_if_error:
+        type: boolean
+        default: true
+      cache_ttl_ms:
+        type: integer
+        minimum: 0
+        description: Process listing cache TTL. 0 disables. Same word as ToolServerRegistry.
+      cache_scope:
+        type: string
+        enum: [public, private]
+  cache:
+    type: object
+    additionalProperties: false
+    properties:
+      dir:
+        type: ["string", "null"]
+      max_bytes:
+        oneOf:
+          - type: string
+          - type: integer
+            minimum: 1
+  trust:
+    type: object
+    additionalProperties: false
+    properties:
+      allow_scripts:
+        type: boolean
+        default: false
+      require_digest:
+        type: boolean
+        default: true
+      max_file_bytes:
+        oneOf:
+          - type: string
+          - type: integer
+            minimum: 1
+      max_bundle_bytes:
+        oneOf:
+          - type: string
+          - type: integer
+            minimum: 1
+      max_files:
+        type: integer
+        minimum: 1
+        default: 512
+      allow_unverified:
+        type: boolean
+        default: false
+      allow_sources:
+        type: array
+        items:
+          type: string
+      allow_publishers:
+        type: array
+        items:
+          type: string
+      local:
+        type: boolean
+        default: false
+        description: Permit loopback and private-network URLs (a local fixture).

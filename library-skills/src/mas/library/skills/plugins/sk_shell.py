@@ -258,6 +258,14 @@ class RunSkillScriptPlugin(ToolContract):
         if record is None:
             available = registry.names() if registry else []
             return {"error": f"Skill {skill!r} not found in registry. Available: {available}"}
+        if record.source_scope == "remote" and record.metadata_dict.get("allow_scripts") != "true":
+            library = record.metadata_dict.get("library") or "remote"
+            return {
+                "error": (
+                    f"run_skill_script is refused for remote skill {skill!r} from library {library!r}; "
+                    "set trust.allow_scripts on that ArtifactLibraryRegistry entry to opt in"
+                )
+            }
 
         if backend_plugin is not None:
             try:

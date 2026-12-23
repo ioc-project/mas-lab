@@ -20,6 +20,7 @@ COPY testkit/pyproject.toml testkit/
 COPY ctl/pyproject.toml ctl/
 COPY library-standard/pyproject.toml library-standard/
 COPY library-skills/pyproject.toml library-skills/
+COPY library-skill-catalog/pyproject.toml library-skill-catalog/
 COPY library-samples/pyproject.toml library-samples/
 COPY library-lab/pyproject.toml library-lab/
 COPY library-eval/pyproject.toml library-eval/
@@ -36,6 +37,7 @@ COPY testkit/ testkit/
 COPY ctl/ ctl/
 COPY library-standard/ library-standard/
 COPY library-skills/ library-skills/
+COPY library-skill-catalog/ library-skill-catalog/
 COPY library-samples/ library-samples/
 COPY library-lab/ library-lab/
 COPY library-eval/ library-eval/

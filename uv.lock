@@ -31,6 +31,7 @@ members = [
     "mas-lab-library-kg",
     "mas-lab-library-lab",
     "mas-lab-library-samples",
+    "mas-lab-library-skill-catalog",
     "mas-lab-library-skills",
     "mas-lab-library-standard",
     "mas-lab-library-telemetry",
@@ -3133,6 +3134,7 @@ dependencies = [
     { name = "mas-lab-library-kg" },
     { name = "mas-lab-library-lab" },
     { name = "mas-lab-library-samples" },
+    { name = "mas-lab-library-skill-catalog" },
     { name = "mas-lab-library-skills" },
     { name = "mas-lab-library-standard" },
     { name = "mas-lab-library-telemetry" },
@@ -3166,6 +3168,7 @@ requires-dist = [
     { name = "mas-lab-library-kg", editable = "library-kg" },
     { name = "mas-lab-library-lab", editable = "library-lab" },
     { name = "mas-lab-library-samples", editable = "library-samples" },
+    { name = "mas-lab-library-skill-catalog", editable = "library-skill-catalog" },
     { name = "mas-lab-library-skills", editable = "library-skills" },
     { name = "mas-lab-library-standard", editable = "library-standard" },
     { name = "mas-lab-library-telemetry", editable = "library-telemetry" },
@@ -3555,6 +3558,21 @@ requires-dist = [
 name = "mas-lab-library-samples"
 version = "0.2.0"
 source = { editable = "library-samples" }
+
+[[package]]
+name = "mas-lab-library-skill-catalog"
+version = "0.2.0"
+source = { editable = "library-skill-catalog" }
+dependencies = [
+    { name = "mas-lab-runtime" },
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "mas-lab-runtime", editable = "runtime" },
+    { name = "pyyaml", specifier = ">=6.0,<7.0" },
+]
 
 [[package]]
 name = "mas-lab-library-skills"

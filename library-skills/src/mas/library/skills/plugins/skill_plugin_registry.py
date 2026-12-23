@@ -9,6 +9,7 @@ implementation is a new catalog row, not a second hardcoded dict.
 from __future__ import annotations
 
 import logging
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -24,7 +25,7 @@ _DEFAULT_IMPL = "native"
 
 def coerce_skill_impl(impl: object | None, *, default: str = _DEFAULT_IMPL) -> str:
     """Normalize a skill_impl name. Unknown names stay as given (callers decide)."""
-    value = getattr(impl, "value", impl)
+    value = impl.value if isinstance(impl, Enum) else impl
     name = str(value if value is not None else default).strip().lower()
     return name or default
 

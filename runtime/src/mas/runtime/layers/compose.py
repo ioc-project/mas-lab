@@ -420,6 +420,30 @@ def merge_protocol_layers(
     return extra + steps
 
 
+def apply_protocol_pipeline(
+    inner: Any,
+    spec: dict[str, Any] | None,
+    *,
+    kind: str,
+    skip: frozenset[str] = frozenset(),
+) -> Any:
+    """Apply protocol-role pipeline steps other than those in *skip* over *inner*.
+
+    Identity (and later durable execution) sit on the same http transport the protocol named.
+    Lowest priority goes first, so each wraps what is below it.
+    """
+    raw = dict(spec or {})
+    if not raw.get("pipeline"):
+        return inner
+    named = [step for step in filter_pipeline_for_kind(raw.get("pipeline"), kind) if layer_id(step) not in skip]
+    steps = [step for step in named if layer_role(step) == "protocol"]
+    if not steps:
+        return inner
+    for step in reversed(order_steps(steps)):
+        inner = apply_layer(inner, {**step, "for": [kind]})
+    return inner
+
+
 def apply_layer(engine: Any, spec: dict[str, Any]) -> Any:
     """Wrap *engine* with one registered layer. An unknown or unloadable layer raises, never skips."""
     name = layer_id(spec)

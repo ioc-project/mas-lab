@@ -63,7 +63,7 @@ def resolve_workspace_infra(
     )
 
 
-def infra_cache_identity(resolved: ResolvedInfra) -> dict[str, Any]:
+def infra_cache_identity(resolved: ResolvedInfra, *, workspace_root: Path | None = None) -> dict[str, Any]:
     """The compiled infra a run sees: what it holds after resolution, never the files it came from.
 
     Everything that changes what a run sends or does is in it (the model mappings, ``generation``, the pipelines,
@@ -73,7 +73,25 @@ def infra_cache_identity(resolved: ResolvedInfra) -> dict[str, Any]:
     data = asdict(resolved)
     for key in ("refs", "runtime_refs", "identity_scope", "issued"):
         data.pop(key, None)
-    return _without_endpoints(data)
+    identity = _without_endpoints(data)
+    lock_file = Path(workspace_root) / "mas.lock.yaml" if workspace_root is not None else None
+    if lock_file is not None and lock_file.is_file():
+        from mas.ctl.library.lock import read_lock
+
+        pins = [
+            {
+                "source": item.source,
+                "kind": item.kind,
+                "name": item.name,
+                "selector": item.selector,
+                "version": item.version,
+                "digest": item.digest,
+            }
+            for item in read_lock(lock_file).artifacts
+        ]
+        if pins:
+            identity["artifact_pins"] = pins
+    return identity
 
 
 def _without_endpoints(value: Any) -> Any:

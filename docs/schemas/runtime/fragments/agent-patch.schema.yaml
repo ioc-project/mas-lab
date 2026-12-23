@@ -32,6 +32,8 @@ properties:
     $ref: "./overlay-agent-patch.schema.yaml#/properties/tools"
   skills:
     $ref: "./overlay-agent-patch.schema.yaml#/properties/skills"
+  prompts:
+    $ref: "./overlay-agent-patch.schema.yaml#/properties/prompts"
   context:
     $ref: "./overlay-agent-patch.schema.yaml#/properties/context"
   communication:

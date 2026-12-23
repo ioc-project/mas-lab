@@ -55,6 +55,7 @@ class ResolvedInfra:
     llm_proxies: dict[str, dict[str, Any]] = field(default_factory=dict)
     tool_registry: dict[str, Any] = field(default_factory=dict)
     tool_server_registry: dict[str, Any] = field(default_factory=dict)
+    artifact_libraries: dict[str, Any] = field(default_factory=dict)
     tool_pipeline: list[dict[str, Any]] = field(default_factory=list)
     #: The pipeline steps that apply to a send to a peer (``for`` names ``send``): where a ``fallback`` step's params
     #: come from.

@@ -211,6 +211,7 @@ nav:
           - Flavour: manifests/flavour.md
           - Infra: manifests/infra.md
           - Tool server registry: references/tool-server-registry.md
+          - Artifact source: references/artifact-source.md
           - Tool contract: references/tool-contract.md
           - Writing plugins (async first): references/async-plugins.md
           - RuntimeEngine: manifests/runtime-engine.md
