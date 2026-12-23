@@ -305,7 +305,7 @@ properties a spec can be guaranteed (checked by an invariant) and gaps (named, w
 | `lifecycle_hook` | 9 (LH-01 to LH-09) | 8 | 0 | what mas-ctl calls when an exposure or a run opens or closes (a record, a route), built from a row of the infra |
 | `llm_provider` | 18 (LP-01 to LP-18) | 14 | 0 | the model a turn asks, an answer to a conversation in the shape the engine reads |
 | `machine_conformance` | 16 (MC-01 to MC-17) | 15 | 0 | the Mealy machines of MAS Lab (the scheduler phases, a parallel batch of tool calls, the activation slot, the timer inbox, the host flow that couples a timer, the inbox queue and the slot, the children an agent spawns, and the wallet behind the identity API) as specs (YAML, schema machine/v1) that the runtime runs as they are written and the code is checked against |
-| `memory` | 17 (ME-01 to ME-17) | 14 | 0 | what an agent remembers between turns and sessions (episodic, semantic, procedural) |
+| `memory` | 27 (ME-01 to ME-27) | 24 | 0 | what an agent remembers between turns and sessions (episodic, semantic, procedural) |
 | `model_catalog` | 9 (MC-01 to MC-09) | 7 | 0 | what is known of each model (window, price, modalities, settings), read at every model call |
 | `model_router` | 8 (MR-01 to MR-08) | 4 | 0 | which served model gets each model call (the choice is a name; the call goes out as it always did) |
 | `object_store` | 13 (OS-01 to OS-13) | 8 | 0 | immutable blobs under the sha256 of their bytes (the archive of a conversation, later checkpoints) |

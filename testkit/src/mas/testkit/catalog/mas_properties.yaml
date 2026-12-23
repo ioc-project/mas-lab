@@ -41,6 +41,8 @@ spec:
     kernel_gates_apis: {level: tested, statement: "The host refuses a plugin API the plugin did not declare, before the plugin is reached.", where: "each apis_gated invariant probes the host's door of its kind"}
     kernel_keeps_secrets_out: {level: tested, statement: "A secret value reaches a plugin only as a SecretValue and never an event, a snapshot or a message.", where: "runtime/tests/test_kernel_arrivals_and_secrets.py (test_the_kernel_never_reveals_a_secret_and_no_output_holds_its_value and the mutants that reveal it) and kernel-invariants row 41, for what a tool call carries through the kernel; CS-11 for checkpoints; a plugin's own use of the value is its own"}
     kernel_observes_every_row: {level: tested, statement: "Every row of the kernel's tables that fires is exactly one machine_step event, in the order the rows fired, when engine.machine_events is on.", where: "runtime/tests/test_kernel_proofs.py (test_every_row_that_fires_is_exactly_one_event_in_order, test_a_row_fired_outside_the_carrier_is_not_possible, the dropped, doubled and wrong-row emission mutants) and kernel-invariants row 38; a step a plugin takes inside itself is not a row"}
+    memory_host_relays_the_backend: {level: tested, statement: "The memory host answers ok only when the backend did, and answers an error status, without the exception's own text, when the backend raised.", where: "library-standard/tests/test_memory_plugins.py (the host's error answers and its batch write)"}
+    memory_default_is_per_agent: {level: tested, statement: "The default memory address (sqlite:) is a private file per agent and per memory name; two agents share a store only when a Flavour row says so.", where: "library-standard/tests/test_memory_plugins.py (test_the_default_store_is_private_to_the_agent_and_the_memory) and ctl/tests/test_memory_binding.py"}
     transport_names_the_sender: {level: assumed, statement: "The protocol or the host authenticates the sender id it hands to a plugin.", where: "outside the kit: it depends on the deployment"}
     transport_carries_the_trace: {level: assumed, statement: "The transport hands the receiver the headers or request metadata the sender put on a message, as they were (it does not rewrite a traceparent on the way).", where: "outside the kit: a transport that lies about what it carried breaks the chain at that hop, and nothing in the lab can tell"}
     kernel_runs_a_turn_in_the_hosts_context: {level: reviewed, statement: "The kernel records the events of a turn from the context the receive host bound for it (its trace, its cause and its headers), also in the tasks it starts for the turn.", where: "the composed test of provenance across delegation records a kernel event from inside a turn; a task the kernel starts outside that context is not covered"}
@@ -131,7 +133,38 @@ spec:
         - {kind: checkpoint_store, invariants: [CS-09, CS-11], assumes: kernel_keeps_secrets_out}
         - {kind: secret_store, invariants: [SS-04], assumes: kernel_keeps_secrets_out}
         - {kind: observability, invariants: [OB-13], assumes: kernel_keeps_secrets_out}
+        - {kind: memory, invariants: [ME-19], assumes: memory_host_relays_the_backend}
         - {kind: governance, invariants: [GV-03], assumes: kernel_keeps_secrets_out}
+    store_failure_is_visible:
+      level: mas
+      statement: "When a store an agent depends on fails, the agent sees a failure; it never reads it as an empty answer, and a write that was not kept is not acknowledged."
+      needs:
+        - {kind: memory, invariants: [ME-18], assumes: memory_host_relays_the_backend}
+    memory_is_private:
+      level: mas
+      statement: "An agent reads only its own memory: two agents, and two memories of one agent, do not read each other, whatever keys they use."
+      needs:
+        - {kind: memory, invariants: [ME-09, ME-13], assumes: memory_default_is_per_agent}
+    acknowledged_write_is_kept:
+      level: mas
+      statement: "What a memory acknowledged it keeps whole: not cut, not lost at a crash, not lost to another writer, and a retry adds nothing."
+      needs:
+        - {kind: memory, invariants: [ME-02, ME-16, ME-20, ME-21, ME-24], assumes: memory_host_relays_the_backend}
+    parallel_runs_do_not_interfere:
+      level: mas
+      statement: "Runs of an experiment that work at the same time, in one process or several, neither read nor lose each other's memory."
+      needs:
+        - {kind: memory, invariants: [ME-09, ME-13, ME-21], assumes: memory_default_is_per_agent}
+    recall_is_reproducible:
+      level: mas
+      statement: "The same memory content gives the same recall in the same order, so the same prompt and the same cache key: reading changes nothing, the exact match comes first, and the limit says whether it cut."
+      needs:
+        - {kind: memory, invariants: [ME-04, ME-25, ME-26], assumes: memory_host_relays_the_backend}
+    backend_is_swappable:
+      level: mas
+      statement: "Changing the memory backend in the Flavour changes where the memory lives and nothing in how it behaves: every backend answers in one shape, keeps keys, metadata and rewrites the same way, and honours the limit."
+      needs:
+        - {kind: memory, invariants: [ME-01, ME-03, ME-07, ME-08, ME-22, ME-23, ME-26], assumes: memory_host_relays_the_backend}
     sender_is_authenticated:
       level: mas
       statement: "A message is attributed to the sender the transport authenticated, and an identity that does not verify is refused."
@@ -221,7 +254,7 @@ spec:
       lifecycle_hook: {count: 9, reason: "the contract of the lifecycle hook kind itself (what mas-ctl calls when an exposure or a run opens or closes (a record, a route), built from a row of the infra): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
       llm_provider: {count: 18, reason: "the contract of the llm provider kind itself (the model a turn asks, an answer to a conversation in the shape the engine reads): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
       machine_conformance: {count: 12, reason: "the contract of the machine conformance kind itself (the Mealy machines of MAS Lab (the scheduler phases, a parallel batch of tool calls, the activation slot, the timer inbox, the host flow that couples a timer, the inbox queue and the slot, the children an agent spawns, and the wallet behind the identity API) as specs (YAML, schema machine/v1) that the runtime runs as they are written and the code is checked against): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
-      memory: {count: 14, reason: "the contract of the memory kind itself (what an agent remembers between turns and sessions (episodic, semantic, procedural)): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
+      memory: {count: 6, reason: "the contract of the memory kind itself (what an agent remembers between turns and sessions (episodic, semantic, procedural)): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
       model_catalog: {count: 9, reason: "the contract of the model catalog kind itself (what is known of each model (window, price, modalities, settings), read at every model call): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
       model_router: {count: 8, reason: "the contract of the model router kind itself (which served model gets each model call (the choice is a name; the call goes out as it always did)): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}
       object_store: {count: 13, reason: "the contract of the object store kind itself (immutable blobs under the sha256 of their bytes (the archive of a conversation, later checkpoints)): the kernel relies on a plugin of the kind to keep it, and no property of a machine or of the MAS rests on it yet"}

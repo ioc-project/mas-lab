@@ -261,3 +261,16 @@ def test_a_sqlite_row_cannot_name_its_file_twice() -> None:
 
     with pytest.raises(ValueError, match="db_path"):
         SemanticMemoryPlugin.from_binding(MemoryBinding(name="f", agent_id="a", url="sqlite:", params={"db_path": "z"}))
+
+
+def test_the_default_store_is_private_to_the_agent_and_the_memory() -> None:
+    from mas.library.standard.plugins.memory.memory_semantic import SemanticMemoryPlugin
+    from mas.runtime.contracts.memory_contract import MemoryBinding
+
+    def path(agent: str, name: str) -> str:
+        return SemanticMemoryPlugin.from_binding(
+            MemoryBinding(name=name, agent_id=agent, url="sqlite:")
+        )._resolve_db_path()
+
+    paths = {path("a1", "facts"), path("a2", "facts"), path("a1", "notes"), path("a1", "default")}
+    assert len(paths) == 4

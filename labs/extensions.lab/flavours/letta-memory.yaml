@@ -10,6 +10,7 @@ spec:
     memory:
       letta:
         url: letta:core
+        recall: all
         blocks:
         - label: persona
           value: I am a personalized travel planning assistant.
