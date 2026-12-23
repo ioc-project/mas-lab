@@ -17,9 +17,9 @@ from a2a.server.tasks import InMemoryPushNotificationConfigStore
 from a2a.types.a2a_pb2 import Role, Task, TaskPushNotificationConfig, TaskState, TaskStatus
 from a2a_serving import HEADERS, SECRET, rpc, send_params, serve
 from library_ioa.plugins.a2a.exposure import A2APushNotificationSender
+from mas.library.standard.lib.release_policy import Candidate, Decision, ReleasePolicy
 from mas.library.standard.plugins.release.deny_pattern import DenyPattern
 from mas.library.standard.plugins.release.layer import ReleaseLayer
-from mas.library.standard.plugins.release.policy import Candidate, Decision, ReleasePolicy
 
 
 def release_layer(**params: Any) -> ReleaseLayer:

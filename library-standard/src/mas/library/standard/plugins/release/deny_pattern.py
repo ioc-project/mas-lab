@@ -8,7 +8,7 @@ import re
 from collections.abc import Mapping
 from typing import Any, ClassVar, Self
 
-from mas.library.standard.plugins.release.policy import Candidate, Decision, ReleaseError, ReleasePolicy
+from mas.library.standard.lib.release_policy import Candidate, Decision, ReleaseError, ReleasePolicy
 
 _NAMES = {"type": "array", "items": {"type": "string", "minLength": 1}}
 
