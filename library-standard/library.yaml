@@ -1036,6 +1036,19 @@ plugins:
       call_kinds: [tool]
       priority: 40
   - type: layer
+    name: tool_loop_guard
+    urn: mas.layer.tool_loop_guard
+    module: mas.library.standard.plugins.infra.tool_loop_guard
+    class: ToolLoopGuardLayer
+    description: >
+      Steer a model that repeats the same tool call, then refuse the call and end the turn (TOOL_LOOP_DETECTED).
+    shortcuts:
+      - tool_loop_guard
+    attributes:
+      per: all
+      call_kinds: [tool]
+      priority: 120
+  - type: layer
     name: fault_inject
     urn: mas.infra_middleware.fault_inject
     module: mas.library.standard.plugins.infra.fault_inject

@@ -56,6 +56,15 @@ allOf:
         params:
           $ref: "./infra-tool-scheduler-params.schema.yaml"
   - if:
+      properties:
+        layer:
+          enum: [tool_loop_guard]
+      required: [layer]
+    then:
+      properties:
+        params:
+          $ref: "./infra-tool-loop-guard-params.schema.yaml"
+  - if:
       anyOf:
         - properties:
             layer:

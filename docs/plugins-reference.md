@@ -248,6 +248,7 @@ practical examples.
 | `StructuredLayer`          | `mas.library.standard.plugins.layers.structured`      | `library-standard` |
 | `TimeoutLayer`             | `mas.library.standard.plugins.layers.timeout`         | `library-standard` |
 | `ToolCacheLayer`           | `mas.library.standard.plugins.infra.tool_cache`       | `library-standard` |
+| `ToolLoopGuardLayer`       | `mas.library.standard.plugins.infra.tool_loop_guard`  | `library-standard` |
 | `ToolSchedulerLayer`       | `mas.library.standard.plugins.infra.tool_scheduler`   | `library-standard` |
 | `VertexLLMProvider`        | `mas.library.standard.plugins.llm.vertex`             | `library-standard` |
 | `VllmLLMProvider`          | `mas.library.standard.plugins.llm.compatible`         | `library-standard` |
@@ -751,6 +752,7 @@ practical examples.
 | `TimerPlugin`                           | system_plugin        | `library-standard`  |
 | `Tool`                                  | receive_api          | `library-standard`  |
 | `ToolCacheLayer`                        | layer                | `library-standard`  |
+| `ToolLoopGuardLayer`                    | layer                | `library-standard`  |
 | `ToolSchedulerLayer`                    | layer                | `library-standard`  |
 | `ToyEchoMetric`                         | eval_metric          | `library-eval`      |
 | `TreeOfThoughtsPlugin`                  | design_pattern       | `library-standard`  |
