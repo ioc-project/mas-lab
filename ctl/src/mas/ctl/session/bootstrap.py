@@ -467,6 +467,7 @@ def instantiate_runtime(
             _agent_id: str = agent_id,
         ) -> RuntimeInstance:
             child, _ = instantiate_runtime(_conversation_options(_options), hitl=_hitl)
+            _carry_run_inputs(_parent, child)
             plugin_set = _parent.obs_plugin_set
             if plugin_set is not None:
                 from mas.runtime.driver.obs_sinks import attach_observability_plugin_set
@@ -476,6 +477,25 @@ def instantiate_runtime(
 
         instance.conversation_factory = _new_conversation
     return instance, store
+
+
+def _carry_run_inputs(parent: RuntimeInstance, child: RuntimeInstance) -> None:
+    """A new conversation of an agent sees the run's dataset fixtures and overlay params, as its first one does.
+
+    The host attaches them to the instances it built (``ctx.tool_fixtures``, ``ctx.runtime_params``) after bootstrap,
+    so a conversation built later from ``options`` alone would start without them: a peer's message would then reach
+    an agent whose fixture-backed tools fail. They are read when the conversation is built, never copied back.
+    """
+    parent_ctx = getattr(getattr(parent, "driver", None), "ctx", None)
+    child_ctx = getattr(getattr(child, "driver", None), "ctx", None)
+    if parent_ctx is None or child_ctx is None:
+        return
+    fixtures = getattr(parent_ctx, "tool_fixtures", None)
+    if fixtures is not None and getattr(child_ctx, "tool_fixtures", None) is None:
+        child_ctx.tool_fixtures = fixtures
+    params = getattr(parent_ctx, "runtime_params", None)
+    if params and not getattr(child_ctx, "runtime_params", None):
+        child_ctx.runtime_params = dict(params)
 
 
 async def _no_peer_turn(*_args: Any, **_kwargs: Any) -> str:
