@@ -163,3 +163,19 @@ def test_the_agent_schema_refuses_default_turn_end_params_that_do_not_fit(bindin
 def test_the_agent_schema_refuses_a_bad_governance_stanza(stanza: dict) -> None:
     doc = {**AGENT, "spec": {**AGENT["spec"], "governance": [{"sample_governance": stanza}]}}
     assert not validate_data(doc, kind="agent", resolve_refs=False).ok
+
+
+def _guard(**params) -> dict:
+    return {
+        "apiVersion": "infra/v1",
+        "kind": "InfraMiddleware",
+        "metadata": {"name": "guard"},
+        "spec": {"layer": "tool_loop_guard", "for": ["tool"], "params": params},
+    }
+
+
+def test_the_tool_loop_guard_params_are_checked() -> None:
+    good = _guard(repeat_threshold=2, stop_after=4, window=10, ignore_args=["label"])
+    assert validate_data(good, kind="infra", resolve_refs=False).ok
+    for bad in ({"window": -1}, {"stop_after": "yes"}, {"ignore_args": "label"}, {"unknown": 1}):
+        assert not validate_data(_guard(**bad), kind="infra", resolve_refs=False).ok, bad
