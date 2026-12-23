@@ -171,7 +171,7 @@
       "oneOf": [
         {
           "type": "string",
-          "description": "Tool ID resolved from registered tool providers (e.g., 'web-search', 'calculator', 'memory-search')."
+          "description": "Tool ID resolved from registered tool providers (e.g., 'web-search', 'calculator')."
         },
         {
           "type": "object",

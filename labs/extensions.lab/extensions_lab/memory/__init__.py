@@ -1,13 +1,11 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""Minimal Letta wrapper — local to this lab.
+"""Letta core memory as a memory backend (``letta:`` addresses) — local to this lab.
 
-This is a thin adapter around upstream Letta Block/Memory classes that
-implements the MAS ContextContract. It is intentionally minimal and
-self-contained; the full implementation lives in mas-library-memory
-(released separately).
+A thin adapter around upstream Letta Block/Memory classes that implements the MAS ``memory`` contract. It is
+intentionally minimal and self-contained.
 """
 
-from .letta_wrapper import LettaCoreMemoryWrapper
+from .letta_wrapper import LettaCoreMemory
 
-__all__ = ["LettaCoreMemoryWrapper"]
+__all__ = ["LettaCoreMemory"]

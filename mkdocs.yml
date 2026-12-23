@@ -187,6 +187,7 @@ nav:
           - How a turn ends: design/turn-end-tokens.md
           - Timers are events: design/timer-events.md
           - Working-memory compaction: design/working-memory-compaction.md
+          - Memory backends: design/memory.md
       - Specifications:
           - Overview: manifests/README.md
           - Agent: manifests/agent.md

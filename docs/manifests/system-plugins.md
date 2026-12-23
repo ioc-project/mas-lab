@@ -62,6 +62,7 @@ names `subagents`). The match is exact; a fragment of a name is unknown.
 | `activate_skill` (tools `activate_skill`, `list_skill_files`, `read_skill_file`) | `spec.skills` lists at least one skill |
 | `run_skill_script` | a listed skill ships a non-empty `scripts/` directory |
 | `run_skill_script` | a `context_sources` plugin sets `auto_inject: true` |
+| `memory` (the tools named under `spec.memory.<name>.tools`) | a `spec.memory` entry has `tools` |
 
 ```yaml
 spec:

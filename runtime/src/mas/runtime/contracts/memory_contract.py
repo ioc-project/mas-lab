@@ -35,7 +35,8 @@ Architecture Note:
 """
 
 import logging
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
 
 from mas.runtime.contracts.base import CapabilityContract  # L3->L3
@@ -72,6 +73,27 @@ class RetentionPolicy:
 
 
 # ---------------------------------------------------------------------------
+# Memory binding: where one named memory of one agent lives
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MemoryBinding:
+    """What a backend is built from: the agent, the name the agent gave the memory, and the address.
+
+    ``url`` is the address (``sqlite:``, ``acme://host/spaces/ID``). Its scheme chose the backend; the rest is the
+    backend's own to read. ``secret`` is a ``SecretRef`` (never a value), ``params`` the other fields of the
+    ``bind.memory`` row. A backend reads nothing else: not the agent spec, not the environment.
+    """
+
+    name: str
+    agent_id: str
+    url: str = ""
+    secret: Any = field(default=None, repr=False)
+    params: Mapping[str, Any] = field(default_factory=dict, repr=False)
+
+
+# ---------------------------------------------------------------------------
 # Memory contract
 # ---------------------------------------------------------------------------
 
@@ -88,6 +110,15 @@ class MemoryContract(CapabilityContract):
     
     Subclasses MUST implement read_memory() and write_memory().
     """
+
+    @classmethod
+    def from_binding(cls, binding: MemoryBinding) -> "MemoryContract":
+        """Build the backend for one bound memory. A backend that can be named by a URL implements it.
+
+        Optional operations a backend may add, found by the host when present: ``write_many(payloads)`` (a faster
+        load of a batch, same answer as ``write_memory``) and ``close()`` (release a client when the session ends).
+        """
+        raise NotImplementedError(f"{cls.__name__} must implement from_binding() to be bound by URL")
 
     def read_memory(self, memory_type: str, query: Dict[str, Any]) -> Dict[str, Any]:
         """Read from memory store.

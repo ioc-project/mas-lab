@@ -9,11 +9,10 @@ metadata:
 # This scenario demonstrates TWO orthogonal extensions applied simultaneously:
 #
 #   1. Memory extension (same as with-vector-memory):
-#      spec.plugins                           ← SemanticMemoryPlugin globally
 #      spec.patch.agents.concierge_agent
-#        .tools: [memory-search]              ← MemoryToolProvider on concierge
+#        .memory.facts.tools                  ← memory_search and memory_store on the concierge
 #        .role.instructions                   ← IMPORTANT memory_usage directive
-#        .memory_seed                         ← Alex's profile seeded at startup
+#      with-vector-memory-guardrail-seed      ← Alex's profile, written before the first turn
 #
 #   2. Governance extension (orthogonal — does not affect the memory layer):
 #      spec.governance.policies:              ← GovernancePolicyEngine
@@ -37,19 +36,17 @@ metadata:
 spec:
   target:
     kind: MAS
-  plugins:
-    - module_path: mas.library.standard.plugins.memory.memory_semantic
-      class_name: SemanticMemoryPlugin
-      name: semantic_memory
-      priority: 60
-      params:
-        db_path: "~/.local/share/mas/memory/{agent_id}.sqlite"  # default $XDG_DATA_HOME/mas/memory/
 
   patch:
     agents:
       concierge_agent:
-        tools:
-          - ref: ../../library-samples/tools/memory-search.tool.yaml
+        design_pattern:
+          type: react
+          params:
+            max_steps: 12
+        memory:
+          facts:
+            tools: {search: memory_search, store: memory_store}
         context:
           role: |
             You can look up the prices (fares) for trains and air routes.
@@ -77,23 +74,3 @@ spec:
             Use get_fares to find train and airplane prices (fares). When you
             have gathered sufficient information, provide a clear overview of
             the prices (fares) for each itinerary.
-        memory_seed:
-          - source: traveler_profile
-            content: >
-              Alex prefers cultural activities and art museums when travelling.
-          - source: traveler_profile
-            content: >
-              Alex's daily travel budget is $200.
-          - source: traveler_profile
-            content: >
-              Alex's home city is Celestia. Alex prefers morning departures
-              before 9 am.
-          - source: traveler_history
-            content: >
-              Alex previously visited Verdantia. Enjoyed the Living Library.
-              Found Emerald Canyon Bridge too steep and would skip it next time.
-
-    design_pattern:
-      type: react
-      config:
-        max_steps: 12

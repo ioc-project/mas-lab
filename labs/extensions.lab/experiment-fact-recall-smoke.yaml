@@ -38,18 +38,21 @@ experiment:
   scenarios:
     - id: with-letta-factrecall
       description: >
-        Passive injection via ContextContract (LettaCoreMemoryWrapper).
+        Passive injection via ContextContract (the Letta memory backend).
         All 100 facts always present in system prompt — recall=1.0,
         precision low. Primary story: wrap an opinionated library in one overlay.
       tags: [passive-injection, letta, context-contract]
+      flavour: ./flavours/letta-factrecall.yaml
 
     - id: vector-baseline
+      overlays: {logic: [vector-baseline, vector-baseline-seed], control: [], infra: []}
       description: >
         Active retrieval, max_results=6, single-shot search.
         Baseline single-pass vector RAG.
       tags: [active-retrieval, vector, single-shot, k6]
 
     - id: vector-multistep
+      overlays: {logic: [vector-multistep, vector-multistep-seed], control: [], infra: []}
       description: >
         Active retrieval, max_results=6, instructions force the agent to
         decompose multi-fact questions into several memory_search calls
@@ -57,6 +60,7 @@ experiment:
       tags: [active-retrieval, vector, multistep, k6]
 
     - id: vector-bigk
+      overlays: {logic: [vector-bigk, vector-bigk-seed], control: [], infra: []}
       description: >
         Active retrieval, max_results=20, single-shot search.
         Wider retrieval — measures recall ↑ / precision ↓ tradeoff.

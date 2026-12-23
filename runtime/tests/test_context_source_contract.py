@@ -255,3 +255,12 @@ class TestContextResolverRecorder:
         tool = _FakeToolPlugin("calc", 42)
         resolver = ContextResolver(registry=_make_registry(tool_plugins=[tool]))
         assert resolver.call_tool("calc", {}) == 42
+
+
+def test_a_zero_argument_collect_context_still_works() -> None:
+    class Old(ContextContract):
+        def collect_context(self):  # the documented form
+            return []
+
+    assert Old().on_collect_context(object()) == []  # type: ignore[arg-type]
+    assert Old().on_collect_context() == []

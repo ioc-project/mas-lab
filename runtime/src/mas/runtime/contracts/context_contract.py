@@ -518,6 +518,27 @@ class ContextPart:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class ContextRequest:
+    """What a context source is asked for: the text of the turn the prompt is being built for.
+
+    Deterministic: the same turn gives the same request in every run, so a source that reads a store with it (a memory
+    that adds its best matches) is comparable across the arms of a lab.
+    """
+
+    query: str = ""
+
+
+def _takes_request(method: Any) -> bool:
+    """True when a bound ``collect_context`` has a parameter for the request (it may also take ``*args``)."""
+    import inspect
+
+    return any(
+        p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL)
+        for p in inspect.signature(method).parameters.values()
+    )
+
+
 class ContextContract(BasePlugin):
     """Base class for plugins that contribute context sections to the prompt.
 
@@ -564,10 +585,11 @@ class ContextContract(BasePlugin):
                 )]
     """
 
-    def collect_context(self) -> List[ContextPart]:
+    def collect_context(self, request: Optional["ContextRequest"] = None) -> List[ContextPart]:
         """Return the list of context parts this plugin contributes.
 
-        Returns an empty list by default (opt-in).
+        ``request`` says what the part is for: the user's turn text (``request.query``). A plugin that does not
+        depend on the turn (a catalog, a role) ignores it. Returns an empty list by default (opt-in).
         """
         return []
 
@@ -590,6 +612,11 @@ class ContextContract(BasePlugin):
         self._resolver = resolver
         return resolver
 
-    def on_collect_context(self) -> List[ContextPart]:
-        """Hook handler: delegate to ``collect_context()``."""
+    def on_collect_context(self, request: Optional["ContextRequest"] = None) -> List[ContextPart]:
+        """Hook handler: delegate to ``collect_context()``, with the request when the source takes one.
+
+        A source written as ``collect_context(self)`` keeps working: it is called with no argument.
+        """
+        if request is not None and _takes_request(self.collect_context):
+            return self.collect_context(request)
         return self.collect_context()

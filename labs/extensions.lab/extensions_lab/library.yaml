@@ -3,7 +3,6 @@
 # Lab-local library for extensions.lab.
 # The package name is unique across libraries: lab roots and library parents
 # share one sys.path, so two libraries both named `lib` would shadow each other.
-# `extensions_lab/memory/` is a helper package for Letta overlays, not a runtime plugin.
 # See docs/schemas/library.schema.yaml for the full schema.
 
 apiVersion: mas/v1
@@ -11,12 +10,13 @@ kind: Library
 
 name: extensions-lib
 description: >
-  Lab-local pipeline steps and Letta memory helpers for extensions.lab.
+  Lab-local pipeline steps and the Letta core memory backend for extensions.lab.
   Not a shipped package; listed from lab-config.yaml as extensions_lab/.
 version: "0.1.0"
 
 types:
   - step
+  - memory
 
 plugins:
   - type: step
@@ -68,3 +68,11 @@ plugins:
     attributes:
       worker_safe: true
       uses: []
+  - type: memory
+    name: letta
+    urn: mas.mem.letta
+    module: extensions_lab.memory.letta_wrapper
+    class: LettaCoreMemory
+    attributes:
+      url_schemes: {letta: file}
+      connect_as: memory_store

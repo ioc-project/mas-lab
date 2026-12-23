@@ -88,7 +88,7 @@ Tests:
 ## Non-goals
 
 - Working memory that persists across processes or restarts (`spec.memory.persistence`). This is a separate concern.
-- Compacting the semantic and episodic retrieval-store memory layers (`spec.memory.types[]`). That is a different subsystem (`MemoryContract`) with its own lifecycle.
+- Compacting the semantic and episodic retrieval-store memory layers (`spec.memory`). That is a different subsystem (`MemoryContract`) with its own lifecycle.
 - `chunked_summarize`, `identifier_preservation`, and `safety_margin` from the old `memory.compaction` shape. No evidence of demand beyond the unimplemented schema.
 
 ## See also

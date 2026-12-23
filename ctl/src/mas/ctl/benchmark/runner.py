@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-from mas.ctl.adapters.memory_seed import MemorySeed, MemorySeedLoader, apply_memory_seeds
+from mas.ctl.adapters.memory_seed import MemorySeed, MemorySeedLoader
 from mas.ctl.benchmark.runner_dispatch import is_oasf_document, manifest_kind, mas_manifest_path
 from mas.ctl.cli.obs_flags import resolve_observability_config
 from mas.ctl.compile import fill_agent_defaults
@@ -369,7 +369,6 @@ class MasBenchRunner:
                     output_dir=output_dir,
                     queries=queries,
                     turns=turns,
-                    memory_seeds=memory_seeds,
                     checkpoint_save=checkpoint_save,
                     checkpoint_path=checkpoint_path,
                     run_seed=run_seed,
@@ -490,6 +489,7 @@ class MasBenchRunner:
                     tool_fixtures=tool_fixtures,
                     run_params=run_params,
                     controls=controls,
+                    memory_seeds=memory_seeds,
                 )
             except (BindError, ControlError) as exc:
                 return RunResult(content="", status="error", error=str(exc))
@@ -565,6 +565,7 @@ class MasBenchRunner:
                     checkpoint_path=checkpoint_path,
                     checkpoint_dir=checkpoint_dir,
                     pattern_plugin_id=pattern_plugin_id,
+                    memory_seeds=list(memory_seeds),
                     experiment_default_model=experiment_default_model,
                     experiment_model_slots=experiment_model_slots,
                     hitl_contract=hitl_contract_for_mode("auto"),
@@ -690,6 +691,7 @@ class MasBenchRunner:
         run_params: dict[str, Any] | None = None,
         output_dir: Path,
         controls: Sequence[str] = (),
+        memory_seeds: Sequence[MemorySeed] = (),
     ) -> _ControllerTarget:
         workspace = WorkspaceConfig.load(workspace_root or entry_manifest_path.parent)
         user = UserConfig.load()
@@ -723,6 +725,7 @@ class MasBenchRunner:
                 checkpoint_path=checkpoint_path,
                 checkpoint_dir=checkpoint_dir,
                 pattern_plugin_id=pattern_plugin_id,
+                memory_seeds=list(memory_seeds),
                 experiment_default_model=experiment_default_model,
                 experiment_model_slots=experiment_model_slots,
                 hitl_contract=hitl_contract_for_mode("auto"),
@@ -844,7 +847,6 @@ class MasBenchRunner:
         output_dir: Path,
         queries: list[str],
         turns: list[Any] | None = None,
-        memory_seeds: list[MemorySeed],
         checkpoint_save: bool | str,
         checkpoint_path: Path | None,
         run_seed: int,
@@ -871,9 +873,6 @@ class MasBenchRunner:
         obs_rec = (
             obs_recorder if obs_recorder is not None else setup_observability(instance, obs_cfg, base_dir=output_dir)
         )
-
-        if memory_seeds:
-            apply_memory_seeds(instance, memory_seeds)
 
         display = StdoutConversationDisplay(show_labels=False, verbose=0)
         controller = SessionController(

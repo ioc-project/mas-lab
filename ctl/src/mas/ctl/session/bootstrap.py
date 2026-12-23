@@ -18,7 +18,7 @@ from mas.ctl.adapters.checkpoint import (
 from mas.ctl.adapters.memory_seed import (
     MemorySeed,
     MemorySeedLoader,
-    apply_memory_seeds,
+    seed_memories,
     seeds_from_manifest,
 )
 from mas.ctl.compose.models import ResolvedInfra
@@ -98,6 +98,7 @@ class _SkillPluginConfig:
 class InstantiationOptions:
     pattern_plugin_id: str = field(default_factory=default_pattern_plugin_id)
     memory_seed_path: Path | None = None
+    memory_seeds: list[MemorySeed] = field(default_factory=list)
     checkpoint_path: Path | None = None
     checkpoint_dir: Path | None = None
     validate_manifests: bool = True
@@ -184,11 +185,11 @@ def instantiate_runtime(
     # Everything this agent names is imported here, on the starting thread, before the kernel's threads start.
     import_for_spec(options.agent_manifest, options.parent_spec, options.resolved_infra, options.flavour_spec)
     rebuild = _conversation_options(options)
-    seeds: list[MemorySeed] = []
+    seeds: list[MemorySeed] = list(options.memory_seeds)
     if options.memory_seed_path:
         if options.validate_manifests and validation_enabled():
             validate_file(options.memory_seed_path, kind="memory_seed").raise_if_failed()
-        seeds = MemorySeedLoader.load_path(options.memory_seed_path)
+        seeds = [*seeds, *MemorySeedLoader.load_path(options.memory_seed_path)]
     if options.agent_manifest:
         seen = {s.key for s in seeds}
         for seed in seeds_from_manifest(options.agent_manifest):
@@ -222,9 +223,6 @@ def instantiate_runtime(
     store = build_checkpoint_store(policy, options.checkpoint_dir, validate=options.validate_manifests)
     if store is None and policy.resolved_storage() == "memory":
         store = InMemoryCheckpointStore()
-    if store and seeds:
-        store.memory_seeds = [{"key": s.key, "content": s.content} for s in seeds]
-
     ctx = new_context_host(pattern_plugin_id=options.pattern_plugin_id)
     ctx.checkpoint_portability = policy.portability
     _bind_archive_artefact(ctx, options)
@@ -379,11 +377,23 @@ def instantiate_runtime(
         from mas.runtime.contracts.context_host import WorkingMemoryConfig
 
         instance.working_memory = WorkingMemoryConfig(persistent=bool(working_memory_spec.get("persistent", True)))
-    apply_memory_seeds(instance, seeds)
-    if seeds and options.agent_manifest:
-        from mas.ctl.adapters.memory_seed import index_seeds_in_semantic_memory
+    from mas.library.standard.lib.memory.entries import parse_memory
 
-        index_seeds_in_semantic_memory(seeds, agent_id=agent_id)
+    try:
+        memories = parse_memory(spec, agent_id)
+    except ValueError as exc:
+        raise ValueError(f"Agent {agent_id!r}: {exc}") from None
+    if seeds:
+        seed_memories(memories, seeds)
+    if any(entry.context is not None for entry in memories.values()):
+        from mas.library.standard.lib.context.plugin_collection import PluginCollection
+        from mas.library.standard.lib.memory.context import MemoryContext
+        from mas.library.standard.lib.memory.host import MemoryHost
+
+        collection = getattr(ctx, "plugin_collection", None)
+        if collection is None:
+            ctx.plugin_collection = collection = PluginCollection()
+        collection.register(MemoryContext(MemoryHost(memories)))
 
     if options.checkpoint_path:
         path = Path(options.checkpoint_path)
@@ -399,11 +409,6 @@ def instantiate_runtime(
             store = InMemoryCheckpointStore()
         else:
             store = reader
-        if getattr(reader, "memory_seeds", None):
-            apply_memory_seeds(
-                instance,
-                [MemorySeed(key=r["key"], content=r["content"]) for r in reader.memory_seeds],
-            )
 
     instance.capture_session_baseline()
     ctx_obj = getattr(instance.driver, "ctx", None)

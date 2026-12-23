@@ -9,12 +9,12 @@
 #
 # Two memory architectures compared:
 #   with-vector-memory-factrecall — ToolContract (active retrieval)
-#     SemanticMemoryPlugin, context_inject=false.  Agent calls memory_search
+#     SQLite memory, tools only (no `context`).  Agent calls memory_search
 #     explicitly; every access produces a tool_call_end span with doc_ids.
 #     Sparse retrieval: only relevant facts fetched per query.
 #
 #   with-letta-factrecall         — ContextContract (passive injection)
-#     LettaCoreMemoryWrapper injects all 100 facts into every LLM call via
+#     the Letta memory backend injects all 100 facts into every LLM call via
 #     <memory_blocks> XML.  No tool call needed; full profile always present.
 #     Dense retrieval: 100 facts always in context regardless of query.
 #
@@ -56,8 +56,9 @@ experiment:
 
   scenarios:
     - id: with-vector-memory-factrecall
+      overlays: {logic: [with-vector-memory-factrecall, with-vector-memory-factrecall-seed], control: [], infra: []}
       description: >
-        Active retrieval — SemanticMemoryPlugin with context_inject=false.
+        Active retrieval — SQLite memory with tools only, no `context`.
         The agent MUST call memory-search to access facts; no passive injection.
         Every retrieval is a tool_call_end span with doc_ids.  We compare
         retrieved doc_ids vs expected_facts to compute precision/recall/F1.
@@ -66,16 +67,18 @@ experiment:
       tags: ["active-retrieval", "tool-contract", "provenance"]
 
     - id: vector-multistep
+      overlays: {logic: [vector-multistep, vector-multistep-seed], control: [], infra: []}
       description: >
-        Active retrieval — SemanticMemoryPlugin, max_results=6, multi-query.
+        Active retrieval — SQLite memory, 6 results per search (the default), multi-query.
         Agent is instructed to decompose multi-fact questions into separate
         focused memory_search calls.  Tests whether iterative retrieval
         recovers facts that a single query misses (k2/k3 groups).
       tags: ["active-retrieval", "tool-contract", "multi-query", "provenance"]
 
     - id: vector-bigk
+      overlays: {logic: [vector-bigk, vector-bigk-seed], control: [], infra: []}
       description: >
-        Active retrieval — SemanticMemoryPlugin, max_results=20, single query.
+        Active retrieval — SQLite memory, the agent asks for 20 results (limit 20), single query.
         Broader top-k retrieval trades precision for recall.  Tests whether
         a wider retrieval window compensates for single-query limitations
         on k2/k3 items.
@@ -83,12 +86,13 @@ experiment:
 
     - id: with-letta-factrecall
       description: >
-        Passive injection — LettaCoreMemoryWrapper (ContextContract).
+        Passive injection — the Letta memory backend (context).
         All 100 facts always injected as <memory_blocks> XML into every LLM
         system prompt.  No memory_search tool call needed.  The eval step
         treats retrieved_keys = {f001..f100} (all always in context).
         k0 queries measure context overhead: 100 facts injected, none needed.
       tags: ["passive-injection", "context-contract", "letta", "overhead"]
+      flavour: ./flavours/letta-factrecall.yaml
 
   dataset:
     path: ./datasets/fact-recall.yaml

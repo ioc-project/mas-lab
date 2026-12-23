@@ -193,7 +193,7 @@ Card: [summarizer.md](https://github.com/ioc-project/mas-lab/blob/main/library-s
 
 ### `memory`
 
-`memory` is not a plugin binding. The schema accepts `memory: semantic` (string), a list of names, or the object form `memory.types[]` (see [agent.md](agent.md#memoryconfig)). The runtime does not read `spec.memory` in this release. Memory works through `spec.memory_seed` and the `memory-search` tool instead.
+`memory` is not a plugin binding. `spec.memory` names the agent's memories and how it uses each; the Flavour's `bind.memory` says where each lives, and the address scheme picks the plugin (see [agent.md](agent.md#memoryconfig) and [Memory](../design/memory.md)).
 
 ### List plugins
 

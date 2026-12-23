@@ -8,20 +8,16 @@ metadata:
 #
 # One overlay adds semantic memory to the trip planner:
 #
-#   spec.plugins                           ← injects SemanticMemoryPlugin into
-#                                            ALL agents (global — handled by
-#                                            load_scenario_config)
 #   spec.patch.agents.concierge_agent
-#     .tools: [memory-search]              ← registers MemoryToolProvider on
-#                                            the concierge only (ToolContract
-#                                            active retrieval)
+#     .memory.facts.tools                  ← a memory `facts` with memory_search and
+#                                            memory_store tools on the concierge
+#                                            only (the `memory` system plugin)
 #     .role.instructions                   ← adds the IMPORTANT memory_usage
 #                                            directive so the LLM calls
 #                                            memory_search when profile context
 #                                            is needed
-#     .memory_seed                         ← seeds Alex's profile into the
-#                                            concierge's memory backend at
-#                                            runtime startup
+#     .memory_seed                         ← writes Alex's profile into `facts`
+#                                            before the first turn
 #
 # Why spec.patch.agents rather than spec.tools:
 #   spec.tools at MAS overlay level reaches only the entry/moderator agent.
@@ -37,20 +33,18 @@ metadata:
 spec:
   target:
     kind: MAS
-  plugins:
-    - module_path: mas.library.standard.plugins.memory.memory_semantic
-      class_name: SemanticMemoryPlugin
-      name: semantic_memory
-      priority: 60
-      params:
-        db_path: "~/.local/share/mas/memory/{agent_id}.sqlite"  # default $XDG_DATA_HOME/mas/memory/
 
   patch:
     agents:
       concierge_agent:
+        design_pattern:
+          type: react
+          params:
+            max_steps: 12
         # Add memory-search tool to the concierge only.
-        tools:
-          - ref: ../../library-samples/tools/memory-search.tool.yaml
+        memory:
+          facts:
+            tools: {search: memory_search, store: memory_store}
 
         # Extend role instructions: keep original fare/calc guidance and add
         # the IMPORTANT memory_usage directive.
@@ -85,23 +79,3 @@ spec:
         # Seed Alex's traveler profile into this agent's memory backend at
         # startup.  Processed by MasRuntime._seed_agent_memory after
         # _wire_agent_memory confirms the backend is ready.
-        memory_seed:
-          - source: traveler_profile
-            content: >
-              Alex prefers cultural activities and art museums when travelling.
-          - source: traveler_profile
-            content: >
-              Alex's daily travel budget is $200.
-          - source: traveler_profile
-            content: >
-              Alex's home city is Celestia. Alex prefers morning departures
-              before 9 am.
-          - source: traveler_history
-            content: >
-              Alex previously visited Verdantia. Enjoyed the Living Library.
-              Found Emerald Canyon Bridge too steep and would skip it next time.
-
-    design_pattern:
-      type: react
-      config:
-        max_steps: 12

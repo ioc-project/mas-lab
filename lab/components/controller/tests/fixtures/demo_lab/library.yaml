@@ -27,4 +27,3 @@ datasets:
 tools:
   web-search: tools/web-search.tool.yaml
   calc: tools/calc.tool.yaml
-  memory-search: tools/memory-search.tool.yaml

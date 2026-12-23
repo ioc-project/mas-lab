@@ -78,7 +78,7 @@ Extension properties (`x-*`) are allowed and ignored by the runtime.
 | `context_manager` | object | no | `summarising` | Keeps history inside the context window (the model's maximum input size). See [`ContextManager`](#contextmanager). |
 | `assembler` | string \| object \| null | no | `assembler` | Builds the LLM `messages[]` from context. |
 | `memory_seed` | `MemorySeedEntry[]` | no | — | Documents to index into memory at startup. See [`MemorySeedEntry`](#memoryseedentry). |
-| `memory` | string \| string[] \| object | no | — | Memory backend configuration. Not used yet: the schema accepts it, the runtime ignores it. See [`MemoryConfig`](#memoryconfig). |
+| `memory` | map | no | — | The agent's named memories: what goes in the prompt, what tools the model gets. Where each lives is `bind.memory` in the Flavour. See [`MemoryConfig`](#memoryconfig). |
 | `working_memory` | object | no | — | Cross-turn history persistence for delegated agents. See [`WorkingMemory`](#workingmemory). |
 | `checkpoint` | object | no | `{mode: none}` | Session checkpoint (saved session state) cadence, retention, portability, and automatic resume. See [checkpoint.md](checkpoint.md). |
 | `skills` | `string[]` | no | `[]` | Skills to activate. A skill is a packaged instruction bundle the agent loads on demand. Use a bare name or `@library/name`. Resolution order: app-local, libraries, packages. See [system-plugins.md](system-plugins.md#implicit-enablement). |
@@ -98,7 +98,6 @@ Extension properties (`x-*`) are allowed and ignored by the runtime.
 
 #### Not used yet
 
-- `memory`: the schema accepts it, the runtime ignores it.
 - `tools_ref`: the schema validates it, and this release loads no tools from it.
 
 ---
@@ -708,14 +707,14 @@ The [context-manager parameter schemas](../schemas/runtime/fragments/context-man
 
 _Used by:_ `spec.memory_seed[]`
 
-Indexes a document into memory at startup. Use it for demos and tests that need pre-populated memory without a persistent store.
-The runtime writes seeds into the agent's semantic memory store, which the `memory-search` sample tool queries. Context assembly also receives them. Overlay `memory_seed` patches append to the agent's existing seeds.
+A fact a memory starts from. Seeds are fixtures, the way tool fixtures are for tools: a dataset item, `--memory-seed` or an overlay fills a memory with known facts, so a controlled experiment starts from the same state whatever the backend. The runtime writes each seed once, before the first turn, through the memory contract, into the memory named by `into`. A seed is not a memory and a backend does not know a fact was a seed. Whether the prompt shows it is that memory's `context` setting. Overlay `memory_seed` patches append to the agent's existing seeds.
 
 | Field | Type | Required | Description |
 | ------- | ------ | ---------- | ------------- |
 | `content` | `string` | **yes** | Document text to index. |
 | `key` | `string` | no | Lookup key. |
 | `source` | `string` | no | Source label / filename. |
+| `into` | `string` | no | Name of the memory (a key of `spec.memory`) to write into. Optional when the agent has one memory. |
 | `id` | `string` | no | Explicit document ID. |
 | `text` | `string` | no | Alias for `content`. |
 
@@ -735,146 +734,41 @@ memory_seed:
 
 _Used by:_ `spec.memory`
 
-Memory is stored knowledge an agent can retrieve across turns.
+`spec.memory` is a map: a memory's name, then what the agent does with it. Where the memory lives is not in the agent: the Flavour names it under [`bind.memory`](flavour.md#bind), so the same agent runs on a sqlite file in a test and on a server in production. The design, and how to write a backend, is in [Memory](../design/memory.md).
 
-For working semantic memory today, use `spec.memory_seed` plus a memory tool (`memory-search` in `library-samples`).
+```yaml
+spec:
+  memory:
+    facts:                       # a name you choose
+      context: {top_k: 3}        # put the best 3 matches for the user's message into the prompt, every turn
+      tools:                     # let the model search and write it, under these names
+        search: recall_facts
+        store: remember_fact
+    notes:
+      tools: {search: notes}     # a second memory, search tool only
+```
 
-That tool keeps its store in `$XDG_DATA_HOME/mas/memory/semantic/<agent_id>.sqlite` (default `~/.local/share/mas/memory/semantic/`), so facts persist across runs. `db_path` is a `SemanticMemoryPlugin` constructor argument that no manifest sets today.
-
-Three forms are accepted:
-
-| Form | Example | Description |
-| ------ | --------- | ------------- |
-| String shorthand | `memory: semantic` | Resolves to the corresponding plugin bundle. |
-| Array shorthand | `memory: [semantic, episodic]` | Activates multiple named bundles. |
-| Object form | `memory: {enabled: true, types: [...]}` | Full configuration — described below. |
-
-**Object form fields:**
-
-| Field | Type | Default | Description |
-| ------- | ------ | --------- | ------------- |
-| `enabled` | `boolean` | `true` | Master switch. `false` loads no memory plugins. |
-| `types` | `MemoryType[]` | `[]` | Ordered list of memory layers. See [`MemoryType`](#memorytype). |
-| `persistence` | object | — | Session transcript persistence. See [`MemoryPersistence`](#memorypersistence). |
-| `search` | object | — | Semantic retrieval configuration. See [`MemorySearch`](#memorysearch). |
-| `citations` | object | — | Citation formatting for search results. See [`MemoryCitations`](#memorycitations). |
-| `sync` | object | — | File-watching and re-indexing policy. See [`MemorySync`](#memorysync). |
-| `overflow_retry` | object | — | Compaction retry on context overflow. See [`MemoryOverflowRetry`](#memoryoverflowretry). |
-| `qmd` | object | — | QMD (Qualitative Memory Database) backend. See [`MemoryQMD`](#memoryqmd). |
-
-#### Not used yet
-
-The schema accepts `spec.memory`, and `mas-ctl chat --memory` writes it. The runtime does not read it when it builds an agent, and it loads no memory plugin from this block. The defaults in the tables below are the schema's, not observed behaviour. This applies to every `Memory*` table on this page.
-
-#### MemoryType
-
-_Used by:_ `spec.memory.types[]`
-
-| Field | Type | Required | Default | Description |
-| ------- | ------ | ---------- | --------- | ------------- |
-| `name` | `string` | **yes** | — | Layer name: `session` \| `episodic` \| `semantic` \| `working` \| `procedural`. |
-| `backend` | `string` | no | `"in-memory"` | Backend: `in-memory` \| `file` \| `sqlite-vec` \| `redis` \| `remote_tool`. |
-| `params` | `MemoryBackendParams` | no | `{}` | Backend constructor kwargs. See [`MemoryBackendParams`](#memorybackendparams). |
-
-#### MemoryBackendParams
-
-_Used by:_ `spec.memory.types[].params`
-
-| Field | Type | Description |
-| ------- | ------ | ------------- |
-| `path` | `string` | Filesystem path (file backend). |
-| `url` | `string` | Connection URL (redis, remote_tool). |
-| `collection` | `string` | Collection / table name. |
-| `host` | `string` | Hostname. |
-| `port` | `integer` | Port number. |
-| `database` | `string` | Database name. |
-
-#### MemoryPersistence
-
-_Used by:_ `spec.memory.persistence`
+```yaml
+# Flavour
+bind:
+  memory:
+    facts: sqlite:///data/{agent_id}-facts.db
+    notes: acme://memory.example.com/my-space
+```
 
 | Field | Type | Default | Description |
 | ------- | ------ | --------- | ------------- |
-| `backend` | `string` | `"none"` | `none` \| `file` \| `sqlite` \| `redis`. |
-| `path` | `string` | `""` | Base directory. Supports `{agent_id}` and `{session_id}` placeholders. Default: `$XDG_DATA_HOME/mas/agents/{agent_id}/sessions/`. |
-| `auto_save` | `boolean` | `true` | Persist after each turn. |
-| `auto_load` | `boolean` | `true` | Load session on bootstrap. |
+| `context` | `true` \| `{top_k, section}` | — | Read the memory for each user message and put the matches in the prompt. `top_k` is 1 to 50 (default 3). `section` titles the prompt section (default: `Relevant memories (NAME)`). |
+| `tools.search` | `string` | — | Give the model a search tool with this name. Arguments: `query`, `limit`. |
+| `tools.store` | `string` | — | Give the model a tool with this name that writes a memory. Arguments: `content`, `source`. |
+| `lifetime` | `session` \| `call` | `session` | `session` keeps one open store for the session. `call` opens and closes it for each operation. |
+| `binding` | object | — | Written by compile from `bind.memory`. Do not write it by hand. |
 
-#### MemorySearch
+A memory with neither `context` nor `tools` is only a target for seeds. Memories do not exclude each other: any number can be declared, each with its own backend. A tool is the model's choice; `context` is deterministic. Using both on one memory is fine.
 
-_Used by:_ `spec.memory.search`
+The tools carry a semantic description (`concept: memory`, `op: read` or `write`), so a governance policy or a lab can match "any memory read" whatever the tool is named. A memory with tools adds the `memory` system plugin to the compiled spec.
 
-| Field | Type | Default | Description |
-| ------- | ------ | --------- | ------------- |
-| `enabled` | `boolean` | `false` | Enable semantic search injection into context. |
-| `max_results` | `integer` | `6` | Maximum retrieved chunks per query. |
-| `min_score` | `number` | `0.35` | Minimum similarity score threshold. |
-| `chunking.tokens` | `integer` | `400` | Chunk size in tokens for indexing. |
-| `chunking.overlap` | `integer` | `80` | Overlap tokens between chunks. |
-| `hybrid.enabled` | `boolean` | `true` | Enable hybrid search (vector + full-text). |
-| `hybrid.vector_weight` | `number` | `0.7` | Vector score weight in hybrid ranking. |
-| `hybrid.text_weight` | `number` | `0.3` | Full-text score weight in hybrid ranking. |
-| `hybrid.mmr_enabled` | `boolean` | `false` | Max Marginal Relevance re-ranking. |
-| `hybrid.mmr_lambda` | `number` | `0.7` | MMR lambda (diversity vs relevance). |
-| `hybrid.temporal_decay_enabled` | `boolean` | `false` | Apply time-decay to scores. |
-| `hybrid.temporal_decay_half_life_days` | `integer` | `30` | Half-life for temporal decay. |
-| `cache.enabled` | `boolean` | `true` | Cache search results. |
-| `cache.max_entries` | `integer` | `128` | Maximum cached search results. |
-
-#### MemoryCitations
-
-_Used by:_ `spec.memory.citations`
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `mode` | `"auto"` \| `"on"` \| `"off"` | `"auto"` | Citation mode: `auto` (include when useful), `on` (always), `off` (strip source info). |
-| `max_snippet_chars` | `integer` | `700` | Maximum characters per search result snippet. |
-
-#### MemorySync
-
-_Used by:_ `spec.memory.sync`
-
-Controls when workspace memory files (`MEMORY.md`, `memory/*.md`) are re-indexed.
-
-| Field | Type | Default | Description |
-| ------- | ------ | --------- | ------------- |
-| `on_session_start` | `boolean` | `true` | Re-index when a session begins. |
-| `on_search` | `boolean` | `false` | Re-index before each search. |
-| `interval_seconds` | `integer` | `300` | Periodic re-index interval in seconds (0 = disabled). |
-| `delta_messages` | `integer` | `50` | Re-index after this many new messages. |
-| `delta_bytes` | `integer` | `100000` | Re-index after this many bytes of new content. |
-| `post_compaction_force` | `boolean` | `true` | Force re-index after compaction. |
-| `file_watch.enabled` | `boolean` | `true` | Enable file change detection. |
-| `file_watch.patterns` | `string[]` | `["MEMORY.md","memory/*.md"]` | Glob patterns to watch. |
-| `file_watch.debounce_ms` | `integer` | `1500` | Debounce interval for file change events. |
-
-#### MemoryOverflowRetry
-
-_Used by:_ `spec.memory.overflow_retry`
-
-When an LLM call fails because the context exceeds the window, compact and retry.
-
-| Field | Type | Default | Description |
-| ------- | ------ | --------- | ------------- |
-| `enabled` | `boolean` | `false` | Enable overflow detection and retry. |
-| `max_retries` | `integer` | `2` | Maximum compaction + retry attempts. |
-| `aggregate_timeout_seconds` | `number` | `60.0` | Maximum total time across all retries. |
-| `budget_reduction_factor` | `number` | `0.7` | Multiply token budget by this factor on each retry. |
-
-#### MemoryQMD
-
-_Used by:_ `spec.memory.qmd`
-
-Alternative search via external `qmd` binary (Qualitative Memory Database).
-
-| Field | Type | Default | Description |
-| ------- | ------ | --------- | ------------- |
-| `enabled` | `boolean` | `false` | Enable QMD as a retriever backend. |
-| `binary_path` | `string` | `""` | Path to `qmd` binary (auto-detected if empty). |
-| `index_path` | `string` | `""` | Path to QMD index directory. |
-| `search_mode` | `string` | `"search"` | QMD search mode. |
-| `max_snippet_chars` | `integer` | `700` | Maximum characters per snippet. |
-| `timeout_seconds` | `number` | `4.0` | Search timeout in seconds. |
+An unknown key, a tool name used twice, or an out-of-range `top_k` fails at compile time with the field named.
 
 ---
 
@@ -958,7 +852,7 @@ Declares a Python class, remote tool, or OpenAPI endpoint inline.
 
 #### Form C: semantic name
 
-A bare string that the active infra or local tool catalog resolves (`web-search`, `calculator`, `memory-search`).
+A bare string that the active infra or local tool catalog resolves (`web-search`, `calculator`).
 
 When a tool server is attached (a `ToolServerRegistry` row), a bare name that no local catalog knows is the name of a
 tool the server offers, and a name with `*` or `?` (`records_search_*`) is a pattern over the names it offers. The

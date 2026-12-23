@@ -188,6 +188,7 @@ How steps land there:
 | `Stack` | Named layers a Flavour `bind.llm` / `bind.tools` (or `bind.agents.<id>.llm` / `.tools`) can pick (`{stack: NAME}`), bottom first | `layers[]` |
 | `Identity` | Named identity records: a scheme and its params. A layer of the `identity` kind names a record. See [Identity](#identity) | `identities[]` |
 | `Sandbox` | Where an agent's tool bodies run and what they may touch: an `execute_sandbox` plugin, its root and options, or a policy file in a standard format. A Flavour's `bind.sandbox` links agents to it. See [Choose or write a sandbox](sandbox.md) | `plugin`, `root`, `params`, `policy` |
+| `Memory` | Where a memory lives, named once so several Flavours share it: an address (`sqlite:` or a scheme a memory plugin serves), a secret reference and the backend's own settings. A Flavour's `bind.memory.<name>: {row: NAME}` links a memory to it. See [Memory](../design/memory.md) | `url`, `secret`, backend settings |
 | `Authorization` | Named policies: who may call, apart from who they are. A chain row names one with `authorize`. See [Authorization](../references/authorization.md) | `policies[]` |
 | `LifecycleHook` | `lifecycle_hook` plugins `mas-ctl` calls when an exposure or a run opens or closes, each with its `params`. See [Lifecycle hooks](../references/lifecycle-hooks.md) | `hooks[]` |
 

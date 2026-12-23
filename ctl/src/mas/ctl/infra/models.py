@@ -147,6 +147,7 @@ class InfraManifest:
     stacks: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     identities: dict[str, dict[str, Any]] = field(default_factory=dict)
     sandboxes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    memories: dict[str, dict[str, Any]] = field(default_factory=dict)
     authorizations: dict[str, dict[str, Any]] = field(default_factory=dict)
     hooks: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -192,6 +193,11 @@ class InfraManifest:
             from mas.runtime.contracts.sandbox import parse_sandbox_row
 
             sandboxes = {name or "sandbox": parse_sandbox_row(spec, where=f"Sandbox {name or 'sandbox'}")}
+        memories: dict[str, dict[str, Any]] = {}
+        if str(kind) == "Memory":
+            from mas.ctl.infra.memory_rows import parse_memory_row
+
+            memories = {name or "memory": parse_memory_row(spec, f"Memory {name or 'memory'}")}
         identities = {
             str(row["id"]): dict(row)
             for row in (spec.get("identities") or [])
@@ -224,6 +230,7 @@ class InfraManifest:
             stacks=stacks,
             identities=identities,
             sandboxes=sandboxes,
+            memories=memories,
             authorizations={str(row["id"]): dict(row) for row in policies},
             hooks=hooks,
         )
@@ -274,6 +281,9 @@ class InfraManifest:
             spec["identities"] = [dict(row) for row in self.identities.values()]
         if self.kind == "Sandbox" and self.sandboxes:
             spec = dict(next(iter(self.sandboxes.values())))
+        if self.kind == "Memory" and self.memories:
+            row = dict(next(iter(self.memories.values())))
+            spec = {"url": row["url"], **({"secret": row["secret"]} if "secret" in row else {}), **row["params"]}
         if self.authorizations:
             spec["policies"] = [dict(row) for row in self.authorizations.values()]
         if self.hooks:

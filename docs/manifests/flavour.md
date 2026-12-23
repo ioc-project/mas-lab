@@ -123,6 +123,8 @@ spec:
 | `bind.agents.<id>.tools` | That agent's tool stack, instead of `bind.tools`. `{stack: NAME}`. |
 | `bind.sandbox` | The name of a `kind: Sandbox` infra row. The execute sandbox every agent that omits its own runs its tool bodies in. Absent: no sandbox. See [Choose or write a sandbox](sandbox.md). |
 | `bind.agents.<id>.sandbox` | That agent's sandbox row, instead of `bind.sandbox`. |
+| `bind.memory.<name>` | Where the agent memory `<name>` (a key of `spec.memory`) lives: an address (`sqlite:///data/{agent_id}.db`, `acme://host/space`) a row `{url, secret, ...parameters}` with `secret` a secret reference, or `{row: NAME}` naming a [`Memory` infra row](infra.md) several Flavours share. The scheme picks the memory plugin that serves it; a connection string holding a password is refused. A memory with no row is `sqlite:`, one file per agent. The same names apply to every agent. See [Memory](../design/memory.md). |
+| `bind.agents.<id>.memory.<name>` | That agent's row for the memory, instead of `bind.memory.<name>`. |
 | `bind.identity` | The identity solution by name (`did-key`, `agentbridge`), or `{scheme, params}`. ctl makes one key per agent and puts an identity layer on every chain. See [Identity by name](../references/identity-by-name.md). |
 | `bind.authorize` | Who may call whom, by agent or group name: `{<called>: {allow: [<callers>]}}`. Needs `bind.identity`. |
 | `bind.events` | Application row names of observability sinks this deployment uses. Each row adds the plugin its `protocol` names and gives it the row's own settings (not `url`, `secret` or the other endpoint keys). Native `events.jsonl` still records. |

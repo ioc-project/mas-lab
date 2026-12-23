@@ -1,0 +1,16 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+$schema: "https://json-schema.org/draft-07/schema#"
+$id: "infra/v1#memory-spec"
+title: MemorySpec
+description: >
+  Memory kind: where a memory lives, named once so several Flavours share it. ``url`` is the address (``sqlite:`` or
+  ``SCHEME://host/path`` for a scheme a memory plugin serves; no password in it), ``secret`` a secret reference, and
+  every other field a setting of the backend. A Flavour's ``bind.memory.<name>: {row: NAME}`` links a memory to the row.
+type: object
+required: [url]
+additionalProperties: true
+properties:
+  url: { type: string, minLength: 1 }
+  secret:
+    $ref: "./secret-ref.schema.yaml"

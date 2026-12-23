@@ -144,7 +144,7 @@ A tool that serves several call names overrides `list_tools()` and `call_tool()`
 
 ## 4. Sample tools
 
-`mas-runtime` ships no built-in tools. Tutorial and benchmark tools live in `library-samples/tools/` as `kind: Tool` manifests (`*.tool.yaml`) next to their Python classes. Examples: `calc`, `web-search`, `memory-search`, and the trip-planner tools (`get_fares`, `get_attractions`, `lookup_schedule`, `query_graph_database`). Agents reference them through `spec.tools[].ref` (for example `samples:tools/memory-search.tool.yaml`).
+`mas-runtime` ships no built-in tools. Tutorial and benchmark tools live in `library-samples/tools/` as `kind: Tool` manifests (`*.tool.yaml`) next to their Python classes. Examples: `calc`, `web-search`, and the trip-planner tools (`get_fares`, `get_attractions`, `lookup_schedule`, `query_graph_database`). Agents reference them through `spec.tools[].ref` (for example `samples:tools/calc.tool.yaml`).
 
 `library-standard` provides the system plugins (human input, user notification, subagent spawning) and the in-process tool provider; see its `library.yaml`.
 

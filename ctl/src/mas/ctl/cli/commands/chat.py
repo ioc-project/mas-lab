@@ -61,7 +61,11 @@ from mas.runtime.state.checkpoint_api import restore as restore_checkpoint
 @session_inputs
 @click.option("--tool", "tools", multiple=True, help="Inline overlay: tool name")
 @click.option("--skill", "skills", multiple=True, help="Inline overlay: skill name")
-@click.option("--memory", default=None, help="Inline overlay: memory backend id")
+@click.option(
+    "--memory",
+    default=None,
+    help="Inline overlay: add a memory named NAME (in the prompt, with search and store tools)",
+)
 @click.option("--set", "set_values", multiple=True, help="Inline overlay: spec.context KEY=VALUE")
 @click.option("--pattern", default=None, help="Design pattern plugin id (default from manifest)")
 @flavour_option

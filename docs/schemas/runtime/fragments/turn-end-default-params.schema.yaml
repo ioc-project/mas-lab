@@ -7,17 +7,15 @@ description: Params of the `default` turn_end plugin.
 type: object
 additionalProperties: false
 properties:
-  end: { $ref: "#/definitions/call" }
-  error: { $ref: "#/definitions/call" }
-  max_turns: { type: integer, minimum: 1 }
-  max_s: { type: number, exclusiveMinimum: 0, maximum: 1.0e+308 }
-  max_delegations: { type: integer, minimum: 0 }
-  max_depth: { type: integer, minimum: 1 }
-definitions:
-  call:
+  end: &call
     type: object
     additionalProperties: false
     required: [call]
     properties:
       call: { type: string, pattern: "\\S" }
       with: { type: object }
+  error: *call
+  max_turns: { type: integer, minimum: 1 }
+  max_s: { type: number, exclusiveMinimum: 0, maximum: 1.0e+308 }
+  max_delegations: { type: integer, minimum: 0 }
+  max_depth: { type: integer, minimum: 1 }

@@ -19,6 +19,10 @@ properties:
     description: MemorySeed kind alias for source.
   content:
     type: string
+  into:
+    type: string
+    description: >
+      Name of the memory (a key of ``spec.memory``) the seed is written into. Optional when the agent has one memory.
   target_agent:
     type: string
   metadata:

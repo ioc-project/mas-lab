@@ -24,6 +24,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import unquote, urlsplit
 
 from mas.library.standard.plugins.memory._citations import (
     CitationFormatter,
@@ -43,6 +44,7 @@ from mas.library.standard.plugins.memory._retrievers import (
     Retriever,
 )
 from mas.runtime.contracts.context_contract import ContextContract, ContextPart
+from mas.runtime.contracts.memory_contract import MemoryBinding
 from mas.runtime.state.fields import PluginState, Stateful, state_field
 
 from .memory_provider_plugin import MemoryProviderPlugin
@@ -213,7 +215,7 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
     USES = frozenset({"state.save", "state.restore"})  # its rows join a checkpoint and come back from one
 
     plugin_id = "semantic_memory@v1"
-    implements = ["memory"]
+    implements = ["memory", "context"]  # also a context source (collect_context) and Stateful
     requires: List[str] = []
     governed_by: List[str] = []
 
@@ -222,6 +224,28 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
         from mas.library.standard.plugins.memory.semantic_store import default_store_path
 
         return default_store_path(agent_id)
+
+    @classmethod
+    def from_binding(cls, binding: MemoryBinding) -> "SemanticMemoryPlugin":
+        """Open the SQLite store a ``sqlite:`` address names.
+
+        ``sqlite:`` is a private file per agent and memory name. ``sqlite:///PATH`` is that file; ``{agent_id}``
+        and ``{name}`` in the path stand for the agent and the memory. The other fields of the row are the constructor's
+        own settings (``max_results``, ``min_score``, ...).
+        """
+        path = unquote(urlsplit(binding.url).path)
+        if path:
+            db_path = path.replace("{agent_id}", binding.agent_id).replace("{name}", binding.name)
+        else:
+            store = binding.agent_id if binding.name == "default" else f"{binding.agent_id}.{binding.name}"
+            db_path = str(cls.default_store_path(store))
+        params = dict(binding.params)
+        if "db_path" in params:
+            raise ValueError("a sqlite: memory takes its file from the address (sqlite:///PATH), not a `db_path` field")
+        params.setdefault("context_inject", False)
+        plugin = cls(db_path=db_path, **params)
+        plugin.agent_id = binding.agent_id
+        return plugin
 
     def __init__(
         self,
@@ -495,11 +519,15 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
     def read_memory(
         self,
         memory_type: str,
+        query: Optional[Dict[str, Any]] = None,
         *,
         search: str = "",
         limit: Optional[int] = None,
         **kwargs,
     ) -> Dict[str, Any]:
+        if query:
+            search = query.get("search", search)
+            limit = query.get("limit", limit)
         search_text = search
         if not search_text:
             return {"status": "ok", "items": [], "count": 0, "has_more": False}

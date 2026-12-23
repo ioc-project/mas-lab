@@ -36,6 +36,14 @@ allOf:
       properties:
         spec:
           $ref: "./fragments/infra-sandbox.schema.yaml"
+  - if:
+      properties:
+        kind: {const: Memory}
+      required: [kind]
+    then:
+      properties:
+        spec:
+          $ref: "./fragments/infra-memory.schema.yaml"
 
 properties:
   apiVersion:
@@ -61,6 +69,7 @@ properties:
       - Stack
       - Identity
       - Sandbox
+      - Memory
       - Authorization
       - LifecycleHook
 

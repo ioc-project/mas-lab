@@ -123,6 +123,15 @@ plugins:
     attributes: {capability: identity}
 
   - type: system_plugin
+    name: memory
+    urn: mas.system_plugin.memory
+    module: mas.library.standard.plugins.system_tools.memory
+    class: MemorySystemPlugin
+    shortcuts:
+      - memory
+    attributes: {capability: memory}
+
+  - type: system_plugin
     name: timer
     urn: mas.system_plugin.timer
     module: mas.library.standard.plugins.system_tools.timer
@@ -691,6 +700,9 @@ plugins:
     urn: mas.mem.semantic
     module: mas.library.standard.plugins.memory.memory_semantic
     class: SemanticMemoryPlugin
+    attributes:
+      url_schemes: {sqlite: file}
+      connect_as: memory_store
 
   # Governance plugins
   - type: governance

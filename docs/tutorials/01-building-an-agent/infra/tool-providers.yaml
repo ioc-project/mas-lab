@@ -19,7 +19,3 @@ spec:
       kind: python
       module_path: library-samples/tools/web_search_tool.py
       class_name: WebSearchTool
-    memory-search:
-      kind: python
-      module_path: library-samples/tools/memory_search.py
-      class_name: MemorySearchTool

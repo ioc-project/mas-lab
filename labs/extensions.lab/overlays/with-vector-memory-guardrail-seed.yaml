@@ -1,0 +1,28 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: Overlay
+metadata:
+  name: with-vector-memory-guardrail-seed
+# The facts the `facts` memory of `concierge_agent` starts from in the `with-vector-memory-guardrail` scenario. A seed overlay targets one agent
+# (a MAS overlay cannot patch `memory_seed`), so the scenario lists it after `with-vector-memory-guardrail`.
+spec:
+  target:
+    kind: Agent
+    name: concierge_agent
+  patch:
+    memory_seed:
+    - source: traveler_profile
+      content: >
+        Alex prefers cultural activities and art museums when travelling.
+    - source: traveler_profile
+      content: >
+        Alex's daily travel budget is $200.
+    - source: traveler_profile
+      content: >
+        Alex's home city is Celestia. Alex prefers morning departures
+        before 9 am.
+    - source: traveler_history
+      content: >
+        Alex previously visited Verdantia. Enjoyed the Living Library.
+        Found Emerald Canyon Bridge too steep and would skip it next time.

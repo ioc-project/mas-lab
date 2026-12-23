@@ -4,10 +4,10 @@
 
 The runtime loads a system plugin only when the spec names it. ``fill_system_plugins`` is the one place that names the
 plugins a spec implies: ``inbox`` for a receive API that queues messages, ``activate_skill`` for a spec that lists
-skills, ``run_skill_script`` for a skill that ships scripts. ``fill_agent_defaults`` calls it, so a compiled spec (which
-``mas-ctl compile`` shows and every run builds from) is the list of plugins a run instantiates. A name the spec
-already gives (in ``system_plugins``, including ``enabled: false``, or as a deprecated ``{kind: system}`` tool
-entry) is left alone.
+skills, ``run_skill_script`` for a skill that ships scripts, ``memory`` for a memory that offers tools.
+``fill_agent_defaults`` calls it, so a compiled spec (which ``mas-ctl compile`` shows and every run builds from) is
+the list of plugins a run instantiates. A name the spec already gives (in ``system_plugins``, including ``enabled:
+false``, or as a deprecated ``{kind: system}`` tool entry) is left alone.
 """
 
 from __future__ import annotations
@@ -28,6 +28,9 @@ def default_system_plugins(
 
     if queues_messages(spec):
         names.append("inbox")
+    memory = spec.get("memory")
+    if isinstance(memory, Mapping) and any(isinstance(e, Mapping) and e.get("tools") for e in memory.values()):
+        names.append("memory")
     from mas.library.skills.plugins.skill_rules import should_inject_activate_skill, should_inject_run_skill_script
 
     skills, tools = spec.get("skills"), spec.get("tools")
