@@ -137,11 +137,12 @@ def test_a_rotated_token_is_used_without_a_restart() -> None:
     assert seen == ["alice"]
 
 
-def test_admission_with_a_grpc_listener_is_refused() -> None:
+@pytest.mark.parametrize("grpc", [{"grpc_port": 50051}, {"grpc_url": "localhost:50051"}])
+def test_admission_with_grpc_is_refused(grpc) -> None:
     # kills: an unauthenticated gRPC port next to an authenticated HTTP one
     with bound_secrets(SECRETS):
         with pytest.raises(ValueError, match="gRPC|grpc"):
-            A2AExposure(endpoint=_endpoint({"callers": {"alice": {"secret": "alice"}}}, grpc_port=50051))
+            A2AExposure(endpoint=_endpoint({"callers": {"alice": {"secret": "alice"}}}, **grpc))
 
 
 def test_a_callers_bearer_is_not_in_the_debug_log_of_the_served_request(caplog: pytest.LogCaptureFixture) -> None:

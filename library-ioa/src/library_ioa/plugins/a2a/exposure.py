@@ -245,8 +245,8 @@ class A2AExposure:
 
             callers = (a2a_config["admission"] or {}).get("callers")
             self.admission = checked_admission(dict(callers) if isinstance(callers, dict) else {})
-            if self.grpc_port is not None:
-                raise ValueError("A2A admission is enforced on HTTP only; remove grpc_port or admission")
+            if self.grpc_port is not None or self.grpc_url:
+                raise ValueError("A2A admission is enforced on HTTP only; remove grpc_port and grpc_url or admission")
 
     def card_for(self, manifest: dict[str, Any]) -> dict[str, Any]:
         """The agent card this exposure serves for ``manifest``, as plain data. Known before it listens."""
