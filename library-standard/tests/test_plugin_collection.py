@@ -154,9 +154,11 @@ def test_inject_context_plugins_ordering(tmp_path):
     skills_part = ContextPart.skills("skills catalog")  # priority 40
 
     class _FakeCtx:
+        last_user_text = ""
+
         class plugin_collection:
             @staticmethod
-            def collect_results(hook_name):
+            def collect_results(hook_name, **kwargs):
                 # Return in wrong order — memory before skills
                 return [memory_part, skills_part]
 
@@ -171,3 +173,13 @@ def test_inject_context_plugins_ordering(tmp_path):
     # Skills (SYSTEM_SKILLS, priority 40) should come before memory (SYSTEM_MEMORY, priority 100)
     assert system_parts[0] == "skills catalog"
     assert system_parts[1] == "memory content"
+
+
+def test_an_old_style_handler_without_the_request_is_still_called() -> None:
+    class Old:
+        def on_collect_context(self):
+            return ["x"]
+
+    col = PluginCollection()
+    col.register(Old())
+    assert col.collect_results("collect_context", request=object()) == ["x"]

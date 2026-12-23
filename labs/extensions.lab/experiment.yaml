@@ -7,8 +7,7 @@
 # Central claim: context sources are typed contracts. Adding memory to the
 # trip planner is a one-overlay operation:
 #
-#   spec.memory: semantic          ← wires SemanticMemoryPlugin
-#   spec.tools: [memory-search]    ← registers MemoryToolProvider (ToolContract)
+#   spec.memory.facts.tools        ← a memory `facts` (SQLite by default) with memory_search and memory_store tools
 #   spec.memory_seed: [...]        ← seeds vector DB at startup (deterministic)
 #
 # The same claim holds for the ContextContract interface: wrapping an external
@@ -80,10 +79,11 @@ experiment:
       tags: ["extension-model", "control"]
 
     - id: with-vector-memory
+      overlays: {logic: [with-vector-memory, with-vector-memory-seed], control: [], infra: []}
       description: >
-        Active retrieval via ToolContract. One overlay adds semantic memory:
-        spec.memory: semantic wires SemanticMemoryPlugin; spec.tools:
-        [memory-search] registers MemoryToolProvider. The agent calls
+        Active retrieval through memory tools. One overlay adds a memory:
+        spec.memory.facts.tools gives the concierge memory_search and
+        memory_store, and a seed overlay fills it. The agent calls
         memory_search autonomously when profile context is needed. Every
         call emits an OTel span with query, retrieved document IDs, and
         similarity scores — full context provenance trace.
@@ -92,16 +92,17 @@ experiment:
     - id: with-letta-memory
       description: >
         Passive injection via ContextContract. One overlay wraps Letta's
-        BasicBlockMemory via LettaCoreMemoryWrapper plugin. The traveler
+        BasicBlockMemory via Letta memory backend (letta: address). The traveler
         profile is always present in the system prompt; no explicit
         memory_search call is needed. Demonstrates that the ContextContract
         interface accommodates external memory libraries without changing
         the experiment configuration.
       tags: ["extension-model", "passive-injection", "context-contract"]
+      flavour: ./flavours/letta-memory.yaml
 
     - id: with-vector-memory-guardrail
       overlays:
-        logic: [with-vector-memory-guardrail]
+        logic: [with-vector-memory-guardrail, with-vector-memory-guardrail-seed]
         control: [with-vector-memory-guardrail.control]
         infra: []
       description: >

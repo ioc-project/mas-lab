@@ -42,15 +42,17 @@ spec:
   skills:
     - answer-formatting
 
-  # ── Tools (from tools overlay + memory overlay) ───────────────────────────
-  # memory-search provider exposes: memory_search, memory_get, memory_store
+  # ── Tools (from tools overlay) ─────────────────────────────────────────────
   tools:
     - ref: samples:tools/web-search.tool.yaml
     - ref: samples:tools/calc.tool.yaml
-    - ref: samples:tools/memory-search.tool.yaml
   system_plugins:
     - request_human_input
     - inform_user
 
-  # ── Memory (from memory overlay) ─── ephemeral (in-memory, no filesystem)
-  memory: semantic
+  # ── Memory (from memory overlay) ─── in the prompt, plus search and store tools.
+  # It lives in a sqlite file per agent unless the Flavour's bind.memory.facts says otherwise.
+  memory:
+    facts:
+      context: true
+      tools: {search: memory_search, store: memory_store}

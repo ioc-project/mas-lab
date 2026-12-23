@@ -89,6 +89,13 @@ class ResolvedInfra:
     # ``bind.agents.<id>.sandbox``): an agent with no entry runs them unsandboxed, as before.
     sandboxes: dict[str, dict[str, Any]] = field(default_factory=dict)
     agent_sandbox: dict[str, str] = field(default_factory=dict)
+    # The ``Memory`` infra rows, by name: an address a Flavour's ``bind.memory`` can name with ``{row: NAME}``.
+    memories: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Where each agent's named memories live (``bind.memory`` and ``bind.agents.<id>.memory``): agent -> memory name ->
+    # a row (``url``, ``secret``, ``params``). A memory with no row lives at the default ``sqlite:`` address.
+    agent_memory: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    #: agent -> the memory names its own ``bind.agents.<id>.memory`` rows give (checked at compile)
+    agent_memory_own: dict[str, tuple[str, ...]] = field(default_factory=dict)
     # The policies of the ``Authorization`` infra rows, by id: a provider and its params.
     authorizations: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Flavour bind.llm / bind.tools default steps, and each agent's own when

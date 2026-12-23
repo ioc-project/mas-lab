@@ -37,6 +37,10 @@ spec:
   patch:
     agents:
       concierge_agent:
+        design_pattern:
+          type: react
+          params:
+            max_steps: 12
         context:
           role: |
             You can look up the prices (fares) for trains and air routes.
@@ -57,8 +61,3 @@ spec:
             Use get_fares to find train and airplane prices (fares). When you
             have gathered sufficient information, provide a clear overview of
             the prices (fares) for each itinerary.
-
-    design_pattern:
-      type: react
-      config:
-        max_steps: 12

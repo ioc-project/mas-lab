@@ -30,6 +30,8 @@ class ToolDefinition:
     is_idempotent: bool | None = None
     is_read_only: bool | None = None
     is_open_world: bool | None = None
+    #: how traces and metrics read a call (``concept``, ``op``, ``subject_arg``); never sent to the model
+    semantics: Mapping[str, Any] | None = None
 
     def as_advertise(self) -> dict[str, Any]:
         entry: dict[str, Any] = {
@@ -45,6 +47,8 @@ class ToolDefinition:
             entry["destructive"] = self.is_destructive
         if self.is_open_world is not None:
             entry["open_world"] = self.is_open_world
+        if self.semantics:
+            entry["semantics"] = dict(self.semantics)
         return entry
 
     @classmethod
@@ -57,6 +61,7 @@ class ToolDefinition:
             is_idempotent=True if spec.get("idempotent") else None,
             is_read_only=spec.get("read_only"),
             is_open_world=spec.get("open_world"),
+            semantics=spec.get("semantics") or None,
         )
 
 

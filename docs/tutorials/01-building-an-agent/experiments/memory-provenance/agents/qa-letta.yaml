@@ -22,6 +22,5 @@ spec:
       Before answering questions, CHECK your memory blocks for relevant information.
       When the user tells you something about themselves, store it immediately.
 
-  memory: semantic
   context_manager:
     type: stack

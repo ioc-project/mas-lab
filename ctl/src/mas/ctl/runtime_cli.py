@@ -30,7 +30,10 @@ def build_cli_overlay(
     if skills:
         spec["skills"] = {"$op": {"add": list(skills)}}
     if memory:
-        spec["memory"] = memory
+        # one memory named NAME, in the prompt and searchable and writable by the model; its address is bind.memory
+        spec["memory"] = {
+            memory: {"context": True, "tools": {"search": f"{memory}_search", "store": f"{memory}_store"}}
+        }
     if set_values:
         context: dict[str, str] = {}
         for kv in set_values:

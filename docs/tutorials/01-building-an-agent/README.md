@@ -209,8 +209,9 @@ The model activates the skill, then answers with a one-sentence summary, bullets
 
 ## Step 4 — Add memory
 
-Memory is a resource, not a tool. The harness injects relevant memories into the prompt
-(retrieval-augmented generation, RAG), and the agent calls memory tools.
+Memory is a resource, not a tool. You declare a memory under `spec.memory` and say how the agent uses it:
+in the prompt (`context`, the harness adds the matching facts every turn), through tools the model calls
+(`tools`), or both. Where it lives is not in the agent.
 
 ```yaml
 # overlays/memory.yaml (patch section, shortened)
@@ -219,23 +220,21 @@ patch:
     memory_usage: |
       You have a long-term memory. When the user corrects you or shares
       a preference, store it with memory_store.
-  memory: semantic    # shorthand; the memory tools do the work
-  tools:
-    $op:
-      add:
-        - ref: samples:tools/memory-search.tool.yaml   # memory_search, memory_get, memory_store
+  memory:
+    facts:                                          # a name you choose
+      context: true                                 # matching facts go into the prompt
+      tools: {search: memory_search, store: memory_store}   # and the model can search and write
 ```
 
-The `memory-search` sample tool (`memory-search`, `memory_store`) is what stores and recalls facts.
-It opens a `SemanticMemoryPlugin` on a SQLite file, so memory survives across runs of the same agent:
+With nothing else, `facts` is a SQLite file per agent, so memory survives across runs of the same agent:
 
 ```text
-$XDG_DATA_HOME/mas/memory/semantic/<agent_id>.sqlite    # default: ~/.local/share/mas/memory/semantic/qa-agent.sqlite
+$XDG_DATA_HOME/mas/memory/semantic/<agent_id>.<memory name>.sqlite    # default: ~/.local/share/mas/memory/semantic/qa-agent.facts.sqlite
 ```
 
 Run 1 below leaves a fact in that file, and a later run of `qa-agent` can recall it. Delete the file to start clean.
-`db_path` is a constructor argument of `SemanticMemoryPlugin` (it accepts `{agent_id}`). No overlay sets it today, and there is no `semantic-persistent` mode.
-Plain `memory: semantic` is accepted by the schema but not read by the harness ([agent.md](../../manifests/agent.md#memoryconfig)).
+To put it somewhere else, the Flavour says so, not the agent: `bind.memory.facts: sqlite:///tmp/{agent_id}.db`.
+See [Memory](../../design/memory.md) for the other addresses and for writing a backend.
 
 Check the full stack before running it. `validate` prints one `OK` line per overlay and one for the agent:
 
@@ -312,13 +311,13 @@ Any `--flavour` other than `local`, `prod`, `prod-hardened`, or a file path exit
 For quick experiments, add capabilities from flags instead of YAML. This matches the tools, skills, and memory overlays of Steps 2 to 4:
 
 ```bash
-mas-ctl chat agent.yaml -i --tool web-search --tool calc --skill answer-formatting --memory semantic
+mas-ctl chat agent.yaml -i --tool web-search --tool calc --skill answer-formatting --memory facts
 ```
 
 | Flag | Effect |
 |------|--------|
 | `--tool NAME` / `--skill NAME` | Add a tool or skill by its manifest name (repeatable) |
-| `--memory NAME` | Enable a memory backend (`semantic`) |
+| `--memory NAME` | Add a memory named `NAME` (in the prompt, with search and store tools) |
 | `--set KEY=VALUE` | Set a `spec.context` key (repeatable) |
 
 The CLI applies these flags after all `--overlay` files.
@@ -330,7 +329,7 @@ The CLI applies these flags after all `--overlay` files.
 | 1 | `agent.yaml` alone | `context.intent` + `context.role` |
 | 2 | `+ overlays/tools.yaml` | `web-search`, `calc` |
 | 3 | `+ overlays/skills.yaml` | `answer-formatting` |
-| 4 | `+ overlays/memory.yaml` | Memory plugin, context injection, `memory-search` tool |
+| 4 | `+ overlays/memory.yaml` | `spec.memory.facts`: in the prompt, with `memory_search` and `memory_store` tools |
 
 `agent-final.yaml` is a hand-trimmed, commented snapshot of that merge. To generate the real merge, use
 [`mas-ctl compile`](../../cli/compile.md):

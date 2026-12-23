@@ -485,6 +485,7 @@ practical examples.
 | `IdentityPlugin`             | `mas.library.standard.plugins.system_tools.identity`            | `library-standard` |
 | `InboxPlugin`                | `mas.library.standard.plugins.system_tools.inbox`               | `library-standard` |
 | `InformUserPlugin`           | `mas.library.standard.plugins.system_tools.inform_user`         | `library-standard` |
+| `MemorySystemPlugin`         | `mas.library.standard.plugins.system_tools.memory`              | `library-standard` |
 | `PauseSessionPlugin`         | `mas.library.standard.plugins.system_tools.control`             | `library-standard` |
 | `RequestHumanInputPlugin`    | `mas.library.standard.plugins.system_tools.request_human_input` | `library-standard` |
 | `RunSkillScriptSystemPlugin` | `mas.library.skills.plugins.system_tools`                       | `library-skills`   |
@@ -664,6 +665,7 @@ practical examples.
 | `MCPToolProvider`                       | tool_provider        | `library-ioa`       |
 | `MCPTransportClassifier`                | transport_classifier | `library-ioa`       |
 | `MemoryObjectStore`                     | object_store         | `library-standard`  |
+| `MemorySystemPlugin`                    | system_plugin        | `library-standard`  |
 | `MistralLLMProvider`                    | llm_provider         | `library-standard`  |
 | `MistralLLMProvider`                    | layer                | `library-standard`  |
 | `ModelCatalog`                          | model_catalog        | `library-standard`  |

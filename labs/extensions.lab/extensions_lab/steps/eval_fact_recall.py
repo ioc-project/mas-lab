@@ -136,9 +136,8 @@ def _load_events(run_dir: Path) -> list[dict]:
 def _extract_retrieved_keys(events: list[dict]) -> list[str]:
     """Return all doc_id/key values returned by memory_search tool calls.
 
-    Handles two result shapes produced by MemorySearchTool:
-      - ``results`` list (ToolContract path): each item has ``key`` field
-      - ``items`` list (MemoryContract/read_memory path): each item has ``key`` field
+    The ``memory`` system plugin answers ``{query, count, items: [{key, content, metadata}]}``. A ``results`` list
+    (the shape of the removed sample tool) is still read, so older traces score.
 
     The trace event is wrapped by the runtime inline executor:
       {result: {status, result_mode, execution_mode, result: <actual payload>}}
@@ -155,8 +154,6 @@ def _extract_retrieved_keys(events: list[dict]) -> list[str]:
             result = result["result"]
         if not isinstance(result, dict):
             continue
-        # MemorySearchTool returns {results: [{text, source, score, key}, ...]}
-        # read_memory / MemoryContract returns {items: [{key, content, metadata}, ...]}
         entries = result.get("results") or result.get("items") or []
         for item in entries:
             if not isinstance(item, dict):
@@ -183,8 +180,8 @@ def _is_letta_run(events: list[dict]) -> bool:
 
     Requires both:
     1. No tool_call_end(memory_search) event.
-    2. At least one context_part_contributed event contains '<memory_blocks>'
-       — the exact XML injected by LettaCoreMemoryWrapper.collect_context().
+    2. At least one context_part_contributed event contains 'Traveler profile (core memory blocks)'
+       — the section title the Letta memory entry gives its blocks.
 
     This avoids false-positives on baseline/no-tool runs that have generic
     context events without Letta block content.
@@ -196,7 +193,7 @@ def _is_letta_run(events: list[dict]) -> bool:
         return False
     return any(
         ev.get("kind") == "context_part_contributed"
-        and "<memory_blocks>" in (ev.get("content") or ev.get("text") or "")
+        and "Traveler profile (core memory blocks)" in (ev.get("content") or ev.get("text") or "")
         for ev in events
     )
 
@@ -286,7 +283,7 @@ class EvalFactRecallStep(PipelineStep):
             # Determine retrieved keys based on memory architecture:
             # - Letta (ContextContract): passive injection → all seeded facts are
             #   always in context; detect by scenario name or absence of
-            #   tool_call_end(memory_search) + presence of <memory_blocks> content.
+            #   tool_call_end(memory_search) + presence of the Letta section title.
             # - Vector (ToolContract): sparse retrieval → read from tool spans
             if scenario in letta_scenarios or _is_letta_run(events):
                 retrieved = list(all_seeded_keys)

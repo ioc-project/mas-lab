@@ -44,14 +44,21 @@ def test_params_patch_validates(tmp_path: Path):
     assert result.ok, result.issues
 
 
-def test_memory_object_form_now_validates_not_just_string_shorthand(tmp_path: Path):
-    """memory's overlay-patch shape used to be string-only; $ref-ing straight
-    into the base schema's full oneOf widens it to accept the object form
-    too -- a deliberate, backward-compatible widening."""
-    result = validate_file(_write(tmp_path, {"memory": {"enabled": True}}), kind="overlay")
-    assert result.ok, result.issues
-    result_string = validate_file(_write(tmp_path, {"memory": "semantic"}), kind="overlay")
-    assert result_string.ok, result_string.issues
+def test_memory_is_a_map_of_named_memories(tmp_path: Path):
+    """spec.memory is a map name -> {context, tools, lifetime}; the old string, list and types forms are gone."""
+    ok = validate_file(
+        _write(tmp_path, {"memory": {"facts": {"context": {"top_k": 5}, "tools": {"search": "recall"}}}}),
+        kind="overlay",
+    )
+    assert ok.ok, ok.issues
+    for old in (
+        "semantic",
+        ["semantic"],
+        {"types": []},
+        {"facts": {"types": []}},
+        {"facts": {"context": {"top_k": 0}}},
+    ):
+        assert not validate_file(_write(tmp_path, {"memory": old}), kind="overlay").ok, old
 
 
 def test_context_policy_is_rejected_as_dead_field(tmp_path: Path):

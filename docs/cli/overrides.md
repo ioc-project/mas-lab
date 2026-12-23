@@ -364,7 +364,7 @@ These flags still work:
 | --- | --- |
 | `--tool NAME` | Add `NAME` to `.agent.spec.tools`. |
 | `--skill NAME` | Add `NAME` to `.agent.spec.skills`. |
-| `--memory ID` | Replace `.agent.spec.memory`. |
+| `--memory NAME` | Replace `.agent.spec.memory` with one memory `NAME` that is in the prompt and has `NAME_search` and `NAME_store` tools. Where it lives is `bind.memory.NAME` (default `sqlite:`). |
 | `--set KEY=VALUE` | Set an agent context value. |
 | `--connect NAME=URI` | Shortcut for Application and ToolServerRegistry `usage: connect` rows on the merged infra document. `--bind` is the hidden old name and prints a warning. |
 | `--max-tokens N` | Alias of `--override '.agent.spec.models[*].max_tokens=N'`. Placed before explicit `--override` values (`chat`, `tui`). |

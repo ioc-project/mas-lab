@@ -20,8 +20,11 @@ spec:
       You have semantic memory that automatically extracts and remembers facts.
       Before answering, search your memory for relevant past interactions.
       When the user tells you something, it will be automatically remembered.
-      You can also explicitly search memory using the memory-search tool.
+      You can also explicitly search memory using the memory_search tool.
 
-  memory: semantic
+  memory:
+    facts:
+      context: true
+      tools: {search: memory_search, store: memory_store}
   context_manager:
     type: stack

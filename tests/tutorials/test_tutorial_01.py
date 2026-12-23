@@ -427,23 +427,22 @@ class TestBuiltinTools:
 
 
 class TestPersistentMemory:
-    """The memory-search sample tool persists to a SQLite file under the data root."""
+    """The tutorial memory is a sqlite file per agent under the data root."""
 
-    def test_store_survives_a_new_tool_instance(self, tmp_path, monkeypatch):
-        import sys
-        from types import SimpleNamespace
+    def test_store_survives_a_new_host(self, tmp_path, monkeypatch):
+        from mas.library.standard.lib.memory.entries import parse_memory
+        from mas.library.standard.lib.memory.host import MemoryHost
 
         monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
-        monkeypatch.syspath_prepend(str(T01.parents[2] / "library-samples" / "tools"))
-        sys.modules.pop("memory_search", None)
-        from memory_search import MemorySearchTool
-
-        ctx = SimpleNamespace(agent_id="qa-agent")
-        MemorySearchTool().on_execute_tool("memory_store", {"content": "User prefers Apple the fruit"}, ctx=ctx)
-        db = tmp_path / "mas" / "memory" / "semantic" / "qa-agent.sqlite"
-        assert db.is_file()
-        found = MemorySearchTool().on_execute_tool("memory-search", {"query": "Apple"}, ctx=ctx)
-        assert "Apple the fruit" in found["text"]
+        mem = load_yaml(T01 / "overlays" / "memory.yaml")["spec"]["patch"]["memory"]
+        spec = {"memory": {n: {**e, "binding": {"url": "sqlite:"}} for n, e in mem.items()}}
+        first = MemoryHost(parse_memory(spec, "qa-agent"))
+        first.write("facts", {"content": "User prefers Apple the fruit"})
+        first.close()
+        assert (tmp_path / "mas" / "memory" / "semantic" / "qa-agent.facts.sqlite").is_file()
+        second = MemoryHost(parse_memory(spec, "qa-agent"))
+        assert "Apple the fruit" in str(second.read("facts", {"search": "Apple"}))
+        second.close()
 
     def test_db_path_is_a_plugin_parameter(self, tmp_path):
         import inspect

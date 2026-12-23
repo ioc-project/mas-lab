@@ -28,13 +28,13 @@ def test_build_cli_overlay_bad_set_raises() -> None:
 
 
 def test_build_cli_overlay_is_canonical_overlay() -> None:
-    ov = build_cli_overlay(skills=("answer-formatting",), memory="semantic", set_values=("k=v",))
+    ov = build_cli_overlay(skills=("answer-formatting",), memory="facts", set_values=("k=v",))
     assert ov["apiVersion"] == "mas/v1"
     assert ov["kind"] == "Overlay"
     patch = ov["spec"]["patch"]
     assert ov["spec"]["target"]["kind"] == "Agent"
     assert patch["skills"] == {"$op": {"add": ["answer-formatting"]}}
-    assert patch["memory"] == "semantic"
+    assert patch["memory"]["facts"]["context"] is True
     assert patch["context"] == {"k": "v"}
     # accepted by normalize_overlay (the check that previously rejected it)
     assert normalize_overlay(ov) is not None
@@ -47,9 +47,9 @@ def test_cli_overlay_merges_into_agent_manifest() -> None:
         "metadata": {"name": "qa"},
         "spec": {"context": {"intent": "x"}},
     }
-    ov = build_cli_overlay(memory="semantic", set_values=("tone=terse",))
+    ov = build_cli_overlay(memory="facts", set_values=("tone=terse",))
     merged = merge_overlay(base, ov)
-    assert merged["spec"]["memory"] == "semantic"
+    assert merged["spec"]["memory"]["facts"]["context"] is True
     assert merged["spec"]["context"]["tone"] == "terse"
     assert merged["spec"]["context"]["intent"] == "x"  # preserved
 
@@ -63,21 +63,21 @@ def test_general_override_has_priority_over_legacy_inline_flags() -> None:
     }
     data, _ = load_merged_agent_manifest(
         base,
-        memory="semantic",
+        memory="facts",
         set_values=("tone=terse",),
         overrides=("agent:spec.context.tone=direct",),
         validate=False,
     )
 
-    assert data["spec"]["memory"] == "semantic"
+    assert data["spec"]["memory"]["facts"]["tools"]["search"] == "facts_search"
     assert data["spec"]["context"]["tone"] == "direct"
 
 
 def test_no_manifest_cli_only_builds_agent(tmp_path) -> None:
     # `mas-ctl chat --skill ... --memory ...` with no YAML manifest yields a
     # real kind: Agent, not a bare Overlay document.
-    data, plugin = load_merged_agent_manifest(None, skills=("answer-formatting",), memory="semantic", validate=False)
+    data, plugin = load_merged_agent_manifest(None, skills=("answer-formatting",), memory="facts", validate=False)
     assert data["kind"] == "Agent"
-    assert data["spec"]["memory"] == "semantic"
+    assert data["spec"]["memory"]["facts"]["tools"]["search"] == "facts_search"
     assert data["spec"]["skills"] == ["answer-formatting"]
     assert plugin == "react@v1"

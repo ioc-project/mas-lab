@@ -9,7 +9,7 @@ from mas.ctl.adapters.checkpoint import (
     JsonCheckpointStore,
 )
 from mas.ctl.adapters.hitl_terminal import HitlTerminal, ScriptedHitlTerminal
-from mas.ctl.adapters.memory_seed import MemorySeed, MemorySeedLoader, apply_memory_seeds
+from mas.ctl.adapters.memory_seed import MemorySeed, MemorySeedLoader, seed_memories
 
 __all__ = [
     "CheckpointStore",
@@ -20,5 +20,5 @@ __all__ = [
     "MemorySeed",
     "MemorySeedLoader",
     "ScriptedHitlTerminal",
-    "apply_memory_seeds",
+    "seed_memories",
 ]

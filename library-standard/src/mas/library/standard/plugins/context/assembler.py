@@ -116,6 +116,7 @@ from mas.runtime.contracts.context_contract import (
     SYSTEM_PLACEMENTS_ORDER,
     ContextPart,
     ContextPlacement,
+    ContextRequest,
 )
 from mas.runtime.contracts.context_manager_contract import ContextManagerContract
 
@@ -236,7 +237,9 @@ def inject_context_plugins(
     if not collection:
         return
 
-    raw_parts = collection.collect_results("collect_context")
+    raw_parts = collection.collect_results(
+        "collect_context", request=ContextRequest(query=str(ctx.last_user_text or ""))
+    )
     if not raw_parts:
         return
 
@@ -627,7 +630,10 @@ class ContextAssemblerPlugin(BasePlugin):
             return hook_data
 
         # Collect all parts from ContextContract plugins
-        raw = registry.collect_results("collect_context")
+        from mas.runtime.contracts.content_types import text_of
+
+        last_user = next((text_of(m.get("content", "")) for m in reversed(messages) if m.get("role") == "user"), "")
+        raw = registry.collect_results("collect_context", request=ContextRequest(query=last_user))
         if raw and isinstance(raw[0], ContextPart):
             all_parts_raw = list(raw)
         else:

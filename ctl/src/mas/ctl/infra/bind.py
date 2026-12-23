@@ -451,6 +451,53 @@ def _sandbox_row(raw: Any, sandboxes: dict[str, dict[str, Any]], where: str) -> 
     return raw
 
 
+def _memory_rows(raw: Any, memories: dict[str, dict[str, Any]], where: str) -> dict[str, dict[str, Any]]:
+    """The memory rows of a Flavour ``bind.memory`` (or ``bind.agents.<id>.memory``): name -> ``{url, secret, params}``.
+
+    A row is an address (``sqlite:``, ``acme://host/spaces/ID``), an object with a ``url``, a ``secret`` (a
+    SecretRef, never a value) and the backend's own settings, or ``{row: NAME}`` naming a ``Memory`` infra row that
+    several Flavours share. The address carries no credential.
+    """
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise BindError(f"Flavour {where} maps a memory name to an address or a row, got {raw!r}")
+    from mas.ctl.infra.memory_rows import parse_memory_row
+
+    out: dict[str, dict[str, Any]] = {}
+    for name, row in raw.items():
+        field = f"Flavour {where}.{name}"
+        if isinstance(row, dict) and "row" in row:
+            extra = sorted(set(row) - {"row"})
+            if extra:
+                raise BindError(f"{field} names a Memory row, so it has no other setting (got {extra[0]!r})")
+            if row["row"] not in memories:
+                raise BindError(f"{field} names {row['row']!r}, which is no Memory infra row")
+            out[str(name)] = dict(memories[row["row"]])
+            continue
+        try:
+            out[str(name)] = parse_memory_row(row, field)
+        except ValueError as exc:
+            raise BindError(str(exc)) from None
+    return out
+
+
+def memory_bindings(
+    resolved: ResolvedInfra, bind_map: Mapping[str, Any], agent_ids: Sequence[str]
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Agent -> memory name -> row, from ``bind.memory`` and ``bind.agents.<id>.memory`` (the agent's rows win)."""
+    memories = dict(resolved.memories or {})
+    bind_agents = bind_map.get("agents") or {}
+    default = _memory_rows(bind_map.get("memory"), memories, "bind.memory")
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for agent_id in agent_ids:
+        own = bind_agents.get(agent_id) if isinstance(bind_agents.get(agent_id), dict) else {}
+        rows = {**default, **_memory_rows(own.get("memory"), memories, f"bind.agents.{agent_id}.memory")}
+        if rows:
+            out[agent_id] = rows
+    return out
+
+
 def bind_flavour(
     resolved: ResolvedInfra,
     flavour_spec: dict[str, Any] | None,
@@ -571,6 +618,7 @@ def bind_flavour(
         own = _sandbox_row(raw_entry.get("sandbox"), sandboxes, f"bind.agents.{agent_id}.sandbox")
         if own or default_sandbox:
             agent_sandbox[agent_id] = own or default_sandbox
+    agent_memory = memory_bindings(resolved, bind_map, known)
     endpoints = dict(resolved.applications or {})
     agent_harness: dict[str, str] = {}
     for agent_id in known:
@@ -584,6 +632,7 @@ def bind_flavour(
                 )
             agent_harness[agent_id] = name
     updates: dict[str, Any] = {
+        "agent_memory": agent_memory,
         "agent_sandbox": agent_sandbox,
         "agent_harness": agent_harness,
         "applications": rows,

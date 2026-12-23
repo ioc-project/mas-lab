@@ -1,0 +1,25 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: flavour/v1
+kind: Flavour
+metadata:
+  name: letta-memory
+  description: Binds the letta memory of with-letta-memory to Letta core memory blocks.
+spec:
+  bind:
+    memory:
+      letta:
+        url: letta:core
+        blocks:
+        - label: persona
+          value: I am a personalized travel planning assistant.
+          limit: 8000
+        - label: human
+          value: |
+            Traveler profile — Alex:
+            - Interests: cultural activities and art museums
+            - Daily budget: $200
+            - Home city: Celestia; prefers morning departures before 9 am
+            - Past trips: Visited Verdantia — enjoyed the Living Library;
+              found Emerald Canyon Bridge too steep and would skip next time.
+          limit: 8000

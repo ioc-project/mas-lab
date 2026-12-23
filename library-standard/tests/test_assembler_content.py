@@ -75,7 +75,9 @@ def test_context_plugin_parts_are_injected_in_placement_order():
         ContextPart(content="body", placement=ContextPlacement.SYSTEM_BODY, priority=1),
         ContextPart(content="head", placement=ContextPlacement.SYSTEM_HEADER, priority=1),
     ]
-    ctx = SimpleNamespace(plugin_collection=SimpleNamespace(collect_results=lambda name: parts))
+    ctx = SimpleNamespace(
+        last_user_text="", plugin_collection=SimpleNamespace(collect_results=lambda name, **kw: parts)
+    )
     out: list[str] = []
     inject_context_plugins(ctx, out)
     assert out == ["head", "body"]

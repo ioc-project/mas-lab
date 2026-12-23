@@ -36,6 +36,16 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+def _accepted(handler: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """The keyword arguments ``handler`` can take: an old ``on_collect_context(self)`` is called without them."""
+    import inspect
+
+    params = inspect.signature(handler).parameters
+    if any(p.kind is p.VAR_KEYWORD for p in params.values()):
+        return kwargs
+    return {k: v for k, v in kwargs.items() if k in params}
+
+
 class PluginCollection:
     """Ordered collection of plugin instances with hook dispatch.
 
@@ -63,7 +73,7 @@ class PluginCollection:
     # Hook dispatch — interface expected by ContextAssemblerPlugin
     # ------------------------------------------------------------------
 
-    def collect_results(self, hook_name: str) -> list[Any]:
+    def collect_results(self, hook_name: str, **kwargs: Any) -> list[Any]:
         """Call ``on_{hook_name}()`` on every registered plugin; flatten results.
 
         The method signature ``on_collect_context() -> List[ContextPart]`` is
@@ -78,7 +88,7 @@ class PluginCollection:
             if not callable(handler):
                 continue
             try:
-                result = handler()
+                result = handler(**_accepted(handler, kwargs))
             except Exception as exc:
                 logger.warning(
                     "PluginCollection.collect_results(%r): plugin %r raised: %s",

@@ -100,7 +100,7 @@ def test_the_pre_call_hook_emits_what_the_part_budget_evicted() -> None:
     plugin.agent = SimpleNamespace(recorder=SimpleNamespace(emit=sent.append))
     plugin.agent_id = "a1"
     plugin.registry = SimpleNamespace(
-        collect_results=lambda _hook: [[_part("a", 80), _part("b", 80)]], execute_hooks=lambda *_a, **_k: None
+        collect_results=lambda _hook, **_kw: [[_part("a", 80), _part("b", 80)]], execute_hooks=lambda *_a, **_k: None
     )
     plugin._always_reassemble = True
     messages = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]

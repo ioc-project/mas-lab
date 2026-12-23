@@ -434,10 +434,9 @@ properties:
       memory_seed:
         type: array
         description: >
-          Documents to pre-index into the memory backend at startup.
-          Useful for demos and tests that need pre-populated memory
-          without a persistent store.  Each entry is indexed via
-          index_document(source, content, metadata?).
+          Facts written into a memory before the first turn, the way a tool fixture sets up a tool: a run starts
+          from a known state whatever the backend. Each entry goes into the memory named by ``into`` (the agent's
+          only memory when it has one). A seed is not a memory: it is data a memory is filled with.
         x-merge:
           strategy: list_ops
           identity: value
@@ -446,290 +445,68 @@ properties:
 
       memory:
         description: >
-          Memory configuration for this agent.  Three forms:
-          - String shorthand: "semantic" — resolved to plugin bundle.
-          - Array shorthand: ["semantic", "episodic"] — multiple bundles.
-          - Full object: memory.types, memory.compaction, etc.
-          When absent, the active flavour decides defaults.
+          The agent's memories, by name. Each is a store the agent reads in its prompt (``context``), searches and
+          writes through tools (``tools``), or both. Where a memory lives (a sqlite file, a server) is not here: the
+          Flavour names it under ``bind.memory`` (``sqlite:`` when it says nothing). See docs/design/memory.md.
         x-merge:
           strategy: replace
-        oneOf:
-          - type: string
-            description: >
-              Shorthand: a single memory type name, e.g. "semantic".
-              Resolved to the corresponding plugin bundle by the builder.
-          - type: array
-            description: >
-              List of memory type names, e.g. ["semantic", "episodic"].
-            items:
-              type: string
-          - type: object
-            description: >
-              Full memory configuration object.
-            additionalProperties: false
-            properties:
-              enabled:
-                type: boolean
-                description: Set false to skip the configured memory backends.
-                default: true
-              seed_in_context:
-                type: boolean
-                default: true
-                description: Include agent seeds in the prompt. Set false for tool-only retrieval of those seeds.
-
-              types:
-                type: array
-                description: >
-                  Ordered list of memory layers. The seed loader and sample memory tools
-                  select the first semantic layer and default to the agent’s SQLite store.
-                default: []
-                items:
-                  type: object
-                  required: [name]
+        type: object
+        additionalProperties:
+          type: object
+          additionalProperties: false
+          properties:
+            context:
+              description: >
+                Put what this memory holds for the user's message into the prompt, every turn. ``true`` takes the
+                defaults.
+              oneOf:
+                - type: boolean
+                - type: object
                   additionalProperties: false
                   properties:
-                    name:
+                    top_k:
+                      type: integer
+                      minimum: 1
+                      maximum: 50
+                      default: 3
+                      description: How many items to put in the prompt.
+                    section:
                       type: string
-                      description: >
-                        Memory layer name: session | episodic | semantic | working | procedural.
-                    backend:
-                      type: string
-                      description: >
-                        Backend implementation: in-memory | file | sqlite-vec | redis | remote_tool, or an installed memory plugin.
-                      default: "in-memory"
-                    params:
-                      $ref: "./fragments/memory-backend-params.schema.yaml"
-                      default: {}
-
-              # NOTE: compaction lived here (spec.memory.compaction) but was
-              # never wired to any code -- zero consumers anywhere in the
-              # repo. Removed; conversation compaction is now
-              # spec.working_memory.compaction (below), backed by the real,
-              # tested context_manager/CMFactory machinery. See
-              # docs/design/working-memory-compaction.md.
-
-              persistence:
-                type: object
-                description: >
-                  Session transcript persistence.  Controls where and how conversation
-                  history is saved between runs.
-                additionalProperties: false
-                properties:
-                  backend:
-                    type: string
-                    description: "Persistence backend: none | file | sqlite | redis."
-                    default: "none"
-                  path:
-                    type: string
-                    description: >
-                      Base directory for file-based persistence.  Supports {agent_id}
-                      and {session_id} placeholders.  Default when unset:
-                      $XDG_DATA_HOME/mas/agents/{agent_id}/sessions/
-                      (see docs/user-config.md).
-                    default: ""
-                  auto_save:
-                    type: boolean
-                    description: "Automatically persist after each turn."
-                    default: true
-                  auto_load:
-                    type: boolean
-                    description: "Automatically load session on bootstrap."
-                    default: true
-
-              search:
-                type: object
-                description: >
-                  Semantic memory search configuration.  Controls vector retrieval
-                  from the semantic memory layer.
-                additionalProperties: false
-                properties:
-                  enabled:
-                    type: boolean
-                    description: "Enable semantic search injection into context."
-                    default: false
-                  max_results:
-                    type: integer
-                    description: "Maximum retrieved chunks per query."
-                    default: 6
-                  min_score:
-                    type: number
-                    description: "Minimum similarity score threshold."
-                    default: 0.35
-                  chunking:
-                    type: object
-                    additionalProperties: false
-                    properties:
-                      tokens:
-                        type: integer
-                        description: "Chunk size in tokens for indexing."
-                        default: 400
-                      overlap:
-                        type: integer
-                        description: "Overlap tokens between chunks."
-                        default: 80
-                  hybrid:
-                    type: object
-                    description: "Hybrid search (vector + full-text) configuration."
-                    additionalProperties: false
-                    properties:
-                      enabled:
-                        type: boolean
-                        default: true
-                      vector_weight:
-                        type: number
-                        default: 0.7
-                      text_weight:
-                        type: number
-                        default: 0.3
-                      mmr_enabled:
-                        type: boolean
-                        description: "Max Marginal Relevance re-ranking."
-                        default: false
-                      mmr_lambda:
-                        type: number
-                        default: 0.7
-                      temporal_decay_enabled:
-                        type: boolean
-                        default: false
-                      temporal_decay_half_life_days:
-                        type: integer
-                        default: 30
-                  cache:
-                    type: object
-                    additionalProperties: false
-                    properties:
-                      enabled:
-                        type: boolean
-                        default: true
-                      max_entries:
-                        type: integer
-                        default: 128
-
-              citations:
-                type: object
-                description: >
-                  Citation formatting for memory search results.
-                  Controls whether and how source references are included
-                  in search results injected into context.
-                additionalProperties: false
-                properties:
-                  mode:
-                    type: string
-                    enum: [auto, "on", "off"]
-                    description: >
-                      Citation mode: auto (include when useful), on (always include),
-                      off (strip source info).  Controls citation presentation for memory results.
-                    default: "auto"
-                  max_snippet_chars:
-                    type: integer
-                    description: "Maximum characters per search result snippet."
-                    default: 700
-
-              sync:
-                type: object
-                description: >
-                  File watching and re-indexing synchronization policy.
-                  Controls when workspace memory files (MEMORY.md, memory/*.md)
-                  are re-indexed into semantic memory.
-                additionalProperties: false
-                properties:
-                  on_session_start:
-                    type: boolean
-                    description: "Re-index when a session begins."
-                    default: true
-                  on_search:
-                    type: boolean
-                    description: "Re-index before search (ensures fresh results)."
-                    default: false
-                  interval_seconds:
-                    type: integer
-                    description: "Periodic re-index interval in seconds (0 = disabled)."
-                    default: 300
-                  delta_messages:
-                    type: integer
-                    description: "Re-index after this many new messages."
-                    default: 50
-                  delta_bytes:
-                    type: integer
-                    description: "Re-index after this many bytes of new content."
-                    default: 100000
-                  post_compaction_force:
-                    type: boolean
-                    description: "Force re-index after compaction."
-                    default: true
-                  file_watch:
-                    type: object
-                    description: "File change detection settings."
-                    additionalProperties: false
-                    properties:
-                      enabled:
-                        type: boolean
-                        default: true
-                      patterns:
-                        type: array
-                        description: "Glob patterns to watch for changes."
-                        items:
-                          type: string
-                        default: ["MEMORY.md", "memory/*.md"]
-                      debounce_ms:
-                        type: integer
-                        description: "Debounce interval for file change detection."
-                        default: 1500
-
-              overflow_retry:
-                type: object
-                description: >
-                  Compaction retry on context overflow.  When an LLM call fails
-                  because the context exceeds the window, automatically compact
-                  and retry when context exceeds the model window.
-                additionalProperties: false
-                properties:
-                  enabled:
-                    type: boolean
-                    description: "Enable overflow detection and automatic retry."
-                    default: false
-                  max_retries:
-                    type: integer
-                    description: "Maximum compaction+retry attempts."
-                    default: 2
-                  aggregate_timeout_seconds:
-                    type: number
-                    description: "Maximum total time for all retries."
-                    default: 60.0
-                  budget_reduction_factor:
-                    type: number
-                    description: "Multiply budget by this factor on each retry."
-                    default: 0.7
-
-              qmd:
-                type: object
-                description: >
-                  QMD (Qualitative Memory Database) backend configuration.
-                  Alternative search via external qmd binary.
-                additionalProperties: false
-                properties:
-                  enabled:
-                    type: boolean
-                    description: "Enable QMD as a retriever backend."
-                    default: false
-                  binary_path:
-                    type: string
-                    description: "Path to qmd binary (auto-detected if empty)."
-                    default: ""
-                  index_path:
-                    type: string
-                    description: "Path to QMD index directory."
-                    default: ""
-                  search_mode:
-                    type: string
-                    description: "QMD search mode."
-                    default: "search"
-                  max_snippet_chars:
-                    type: integer
-                    default: 700
-                  timeout_seconds:
-                    type: number
-                    default: 4.0
+                      description: Title of the prompt section. Default is "Relevant memories (NAME)", NAME being the memory's name.
+            tools:
+              type: object
+              description: >
+                Let the model use this memory. Each key turns a tool on and gives its name, so two memories do not
+                collide and a tool name can match a prompt.
+              additionalProperties: false
+              properties:
+                search:
+                  type: string
+                  minLength: 1
+                  description: Name of the search tool.
+                store:
+                  type: string
+                  minLength: 1
+                  description: Name of the tool that writes a memory.
+            lifetime:
+              type: string
+              enum: [session, call]
+              default: session
+              description: >
+                ``session`` keeps one open store for the whole session. ``call`` opens and closes it for each
+                operation (for a backend that cannot hold a connection).
+            binding:
+              type: object
+              description: >
+                Where the memory lives. Written by compile from ``bind.memory``; do not write it by hand.
+              additionalProperties: false
+              properties:
+                url:
+                  type: string
+                secret:
+                  $ref: "./fragments/secret-ref.schema.yaml"
+                params:
+                  type: object
 
       working_memory:
         type: object
@@ -901,7 +678,7 @@ properties:
             - type: string
               description: >
                 Semantic tool name resolved by the active infra/local tool catalog.
-                E.g. web-search, calculator, memory-search. With a tool server attached, a name no local
+                E.g. web-search, calculator. With a tool server attached, a name no local
                 catalog knows (or a pattern with * or ?, e.g. records_search_*) names tools the server offers:
                 the agent gets only those. Listing no tools takes none from the server; "*" takes them all.
 

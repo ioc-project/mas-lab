@@ -137,6 +137,7 @@ def fill_agent_defaults(
 
     _fill_models(spec)
     _fill_model_limits(spec, resolved_infra)
+    _fill_memory(out, resolved_infra)
 
     from mas.library.standard.lib.context.compaction import apply_working_memory_compaction
     from mas.library.standard.lib.context.history_budget import fill_context_manager_defaults
@@ -173,6 +174,75 @@ def fill_agent_defaults(
     fill_system_plugins(out, skills_dir=dirs.skills_dir, auto_inject_scripts=dirs.skill_cfg.auto_inject_scripts)
 
     return out
+
+
+def _with_memory_bindings(infra: Any, flavour_spec: dict[str, Any] | None, agent_ids: list[str]) -> Any:
+    """``infra`` with the memory rows the Flavour binds, so a compiled spec shows where each memory lives.
+
+    The names an agent's own rows (``bind.agents.<id>.memory``) give are kept apart: ``_fill_memory`` checks them
+    against the memories the agent ends up with, overlay patches included."""
+    if infra is None or not flavour_spec:
+        return infra
+    from dataclasses import replace
+
+    from mas.ctl.infra.bind import memory_bindings
+
+    bind = flavour_spec.get("bind") or {}
+    own = {}
+    for aid in agent_ids:
+        rows = (
+            ((bind.get("agents") or {}).get(aid) or {}).get("memory") if isinstance(bind.get("agents"), dict) else None
+        )
+        if isinstance(rows, dict) and rows:
+            own[aid] = tuple(rows)
+    return replace(infra, agent_memory=memory_bindings(infra, bind, agent_ids), agent_memory_own=own)
+
+
+def _fill_memory(doc: dict[str, Any], infra: Any) -> None:
+    """Write, in each ``spec.memory`` entry, where that memory lives: the ``bind.memory`` row, else ``sqlite:``.
+
+    A hand-written ``binding`` is kept. The entries are validated here, so a bad one fails at compile time."""
+    spec = doc["spec"]
+    if not spec.get("memory"):
+        return
+    from mas.library.standard.lib.memory.entries import parse_memory
+    from mas.runtime.registry.memory_stores import DEFAULT_URL
+    from mas.runtime.secrets import SecretRef
+
+    agent_id = agent_id_from_manifest(doc)
+    rows = ((getattr(infra, "agent_memory", None) or {}).get(agent_id) or {}) if infra else {}
+    entries = spec["memory"]
+    declared = set(entries) if isinstance(entries, dict) else set()
+    for name in ((getattr(infra, "agent_memory_own", None) or {}).get(agent_id) or ()) if infra else ():
+        if name not in declared:
+            raise CompileError(
+                f"bind.agents.{agent_id}.memory.{name}: agent {agent_id!r} declares no memory {name!r} "
+                f"(it has: {', '.join(sorted(declared)) or 'none'})"
+            )
+    if isinstance(entries, dict):
+        for name, entry in entries.items():
+            if isinstance(entry, dict) and "binding" not in entry:
+                row = copy.deepcopy(rows.get(name) or {"url": DEFAULT_URL})
+                if isinstance(row.get("secret"), SecretRef):  # the compiled spec holds no objects
+                    row["secret"] = row["secret"].to_manifest()
+                entry["binding"] = row
+    try:
+        parsed = parse_memory(spec, agent_id)
+    except ValueError as exc:
+        raise CompileError(f"Agent {agent_id!r}: {exc}") from None
+    from mas.runtime.registry.memory_stores import memory_schemes, scheme_of
+
+    try:
+        served = memory_schemes()
+    except ValueError as exc:
+        raise CompileError(str(exc)) from None
+    for name, entry in parsed.items():
+        scheme = scheme_of(entry.binding.url)
+        if scheme not in served:
+            raise CompileError(
+                f"Agent {agent_id!r}: memory {name!r} is at {entry.binding.url!r}, and no installed plugin serves "
+                f"{scheme!r} (served: {', '.join(sorted(served)) or 'none'})"
+            )
 
 
 def _fill_model_limits(spec: dict[str, Any], infra: Any) -> None:
@@ -344,6 +414,7 @@ def compile_manifest(
         agent = merge_agent_overlays(doc, loaded, manifest.parent)
         if overrides:
             agent, _ = apply_overrides(agent, overrides, root="agent", validate=validate)
+        infra = _with_memory_bindings(infra, flavour_spec, [agent_id_from_manifest(agent)])
         if fill_defaults:
             agent = fill_agent_defaults(
                 agent, manifest_dir=manifest.parent, resolved_infra=infra, app_root=manifest.parent
@@ -381,6 +452,7 @@ def compile_manifest(
     members = member_sources(mas, infra, flavour_spec)
     agents, agent_ids, relpaths, agent_dirs = _load_mas_agents(mas, mas_dir=manifest.parent)
     index = index_mas(mas)
+    infra = _with_memory_bindings(infra, flavour_spec, list(agent_ids))
     for aid, adoc in list(agents.items()):
         agents[aid] = compile_agent(
             adoc,

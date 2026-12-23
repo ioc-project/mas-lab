@@ -187,251 +187,64 @@ export interface AgentManifest {
       memory?: string[];
     };
     /**
-     * Documents to pre-index into the memory backend at startup. Useful for demos and tests that need pre-populated memory without a persistent store.  Each entry is indexed via index_document(source, content, metadata?).
+     * Facts written into a memory before the first turn, the way a tool fixture sets up a tool: a run starts from a known state whatever the backend. Each entry goes into the memory named by ``into`` (the agent's only memory when it has one). A seed is not a memory: it is data a memory is filled with.
      *
      */
     memory_seed?: MemorySeedEntry[];
     /**
-     * Memory configuration for this agent.  Three forms: - String shorthand: "semantic" — resolved to plugin bundle. - Array shorthand: ["semantic", "episodic"] — multiple bundles. - Full object: memory.types, memory.compaction, etc. When absent, the active flavour decides defaults.
+     * The agent's memories, by name. Each is a store the agent reads in its prompt (``context``), searches and writes through tools (``tools``), or both. Where a memory lives (a sqlite file, a server) is not here: the Flavour names it under ``bind.memory`` (``sqlite:`` when it says nothing). See docs/design/memory.md.
      *
      */
-    memory?:
-      | string
-      | string[]
-      | {
-          /**
-           * Master switch.  false = no memory plugins loaded.
-           */
-          enabled?: boolean;
-          /**
-           * Ordered list of memory layers to activate.  The runtime instantiates one MemoryProviderPlugin per entry.  When absent, the flavour decides which layers to activate.
-           *
-           */
-          types?: {
-            /**
-             * Memory layer name: session | episodic | semantic | working | procedural.
-             *
-             */
-            name: string;
-            /**
-             * Backend implementation: in-memory | file | sqlite-vec | redis | remote_tool.
-             *
-             */
-            backend?: string;
-            params?: MemoryBackendParams;
-          }[];
-          /**
-           * Conversation compaction configuration.  Controls how old turns are summarized to stay within the context window.  Maps to the ConversationStrategy used by ContextAssemblerPlugin.
-           *
-           */
-          compaction?: {
-            /**
-             * Compaction strategy name: keep_recent | summarize | chunked_summarize. chunked_summarize is the OpenClaw-equivalent multi-part strategy.
-             *
-             */
-            strategy?: string;
-            /**
-             * Minimum tokens reserved for the LLM reply.
-             */
-            reserve_tokens?: number;
-            /**
-             * Fraction of recent messages to preserve verbatim (0.0–1.0).
-             */
-            keep_recent_ratio?: number;
-            /**
-             * Minimum fraction per compaction chunk.
-             */
-            min_chunk_ratio?: number;
-            /**
-             * Buffer multiplier for token estimation error.
-             */
-            safety_margin?: number;
-            /**
-             * Preserve opaque identifiers (UUIDs, hashes, URLs, file names) during summarization.  Matches OpenClaw compaction.ts behavior.
-             *
-             */
-            identifier_preservation?: boolean;
-            /**
-             * Custom instructions prepended to the summarization prompt.
-             */
-            summarize_instructions?: string;
-          };
-          /**
-           * Session transcript persistence.  Controls where and how conversation history is saved between runs.
-           *
-           */
-          persistence?: {
-            /**
-             * Persistence backend: none | file | sqlite | redis.
-             */
-            backend?: string;
-            /**
-             * Base directory for file-based persistence.  Supports {agent_id} and {session_id} placeholders.  Default when unset: $XDG_DATA_HOME/mas/agents/{agent_id}/sessions/ (see docs/user-config.md).
-             *
-             */
-            path?: string;
-            /**
-             * Automatically persist after each turn.
-             */
-            auto_save?: boolean;
-            /**
-             * Automatically load session on bootstrap.
-             */
-            auto_load?: boolean;
-          };
-          /**
-           * Semantic memory search configuration.  Controls vector retrieval from the semantic memory layer.
-           *
-           */
-          search?: {
-            /**
-             * Enable semantic search injection into context.
-             */
-            enabled?: boolean;
-            /**
-             * Maximum retrieved chunks per query.
-             */
-            max_results?: number;
-            /**
-             * Minimum similarity score threshold.
-             */
-            min_score?: number;
-            chunking?: {
+    memory?: {
+      [k: string]: {
+        /**
+         * Put what this memory holds for the user's message into the prompt, every turn. ``true`` takes the defaults.
+         *
+         */
+        context?:
+          | boolean
+          | {
               /**
-               * Chunk size in tokens for indexing.
+               * How many items to put in the prompt.
                */
-              tokens?: number;
+              top_k?: number;
               /**
-               * Overlap tokens between chunks.
+               * Title of the prompt section. Default is "Relevant memories (NAME)", NAME being the memory's name.
                */
-              overlap?: number;
+              section?: string;
             };
-            /**
-             * Hybrid search (vector + full-text) configuration.
-             */
-            hybrid?: {
-              enabled?: boolean;
-              vector_weight?: number;
-              text_weight?: number;
-              /**
-               * Max Marginal Relevance re-ranking.
-               */
-              mmr_enabled?: boolean;
-              mmr_lambda?: number;
-              temporal_decay_enabled?: boolean;
-              temporal_decay_half_life_days?: number;
-            };
-            cache?: {
-              enabled?: boolean;
-              max_entries?: number;
-            };
-          };
+        /**
+         * Let the model use this memory. Each key turns a tool on and gives its name, so two memories do not collide and a tool name can match a prompt.
+         *
+         */
+        tools?: {
           /**
-           * Citation formatting for memory search results. Controls whether and how source references are included in search results injected into context.
-           *
+           * Name of the search tool.
            */
-          citations?: {
-            /**
-             * Citation mode: auto (include when useful), on (always include), off (strip source info).  Mirrors OpenClaw MemoryCitationsMode.
-             *
-             */
-            mode?: "auto" | "on" | "off";
-            /**
-             * Maximum characters per search result snippet.
-             */
-            max_snippet_chars?: number;
-          };
+          search?: string;
           /**
-           * File watching and re-indexing synchronization policy. Controls when workspace memory files (MEMORY.md, memory/*.md) are re-indexed into semantic memory.
-           *
+           * Name of the tool that writes a memory.
            */
-          sync?: {
-            /**
-             * Re-index when a session begins.
-             */
-            on_session_start?: boolean;
-            /**
-             * Re-index before search (ensures fresh results).
-             */
-            on_search?: boolean;
-            /**
-             * Periodic re-index interval in seconds (0 = disabled).
-             */
-            interval_seconds?: number;
-            /**
-             * Re-index after this many new messages.
-             */
-            delta_messages?: number;
-            /**
-             * Re-index after this many bytes of new content.
-             */
-            delta_bytes?: number;
-            /**
-             * Force re-index after compaction.
-             */
-            post_compaction_force?: boolean;
-            /**
-             * File change detection settings.
-             */
-            file_watch?: {
-              enabled?: boolean;
-              /**
-               * Glob patterns to watch for changes.
-               */
-              patterns?: string[];
-              /**
-               * Debounce interval for file change detection.
-               */
-              debounce_ms?: number;
-            };
-          };
-          /**
-           * Compaction retry on context overflow.  When an LLM call fails because the context exceeds the window, automatically compact and retry.  Mirrors OpenClaw waitForCompactionRetryWithAggregateTimeout.
-           *
-           */
-          overflow_retry?: {
-            /**
-             * Enable overflow detection and automatic retry.
-             */
-            enabled?: boolean;
-            /**
-             * Maximum compaction+retry attempts.
-             */
-            max_retries?: number;
-            /**
-             * Maximum total time for all retries.
-             */
-            aggregate_timeout_seconds?: number;
-            /**
-             * Multiply budget by this factor on each retry.
-             */
-            budget_reduction_factor?: number;
-          };
-          /**
-           * QMD (Qualitative Memory Database) backend configuration. Alternative search via external qmd binary.
-           *
-           */
-          qmd?: {
-            /**
-             * Enable QMD as a retriever backend.
-             */
-            enabled?: boolean;
-            /**
-             * Path to qmd binary (auto-detected if empty).
-             */
-            binary_path?: string;
-            /**
-             * Path to QMD index directory.
-             */
-            index_path?: string;
-            /**
-             * QMD search mode.
-             */
-            search_mode?: string;
-            max_snippet_chars?: number;
-            timeout_seconds?: number;
+          store?: string;
+        };
+        /**
+         * ``session`` keeps one open store for the whole session. ``call`` opens and closes it for each operation (for a backend that cannot hold a connection).
+         *
+         */
+        lifetime?: "session" | "call";
+        /**
+         * Where the memory lives. Written by compile from ``bind.memory``; do not write it by hand.
+         *
+         */
+        binding?: {
+          url?: string;
+          secret?: SecretRef;
+          params?: {
+            [k: string]: unknown;
           };
         };
+      };
+    };
     /**
      * Skills to activate for this agent.  Each entry is a string with two forms:
      *
@@ -646,15 +459,25 @@ export interface MemorySeedEntry {
   text?: string;
 }
 /**
- * MemoryProvider backend constructor kwargs.
+ * A pointer at a secret in a store. The manifest never holds the value. Short form ``{secret: NAME}`` is name NAME, key value. Long form sets name, key, optional, and a non-secret prefix (for example ``Bearer ``). A plain string is refused: this fragment is type object.
+ *
  */
-export interface MemoryBackendParams {
-  path?: string;
-  url?: string;
-  collection?: string;
-  host?: string;
-  port?: number;
-  database?: string;
+export interface SecretRef {
+  /**
+   * Secret name, or an object with name and key.
+   */
+  secret:
+    | string
+    | {
+        name: string;
+        key?: string;
+        optional?: boolean;
+        /**
+         * Non-secret auth scheme word and one space, prepended at reveal (for example "Bearer "). Control bytes and a token are refused.
+         *
+         */
+        prefix?: string;
+      };
 }
 /**
  * GovernancePlugin declarative policy — maps to PolicyDefinition.

@@ -326,11 +326,12 @@ def test_compile_tutorial_1_stacks_overlays() -> None:
     assert compiled.agent is not None
     spec = compiled.agent["spec"]
     assert spec["skills"] == ["answer-formatting"]
-    assert spec["memory"] == "semantic"
+    assert spec["memory"]["facts"]["tools"] == {"search": "memory_search", "store": "memory_store"}
+    assert "memory" in spec["system_plugins"]
     refs = _tool_refs(compiled.agent)
     assert "samples:tools/web-search.tool.yaml" in refs
     assert "samples:tools/calc.tool.yaml" in refs
-    assert "samples:tools/memory-search.tool.yaml" in refs
+    assert len(refs) == 2  # the memory tools come from spec.memory, not a tool manifest
     context = spec["context"]
     assert "tool_usage" not in context  # tool descriptions reach the model on their own
     assert "memory_usage" in context

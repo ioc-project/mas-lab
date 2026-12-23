@@ -186,6 +186,31 @@ properties:
                     stack:
                       type: string
                       minLength: 1
+                memory:
+                  description: >
+                    This agent's rows, instead of bind.memory. Where a named memory of ``spec.memory`` lives: an address string (``sqlite:///path/{agent_id}.db``,
+                    ``acme://host/space``) or a row ``{url, secret, ...backend parameters}`` with ``secret`` a secret
+                    reference, or ``{row: NAME}`` naming a ``Memory`` infra row shared between Flavours. The scheme picks the memory plugin. A memory with no row is ``sqlite:``, one file per agent.
+                  type: object
+                  additionalProperties:
+                    oneOf:
+                      - type: string
+                        minLength: 1
+                      - type: object
+                        required: [url]
+                        properties:
+                          url:
+                            type: string
+                            minLength: 1
+                          secret:
+                            $ref: "./fragments/secret-ref.schema.yaml"
+                        additionalProperties: true
+                      - type: object
+                        description: The name of a ``Memory`` infra row.
+                        required: [row]
+                        properties:
+                          row: { type: string, minLength: 1 }
+                        additionalProperties: false
                 sandbox:
                   description: This agent's ``Sandbox`` infra row, instead of bind.sandbox.
                   type: string
@@ -208,6 +233,31 @@ properties:
                     stack:
                       type: string
                       minLength: 1
+          memory:
+            description: >
+              The default rows for every agent. Where a named memory of ``spec.memory`` lives: an address string (``sqlite:///path/{agent_id}.db``,
+              ``acme://host/space``) or a row ``{url, secret, ...backend parameters}`` with ``secret`` a secret
+              reference, or ``{row: NAME}`` naming a ``Memory`` infra row shared between Flavours. The scheme picks the memory plugin. A memory with no row is ``sqlite:``, one file per agent.
+            type: object
+            additionalProperties:
+              oneOf:
+                - type: string
+                  minLength: 1
+                - type: object
+                  required: [url]
+                  properties:
+                    url:
+                      type: string
+                      minLength: 1
+                    secret:
+                      $ref: "./fragments/secret-ref.schema.yaml"
+                  additionalProperties: true
+                - type: object
+                  description: The name of a ``Memory`` infra row.
+                  required: [row]
+                  properties:
+                    row: { type: string, minLength: 1 }
+                  additionalProperties: false
           sandbox:
             type: string
             minLength: 1

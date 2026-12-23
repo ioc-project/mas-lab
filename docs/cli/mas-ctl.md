@@ -179,7 +179,7 @@ mas-ctl chat agent.yaml -i -o overlays/tools.yaml --trace
 | `-o` / `--overlay PATH` | none | Overlay YAML. Repeatable. |
 | `--tool NAME` | none | Inline overlay: add a tool by name. |
 | `--skill NAME` | none | Inline overlay: add a skill by name. |
-| `--memory ID` | none | Inline overlay: set the memory backend id. |
+| `--memory NAME` | none | Inline overlay: add a memory named `NAME` (in the prompt, with search and store tools). |
 | `--set KEY=VALUE` | none | Inline overlay: set a `spec.context` value. |
 | `--override PATH=VALUE` | none | Schema-backed session-tree patch. Applies last. |
 | `--connect NAME=URI` | none | Shortcut for infra `usage: connect` rows. Expands to `--override infra:…`. `--bind` is the hidden old name. |

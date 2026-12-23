@@ -73,7 +73,7 @@ The rows below that hold a map were run through `instantiate_runtime`, a checkpo
 | Tool state | a tool that extends `Stateful` | the manifest tool provider, named by the tool |
 | Pending inbox envelopes | the receive host (`InboxState`) | the session declares the host into the agent's state registry; a restore neither duplicates nor loses a queued message |
 | Anycast stickiness, channels the link moderates | a `local-group` link | the session hands its registry to the links of its agent (`StackAgentComm.declare_state`); a checkpoint restored before the chain opens waits for the link |
-| `:memory:` semantic memory rows | `SemanticMemoryPlugin` | only when the plugin sits in the assembler's plugin collection (an embedding host); the agent manifest does not create one |
+| The content of a `spec.memory` memory | the backend (a file, a service) | not in the checkpoint: the store holds it, and a restore reopens it from `bind.memory`. A `:memory:` SQLite store starts empty after a restore |
 | Governance state (holds already asked, breakpoints already fired, recovery repeats), HITL operator turn | the plugin | the governance chain of the kernel config; the HITL responder given to the instance |
 
 ### Limits
