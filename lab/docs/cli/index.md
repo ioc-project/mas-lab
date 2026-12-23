@@ -34,6 +34,7 @@ Site index (pointers only): [docs/cli/mas-lab.md](../../../docs/cli/mas-lab.md).
 | `run` | Processors / pipeline steps | [run](run.md) |
 | `pipe` | GStreamer-style processor pipeline | [pipe](pipe.md) |
 | `benchmark` | Experiments | [benchmark](benchmark.md) |
+| `cache` | Inspect, clear and seed call caches | [mas-lab cache](cache.md) |
 | `telemetry` | OTel + native traces | [library-telemetry CLI](../../../library-telemetry/docs/cli/index.md) |
 | `kg` | Knowledge graphs | [library-kg CLI](../../../library-kg/docs/cli/index.md) |
 | `eval` | Score traces (library-eval, same runner as `eval_mce`) | [library-eval CLI](../../../library-eval/docs/cli/index.md) |

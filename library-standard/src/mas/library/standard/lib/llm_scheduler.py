@@ -15,6 +15,7 @@ import json
 import os
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -262,8 +263,20 @@ def _live_leases(bucket: dict[str, Any]) -> list[dict[str, Any]]:
 _SLOW_WAIT_S = 1.0  # a call that waited longer than this for a slot counts as slow
 
 
-def _try_take(policy: SchedulerPolicy, key: str, waited: float = 0.0) -> float | None:
-    """Acquire one slot. Return ``None`` on success, else seconds to wait. ``waited`` is what this call waited."""
+def _live_queue(bucket: dict[str, Any]) -> list[dict[str, Any]]:
+    """The calls waiting for this bucket, in arrival order, without those whose process has died."""
+    return [
+        entry
+        for entry in bucket.get("queue") or []
+        if isinstance(entry, dict) and _pid_alive(int(entry.get("pid") or 0))
+    ]
+
+
+def _try_take(policy: SchedulerPolicy, key: str, waited: float = 0.0, ticket: str = "") -> float | None:
+    """Acquire one slot. Return ``None`` on success, else seconds to wait. ``waited`` is what this call waited.
+
+    Calls take slots in arrival order: a call joins the bucket's queue (``ticket``) and may take a free slot
+    only when it is first in line, so a late call never overtakes an earlier one."""
     path = policy.state_path or resolve_state_path()
     with _locked_state(path) as data:
         buckets = data.setdefault("buckets", {})
@@ -285,9 +298,14 @@ def _try_take(policy: SchedulerPolicy, key: str, waited: float = 0.0) -> float |
         bucket["updated"] = now
         leases = _live_leases(bucket)
         in_flight = len(leases)
+        queue = _live_queue(bucket)
+        if ticket and not any(entry.get("id") == ticket for entry in queue):
+            queue.append({"id": ticket, "pid": os.getpid()})
+        first = not ticket or queue[0].get("id") == ticket
         flight_ok = policy.max_in_flight <= 0 or in_flight < policy.max_in_flight
         rate_ok = rpm <= 0 or float(bucket.get("tokens") or 0.0) >= 1.0
-        if flight_ok and rate_ok:
+        if first and flight_ok and rate_ok:
+            bucket["queue"] = [entry for entry in queue if entry.get("id") != ticket]
             leases.append({"pid": os.getpid(), "since": now})
             bucket["leases"] = leases
             bucket["in_flight"] = len(leases)
@@ -300,9 +318,10 @@ def _try_take(policy: SchedulerPolicy, key: str, waited: float = 0.0) -> float |
             buckets[key] = bucket
             return None
         bucket["leases"] = leases
+        bucket["queue"] = queue
         bucket["in_flight"] = in_flight
         buckets[key] = bucket
-        if not flight_ok:
+        if not flight_ok or not first:
             return 0.05
         if rpm > 0:  # until the next token: the calls leave one by one, not all on the next poll
             return min(1.0, max(0.005, (1.0 - float(bucket.get("tokens") or 0.0)) * 60.0 / rpm))
@@ -343,9 +362,17 @@ def _asked(wait: float | None, deadline: float | None) -> tuple[str, float]:
     return "busy", wait if left is None else min(wait, max(0.0, left))  # never past the bound
 
 
-def _timed_out(pol: SchedulerPolicy, key: str) -> TimeoutError:
+def _leave_queue(policy: SchedulerPolicy, key: str, ticket: str) -> None:
+    """Drop a call that stops waiting (timeout, cancelled run) so it does not block the calls behind it."""
+    with _locked_state(policy.state_path or resolve_state_path()) as data:
+        bucket = (data.setdefault("buckets", {})).get(key)
+        if isinstance(bucket, dict):
+            bucket["queue"] = [e for e in bucket.get("queue") or [] if isinstance(e, dict) and e.get("id") != ticket]
+
+
+def _timed_out(pol: SchedulerPolicy, key: str, name: str = "llm_scheduler") -> TimeoutError:
     return TimeoutError(
-        f"llm_scheduler timed out waiting for slot key={key!r} "
+        f"{name} timed out waiting for slot key={key!r} "
         f"(max_in_flight={pol.max_in_flight}, rpm={pol.requests_per_minute})"
     )
 
@@ -360,42 +387,56 @@ class _Nap:
         return self.nap(self.seconds)
 
 
+_Begun = tuple[SchedulerPolicy, str, float, "float | None", str, str]
+
+
 def _begin(
-    model: str, provider: str, user: str, policy: SchedulerPolicy | None
-) -> tuple[SchedulerPolicy, str, float, float | None] | None:
-    """What both ``acquire`` forms start from, or ``None`` when no limit applies."""
+    model: str, provider: str, user: str, policy: SchedulerPolicy | None, bucket: str | None = None, name: str = ""
+) -> _Begun | None:
+    """What both ``acquire`` forms start from, or ``None`` when no limit applies.
+
+    ``bucket`` names the bucket outright (a tool group); without it the key is built from model, provider and user.
+    The ticket puts the call in the bucket's queue, so calls take slots in arrival order."""
     pol = policy or current_policy()
     if pol is None or not pol.enabled():
         return None
-    key = pol.bucket_key(model=model, provider=provider, user=user)
+    key = bucket or pol.bucket_key(model=model, provider=provider, user=user)
     began = clock.monotonic()
-    return pol, key, began, None if pol.timeout_s is None else began + pol.timeout_s
+    deadline = None if pol.timeout_s is None else began + pol.timeout_s
+    return pol, key, began, deadline, uuid.uuid4().hex, name or "llm_scheduler"
 
 
-def _attempt(pol: SchedulerPolicy, key: str, began: float, deadline: float | None) -> tuple[Any, float]:
+def _attempt(pol: SchedulerPolicy, key: str, began: float, deadline: float | None, ticket: str) -> tuple[Any, float]:
     """One try at a slot: the event the ``slot`` table is given and the seconds it may sleep."""
     with _LOCK:
-        wait = _try_take(pol, key, clock.monotonic() - began)
+        wait = _try_take(pol, key, clock.monotonic() - began, ticket)
     return _asked(wait, deadline)
 
 
-def _outcome(out: str, pol: SchedulerPolicy, key: str) -> bool:
+def _outcome(out: str, pol: SchedulerPolicy, key: str, name: str) -> bool:
     """True when the slot is held; raises on the timeout; False to try again."""
     if out == "timeout":
-        raise _timed_out(pol, key)
+        raise _timed_out(pol, key, name)
     return out == "hold"
 
 
-def _slot(begun: tuple[SchedulerPolicy, str, float, float | None] | None):
+def _abandon(begun: _Begun | None) -> None:
+    """A wait that ends without a slot (timeout, interrupt, cancelled run) leaves the line."""
+    if begun is not None:
+        pol, key, _began, _deadline, ticket, _name = begun
+        _leave_queue(pol, key, ticket)
+
+
+def _slot(begun: _Begun | None):
     """The wait for a slot, with no sleeping in it: each try yields ``(run, event, seconds)`` (the ``slot`` table's
     input and how long it may sleep) and takes the table's output back; it returns the bucket key."""
     if begun is None:
         return None
-    pol, key, began, deadline = begun
+    pol, key, began, deadline, ticket, name = begun
     run = Run("slot")
     while True:
-        event, seconds = _attempt(pol, key, began, deadline)
-        if _outcome((yield run, event, seconds), pol, key):
+        event, seconds = _attempt(pol, key, began, deadline, ticket)
+        if _outcome((yield run, event, seconds), pol, key, name):
             return key
 
 
@@ -405,15 +446,24 @@ def acquire(
     provider: str = "",
     user: str = "",
     policy: SchedulerPolicy | None = None,
+    bucket: str | None = None,
+    name: str = "llm_scheduler",
 ) -> str | None:
-    """Block until a live LLM slot is available. Returns the bucket key, or None if unlimited."""
-    steps = _slot(_begin(model, provider, user, policy))
+    """Block until a slot is available, in arrival order. Returns the bucket key, or None if unlimited.
+
+    ``bucket`` names the bucket outright (a tool group); without it the key is built from model, provider and user.
+    """
+    begun = _begin(model, provider, user, policy, bucket, name)
+    steps = _slot(begun)
     try:
         run, event, seconds = next(steps)
         while True:  # a sleep: E-CLOCK waits, the table takes the tick
             run, event, seconds = steps.send(run.drive(event, _Nap(seconds, clock.sleep))[0])
     except StopIteration as stop:
         return stop.value
+    except BaseException:  # a timeout or an interrupt must not leave a ticket ahead of the others
+        _abandon(begun)
+        raise
 
 
 async def acquire_async(
@@ -422,14 +472,20 @@ async def acquire_async(
     provider: str = "",
     user: str = "",
     policy: SchedulerPolicy | None = None,
+    bucket: str | None = None,
+    name: str = "llm_scheduler",
 ) -> str | None:
-    steps = _slot(_begin(model, provider, user, policy))
+    begun = _begin(model, provider, user, policy, bucket, name)
+    steps = _slot(begun)
     try:
         run, event, seconds = next(steps)
         while True:
             run, event, seconds = steps.send((await run.adrive(event, _Nap(seconds, clock.asleep)))[0])
     except StopIteration as stop:
         return stop.value
+    except BaseException:  # includes CancelledError: a cancelled run leaves the line
+        _abandon(begun)
+        raise
 
 
 def wait_totals(path: str | Path | None = None) -> tuple[int, float, int]:

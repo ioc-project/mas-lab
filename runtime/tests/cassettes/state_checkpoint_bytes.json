@@ -370,106 +370,106 @@
 "c30771ea62b9"
 ],
 "ingress-hold/cot": [
-"3d9e22f58f34",
+"9bd79ce85468",
 "efd414e027e6",
 "7673cdbdb29b"
 ],
 "ingress-hold/deterministic_adversarial_debate": [
-"45de1bfb690d",
-"6284435d55ea",
-"f79f99c424e3",
-"ac5dcde35f72",
-"10aa48a3116b",
-"1db7a28d2801",
-"8ca6837d7387",
-"cd143c447373",
-"2980adc8aa4c",
-"8d3a20e9cf07",
-"bcc827dafa6a",
-"be565bae3821",
+"09de20767ba0",
+"49d085b91b21",
+"dcf7dc72a3f6",
+"0cb52ab69a95",
+"bb10e067e091",
+"a221a6bd4548",
+"344802efdaf3",
+"6490d29c11a1",
+"3b9bdd7709ce",
+"060f0975bf87",
+"73094a9b730a",
+"a14dd97ebe5d",
 "2a451a66cd26",
-"1fa8293112ee"
+"40dda3d58f22"
 ],
 "ingress-hold/deterministic_linear": [
-"45de1bfb690d",
-"b2887d2f528f",
+"09de20767ba0",
+"a68a32deeafe",
 "2a451a66cd26",
-"3cb223a2700c"
+"801041d5846e"
 ],
 "ingress-hold/deterministic_orchestrated_rounds": [
-"a96080a94ddf",
-"4a3317452556",
-"ef7bdd818748",
-"2f8199c11970",
-"0108de5effa0",
-"5e68d597c9c3",
-"731ac1c90419",
-"3d9cfcd935b9",
-"150cb6fa6c86",
-"d82dc17eb46b",
-"b6faa18b88b6",
-"0aeefdce0c8c",
-"18b2847eb649",
-"d3a2227e7d4c",
-"9372ecc33398",
+"4d303fb235db",
+"33f34a944283",
+"96e7abd905e6",
+"0b7098f25c02",
+"63ff05503804",
+"795427dac312",
+"a88e60c09fbc",
+"54b22107c01e",
+"bbfbf9c14b48",
+"01d56b503e9d",
+"f87e4732858c",
+"12225acfaccf",
+"5437452c09ea",
+"00d9474b0e67",
+"f2f6a8a5fa71",
 "2a451a66cd26",
-"162ea0f5eb6b"
+"520a6704444c"
 ],
 "ingress-hold/deterministic_parallel": [
-"b30e16d1819f",
-"9540e658b017",
+"a7d32f907460",
+"871bf46dbe25",
 "2a451a66cd26",
-"cb20d5a32e42"
+"7c2abb9ce895"
 ],
 "ingress-hold/deterministic_single": [
-"45de1bfb690d",
+"09de20767ba0",
 "2a451a66cd26",
-"ecf302115ca6"
+"7b47fb4328af"
 ],
 "ingress-hold/deterministic_staged_debate": [
-"b30e16d1819f",
-"9540e658b017",
-"d7909578302f",
-"fb228e2dcff1",
+"a7d32f907460",
+"871bf46dbe25",
+"5932d868e24b",
+"e6d2aa3c9ac0",
 "2a451a66cd26",
-"40f063cce9be"
+"c4eed92286e4"
 ],
 "ingress-hold/deterministic_supervised": [
-"45de1bfb690d",
-"8cb10b5cf492",
+"09de20767ba0",
+"f754b1860fe8",
 "2a451a66cd26",
-"3cb223a2700c"
+"801041d5846e"
 ],
 "ingress-hold/deterministic_verifier": [
-"45de1bfb690d",
-"7e283b852c3f",
+"09de20767ba0",
+"8f9990564523",
 "2a451a66cd26",
-"3cb223a2700c"
+"801041d5846e"
 ],
 "ingress-hold/deterministic_voting": [
-"b30e16d1819f",
-"9540e658b017",
+"a7d32f907460",
+"871bf46dbe25",
 "2a451a66cd26",
-"cb20d5a32e42"
+"7c2abb9ce895"
 ],
 "ingress-hold/introspection": [
-"3d9e22f58f34",
+"9bd79ce85468",
 "ce887121d82f",
 "b401ac6464c3"
 ],
 "ingress-hold/moderated_rounds": [
-"7a06c24ce8fc",
-"a6479714a271",
-"36279c211324",
+"622f5a66c9c1",
+"a571c285920c",
+"d743194a9f90",
 "2a451a66cd26",
-"0e269d7f05b2"
+"bc0bc1d09126"
 ],
 "ingress-hold/plan_execute": [
 "91f492c43045",
 "91f492c43045"
 ],
 "ingress-hold/react": [
-"3d9e22f58f34",
+"9bd79ce85468",
 "258cc504d1f3",
 "79551f0c111b"
 ],
@@ -478,12 +478,12 @@
 "79551f0c111b"
 ],
 "ingress-hold/state_machine": [
-"d23801068f3e",
+"f7d69fdf3d45",
 "2a451a66cd26",
-"97b606116e49"
+"e1ebe2d088ca"
 ],
 "ingress-hold/tree_of_thoughts": [
-"660fe4a593b5",
+"f404d0cf5710",
 "aead841f96bb",
 "c30771ea62b9"
 ],

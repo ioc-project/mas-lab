@@ -104,6 +104,11 @@ class EngineIoReturn(BaseModel):
     failure_class: str = ""
     failure_code: str = ""
     retry_attempts: int = 0
+    # TOOL_CALL under tool_scheduler only: time queued for a slot, then running.
+    queue_wait_ms: float | None = None
+    # TOOL_CALL under tool_cache only: the tool's cache fingerprint (``v:<version>``), so a trace can seed the cache.
+    tool_fingerprint: str = ""
+    exec_ms: float | None = None
     # Output-token cap of the final attempt (after fitting to the prompt and any
     # truncation escalation); None when no limit was sent. Reported on
     # llm_call_end only when it differs from the cap stamped on llm_call_start.

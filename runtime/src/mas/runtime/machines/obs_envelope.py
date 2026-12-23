@@ -136,6 +136,11 @@ class ObsEnvelopeMachine:
                             ret_kwargs["truncation_retries"] = ev.truncation_retries
                         if getattr(ev, "retry_attempts", 0):
                             ret_kwargs["retry_attempts"] = ev.retry_attempts
+                        if getattr(ev, "tool_fingerprint", ""):
+                            ret_kwargs["tool_fingerprint"] = ev.tool_fingerprint
+                        for timing in ("queue_wait_ms", "exec_ms"):
+                            if getattr(ev, timing, None) is not None:
+                                ret_kwargs[timing] = getattr(ev, timing)
                         if getattr(ev, "failure_class", ""):
                             ret_kwargs["failure_class"] = ev.failure_class
                         if getattr(ev, "failure_code", ""):

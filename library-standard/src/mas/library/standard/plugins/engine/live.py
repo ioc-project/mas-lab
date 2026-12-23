@@ -92,6 +92,11 @@ class _InfraDispatchPort(ToolProber, PeerProber):
     async def aprobe_peer(self, name: str) -> bool | None:
         return await self.engine.aprobe_peer(name)
 
+    def tool_hook(self, tool_name: str, hook: str) -> Any | None:
+        """An optional hook of a tool (``cache_key``, ``may_cache_result``), or ``None``."""
+        lookup = getattr(self.engine.tool_provider, "tool_hook", None)
+        return lookup(tool_name, hook, ctx=self.engine.ctx) if callable(lookup) else None
+
     async def ainvoke(self, io: InvokeEngineIo) -> EngineIoReturn:
         return await self.engine._adispatch(io)
 

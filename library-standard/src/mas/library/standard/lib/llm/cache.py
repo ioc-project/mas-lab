@@ -152,11 +152,13 @@ def middleware_cache_serialize(
     *,
     include_preview: bool = False,
     preview: str = "",
+    model: str = "",
 ) -> str | dict[str, Any]:
     """Serialize ``EngineIoReturn`` for ``LlmCacheMiddleware`` disk storage.
 
     Plain strings remain valid for simple STOP text (backward compatible).
-    Tool-call and parallel-tool responses are stored as structured dicts.
+    Tool-call and parallel-tool responses are stored as structured dicts. With *model* the entry is
+    always a dict and carries ``model`` (the cache key's canonical id), so ``mas-lab cache`` can name it.
     """
     next_step = str(getattr(ret, "next_step", "STOP") or "STOP")
     text = str(getattr(ret, "text", "") or "")
@@ -165,7 +167,8 @@ def middleware_cache_serialize(
     usage = dict(getattr(ret, "usage", {}) or {})
     finish_reason = str(getattr(ret, "finish_reason", "") or "")
 
-    if next_step == "STOP" and text and not tool_name and not parallel_tools and not include_preview and not usage:
+    plain = not (tool_name or parallel_tools or include_preview or usage or model)
+    if next_step == "STOP" and text and plain:
         return text
 
     entry: dict[str, Any] = {
@@ -174,6 +177,8 @@ def middleware_cache_serialize(
         "usage": usage,
         "finish_reason": finish_reason,
     }
+    if model:
+        entry["model"] = model
     if tool_name:
         entry["tool_name"] = tool_name
         entry["tool_arguments"] = dict(getattr(ret, "tool_arguments", {}) or {})
@@ -191,6 +196,11 @@ def middleware_cache_serialize(
     if include_preview and preview.strip():
         entry["_preview"] = preview.strip()
     return entry
+
+
+def entry_model(entry: Any) -> str:
+    """The model an entry was recorded for; empty for a bare string or an entry written before the field."""
+    return str(entry.get("model") or "") if isinstance(entry, dict) else ""
 
 
 def _provider_state_of(entry: dict[str, Any]) -> dict[str, Any]:

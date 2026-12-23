@@ -222,7 +222,7 @@ The same schema also carries the fault-injection middleware knobs (`rate`, `fail
 
 Keys are SHA-256 hex strings. Values are either:
 
-**Plain string** (backward compatible): the final text answer.
+**Plain string** (backward compatible): the final text answer. A new entry is a dict that also holds `model`; a plain string still loads.
 
 ```json
 { "a1b2c3…": "Hello, world." }
@@ -236,6 +236,7 @@ Keys are SHA-256 hex strings. Values are either:
     "next_step": "TOOL_CALL",
     "tool_name": "lookup",
     "tool_arguments": {"q": "POTUS"},
+    "model": "gpt-4o",
     "text": "",
     "finish_reason": "tool_calls",
     "_preview": "[user]\n  Who is POTUS?"
@@ -311,6 +312,10 @@ Delete the JSON file to invalidate all entries, or use `write_mode: replace` on 
 | Session resolve | `ctl/src/mas/ctl/session/infra_resolve.py` (`resolve_session_infra`) |
 | Schema | `docs/schemas/runtime/fragments/infra-llm-cache-params.schema.yaml` |
 | Bundled YAML | `library-standard/src/mas/library/standard/libs/standard/llm-cache.yaml`, `llm-proxy-cached.yaml`, `library-samples/infra/llm-cache-*.yaml` |
+
+## Seed a cache from earlier runs
+
+`mas-lab cache llm import RESULTS_DIR --cache-path llm_cache.json` builds the cache file from the traces of runs that already happened. Example: a campaign ran without a cache; import its traces, then replay it with `raise_on_miss: true` and no model is called. Only calls of completed runs that did not fail are imported. The key is built from the recorded request (model, messages, offered tools) by the same functions as a live call, so an entry is hit exactly when the live call would be. A provider's reasoning state is not in a trace and is not restored. Each new entry stores the model it was recorded for (`model`, the canonical id of the key), so `mas-lab cache list` counts entries per model and `mas-lab cache clear --name gpt-4o` empties one model. An entry written before the field exists is named `llm`; it still loads and replays.
 
 ---
 
