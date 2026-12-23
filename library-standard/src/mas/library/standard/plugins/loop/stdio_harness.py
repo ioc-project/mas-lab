@@ -10,6 +10,7 @@ read has a deadline and a size cap. The process is torn down, with its children,
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import queue
@@ -243,6 +244,8 @@ class StdioHarnessLoop:
             except queue.Empty:
                 raise LoopError(f"the harness gave no reply within {self._timeout:g} seconds") from None
             if item is _EOF:
+                with contextlib.suppress(subprocess.TimeoutExpired):  # the output closes just before the exit shows
+                    child.proc.wait(timeout=2)
                 raise LoopError(f"the harness ended without a reply (exit status {child.proc.poll()})")
             if isinstance(item, LoopError):
                 raise item

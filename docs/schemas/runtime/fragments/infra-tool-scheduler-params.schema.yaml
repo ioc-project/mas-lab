@@ -1,0 +1,64 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+$schema: "https://json-schema.org/draft-07/schema#"
+$id: "infra/v1#tool-scheduler-params"
+title: ToolSchedulerMiddlewareParams
+description: >
+  Constructor kwargs for the ``tool_scheduler`` layer (``for: [tool]``). Bounds the concurrent calls of a
+  group of tools across every process that shares ``state_path``, serving them in arrival order.
+type: object
+additionalProperties: false
+required: [groups]
+properties:
+  groups:
+    type: object
+    minProperties: 1
+    description: >
+      Group name to slots. A tool is scheduled by the group that lists it, else by the first "*" group; a tool
+      no group covers is not scheduled.
+    additionalProperties:
+      type: object
+      additionalProperties: false
+      required: [max_concurrent]
+      properties:
+        tools:
+          description: >
+            Tool names sharing the slots, or "*" for any other tool. Default "*".
+          oneOf:
+            - type: array
+              minItems: 1
+              items:
+                type: string
+                minLength: 1
+            - type: string
+              enum: ["*"]
+        max_concurrent:
+          type: integer
+          minimum: 1
+          description: Calls of this group executing at once, on this host.
+        per_tool:
+          type: boolean
+          default: false
+          description: Give each tool of the group its own max_concurrent slots.
+  state_path:
+    type: [string, "null"]
+    x-filesystem-path: true
+    description: >
+      The slot store, shared by the worker processes (the one llm_scheduler uses). Default tool_scheduler.json
+      under the user cache directory.
+  warn_after_s:
+    type: number
+    minimum: 0
+    default: 300
+    description: >
+      Warn when one call has been executing this long (queue time excluded). 0 disables.
+  warn_every_s:
+    type: number
+    exclusiveMinimum: 0
+    default: 60
+    description: Repeat the stuck-call warning and the queued note at this interval.
+  queue_info_after_s:
+    type: number
+    minimum: 0
+    default: 60
+    description: Note a call that has waited this long for a slot. 0 disables.

@@ -80,6 +80,19 @@ class ManifestToolProvider:
         lookup = getattr(local, "tool_timeout_s", None)
         return lookup(tool_name, ctx=ctx) if callable(lookup) else None
 
+    def tool_hook(self, tool_name: str, hook: str, *, ctx: Any = None) -> Any | None:
+        """An optional per-tool hook (``cache_key``, ``may_cache_result``, ...), or ``None``.
+
+        Looked up on the tool object when its provider can name it (``tool_instance``), else on the provider.
+        """
+        handler = self._registry.handler_for(tool_name, ctx=ctx)
+        if handler is None:
+            return None
+        find = getattr(handler, "tool_instance", None)
+        target = (find(tool_name, ctx=ctx) if callable(find) else None) or handler
+        found = getattr(target, hook, None)
+        return found if callable(found) else None
+
     def declare_tools(self, registry: Any, *, agent_id: str = "") -> None:
         """Walk overlay providers; a Stateful tool opts in, ToolContract does not change."""
         for provider in self._registry.providers():

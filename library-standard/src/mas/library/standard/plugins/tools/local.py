@@ -311,6 +311,10 @@ class LocalToolProvider:
             return ""
         return "" if result is None else result
 
+    def tool_instance(self, tool_name: str, *, ctx: Any = None) -> Any | None:
+        """The loaded tool object that handles *tool_name*, for its optional hooks."""
+        return self._owner_of(tool_name, ctx)
+
     def _owner_of(self, tool_name: str, ctx: Any) -> Any | None:
         for instance in self._tool_instances:
             owns = False

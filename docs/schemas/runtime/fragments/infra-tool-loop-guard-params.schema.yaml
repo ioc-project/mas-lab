@@ -1,0 +1,31 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+$schema: "https://json-schema.org/draft-07/schema#"
+$id: "infra/v1#tool-loop-guard-params"
+title: ToolLoopGuardParams
+description: >
+  Constructor kwargs for the ``tool_loop_guard`` layer (``for: [tool]``). Counts the identical calls of a turn
+  (same tool, same arguments); steers the model, then refuses the call and ends the turn.
+type: object
+additionalProperties: false
+properties:
+  repeat_threshold:
+    type: integer
+    minimum: 0
+    default: 3
+    description: Identical calls before the tool result carries a steering note. 0 turns the note off.
+  stop_after:
+    type: integer
+    minimum: 0
+    default: 5
+    description: >
+      Identical calls from which a call is refused and the turn ends with TOOL_LOOP_DETECTED. 0 turns it off.
+  window:
+    type: integer
+    minimum: 0
+    default: 0
+    description: 0 counts consecutive identical calls; N counts identical calls among the last N calls.
+  ignore_args:
+    type: array
+    items: {type: string}
+    description: Top-level argument names left out of the comparison of two calls (a label a model varies).

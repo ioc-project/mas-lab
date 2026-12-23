@@ -549,3 +549,33 @@ def test_a_retry_count_that_is_not_a_number_is_left_out() -> None:
         ctx=_ctx(),
     )
     assert "retry_attempts" not in end[0]
+
+
+def test_tool_call_end_carries_the_cache_verdict_the_version_and_the_waiting_time() -> None:
+    end = dispatch_boundary(
+        {
+            "kind": "engine.io.return",
+            "correlation_id": 12,
+            "call_id": "TOOL_CALL-12",
+            "payload": {
+                "op": "TOOL_CALL",
+                "text": "answer",
+                "next_step": "LLM_CALL",
+                "response_kind": "TOOL_RESULT",
+                "cache_status": "hit",
+                "cache_layer": "infra_tool_cache",
+                "tool_fingerprint": "v:1",
+                "queue_wait_ms": 12.5,
+                "exec_ms": 40.0,
+            },
+        },
+        ctx=_ctx(),
+    )
+    rec = end[0]
+    assert rec["kind"] == "tool_call_end"
+    assert (rec["cache_status"], rec["tool_fingerprint"], rec["queue_wait_ms"], rec["exec_ms"]) == (
+        "hit",
+        "v:1",
+        12.5,
+        40.0,
+    )

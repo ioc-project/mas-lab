@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""The observability machine copies retry facts from a model return onto its end record."""
+"""The observability machine copies retry, queue and cache facts from a return onto its end record."""
 
 from __future__ import annotations
 
@@ -45,6 +45,24 @@ def test_retry_attempts_and_failure_facts_reach_the_end_record() -> None:
     assert seen["truncation_retries"] == 1
 
 
+def test_queue_time_run_time_and_the_cache_fingerprint_reach_the_end_record() -> None:
+    seen = _step(queue_wait_ms=12.5, exec_ms=30.0, tool_fingerprint="v:1")
+    assert seen["queue_wait_ms"] == 12.5
+    assert seen["exec_ms"] == 30.0
+    assert seen["tool_fingerprint"] == "v:1"
+
+
+def test_a_zero_wait_is_still_reported() -> None:
+    assert _step(queue_wait_ms=0.0)["queue_wait_ms"] == 0.0
+
+
 def test_a_clean_return_carries_none_of_them() -> None:
     seen = _step()
-    assert not {"retry_attempts", "failure_class", "failure_code"} & set(seen)
+    assert not {
+        "retry_attempts",
+        "failure_class",
+        "failure_code",
+        "queue_wait_ms",
+        "exec_ms",
+        "tool_fingerprint",
+    } & set(seen)

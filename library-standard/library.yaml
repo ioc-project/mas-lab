@@ -1008,6 +1008,47 @@ plugins:
       priority: 40
       paces_llm_calls: true
   - type: layer
+    name: tool_cache
+    urn: mas.layer.tool_cache
+    module: mas.library.standard.plugins.infra.tool_cache
+    class: ToolCacheLayer
+    description: >
+      Serve a stored result for a tool call already answered. Keyed on the tool, its spec entry, its cache_key
+      arguments and its cache version.
+    shortcuts:
+      - tool_cache
+      - tool-cache
+    attributes:
+      per: all
+      call_kinds: [tool]
+      priority: 100
+  - type: layer
+    name: tool_scheduler
+    urn: mas.layer.tool_scheduler
+    module: mas.library.standard.plugins.infra.tool_scheduler
+    class: ToolSchedulerLayer
+    description: >
+      Bound the concurrent calls of a group of tools across processes, in arrival order.
+    shortcuts:
+      - tool_scheduler
+    attributes:
+      per: destination
+      call_kinds: [tool]
+      priority: 40
+  - type: layer
+    name: tool_loop_guard
+    urn: mas.layer.tool_loop_guard
+    module: mas.library.standard.plugins.infra.tool_loop_guard
+    class: ToolLoopGuardLayer
+    description: >
+      Steer a model that repeats the same tool call, then refuse the call and end the turn (TOOL_LOOP_DETECTED).
+    shortcuts:
+      - tool_loop_guard
+    attributes:
+      per: all
+      call_kinds: [tool]
+      priority: 120
+  - type: layer
     name: fault_inject
     urn: mas.infra_middleware.fault_inject
     module: mas.library.standard.plugins.infra.fault_inject

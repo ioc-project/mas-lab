@@ -74,6 +74,7 @@ Remote tools: [ToolServerRegistry](../references/tool-server-registry.md).
 - [Separation from Flavour](#separation-from-flavour)
 - [LLM cache middleware](#llm-cache-middleware)
 - [LLM scheduler middleware](#llm-scheduler-middleware)
+- [Tool cache, tool scheduler and tool loop guard](#tool-cache-tool-scheduler-and-tool-loop-guard)
 - [Fault-injection middleware](#fault-injection-middleware)
 - [CLI overrides](#cli-overrides)
 - [LLM output-token policy](#llm-output-token-policy)
@@ -726,6 +727,17 @@ Stack it **inside** `llm_cache` so replay never waits on a slot.
 `spec.params` is that plugin's constructor kwargs (`max_in_flight`, `state_path`),
 not a shared Infra field — same shape as `llm_cache` and `fault_inject`.
 The guide is [llm-scheduler.md](llm-scheduler.md).
+
+## Tool cache, tool scheduler and tool loop guard
+
+Three layers wrap tool calls the way `llm_cache` and `llm_scheduler` wrap model calls (`for: [tool]`).
+
+- `layer: tool_cache` answers a tool call that was already answered, so the tool does not run again. It caches only the tools whose plugin declares a `cache_version`, and never delegation or `send`. The reference is [tool-cache.md](../references/tool-cache.md).
+- `layer: tool_scheduler` limits how many calls of a group of tools run at once, across processes, in arrival order. The reference is [tool-scheduler.md](../references/tool-scheduler.md).
+
+- `layer: tool_loop_guard` steers a model that repeats the same tool call, then refuses the call and ends the turn. The reference is [tool-loop-guard.md](../references/tool-loop-guard.md).
+
+Stack `tool_cache` outside `tool_scheduler`, so a hit never waits for a slot, and `tool_loop_guard` outside `tool_cache`, so a call the cache answers still counts as a repeat.
 
 ## Fault-injection middleware
 
