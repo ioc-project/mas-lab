@@ -83,6 +83,12 @@ A policy of your own subclasses `ReleasePolicy` (`from_spec(params)` and `async 
 under the type `release_policy` in a library manifest. The candidate is a frozen copy of what leaves: the agent, the
 recipient, the destination, the operation and direction, the ids, the payload and the request's own metadata as bytes.
 
+The policy can live outside MAS Lab. It imports only `mas.library.standard.lib.release_policy`, sits in a folder with a
+`library.yaml` that lists `release_policy` under `types:` and the plugin under `plugins:`, and a lab or an app makes
+that folder visible: a lab lists it under `lab.libraries`, an app keeps it at its root (see
+[Library discovery](../library-discovery.md)). A row then names it like `deny-pattern`:
+`policy: {plugin: <name>, params: {...}}`.
+
 ## What a policy is told afterwards
 
 A policy may define `on_release(outcome)`. It is called once for each candidate with the final `status` (`allowed`,

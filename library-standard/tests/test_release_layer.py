@@ -13,12 +13,12 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from mas.library.standard.lib import release_policy as policies
+from mas.library.standard.lib.release_policy import Candidate, Decision, ReleasePolicy
 from mas.library.standard.lib.stack import Envelope, ReleaseRefused, StackError
 from mas.library.standard.lib.stack.exchange import DIRECTION, GET, IN, NOTIFY, OPERATION, OUT, TASK, Reply, reply_bytes
-from mas.library.standard.plugins.release import policy as policies
 from mas.library.standard.plugins.release.deny_pattern import DenyPattern
 from mas.library.standard.plugins.release.layer import ReleaseLayer
-from mas.library.standard.plugins.release.policy import Candidate, Decision, ReleasePolicy
 
 
 class Scripted(ReleasePolicy):

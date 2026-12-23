@@ -34,11 +34,11 @@ from collections.abc import Mapping
 from typing import Any, ClassVar
 
 from mas.library.standard.lib import authorize as authorizers
+from mas.library.standard.lib import release_policy as policies
 from mas.library.standard.lib.stack.envelope import Envelope
 from mas.library.standard.lib.stack.errors import ReleaseRefused, StackError
 from mas.library.standard.lib.stack.exchange import DIRECTION, OPERATION, OUT, TASK, reply_bytes
 from mas.library.standard.lib.stack.layer import Handler, Layer
-from mas.library.standard.plugins.release import policy as policies
 from mas.library.standard.plugins.release.controller import DEFAULT_TIMEOUT, ReleaseController
 
 
