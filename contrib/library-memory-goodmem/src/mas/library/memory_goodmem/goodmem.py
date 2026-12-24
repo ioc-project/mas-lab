@@ -263,19 +263,29 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
         return memory
 
     def _rewrite(self, client: Goodmem, old: Memory, memory_id: str, text: str, metadata: dict[str, Any]) -> Memory:
-        """Replace a memory. GoodMem has no update: delete, then create. A failed create puts the old one back, so the
-        fact is not lost to a failed rewrite (if that fails too, both errors are raised)."""
+        """Replace a memory. GoodMem has no update: delete, then create, then wait until the new one is indexed.
+
+        If the create fails, or the new memory fails to index, or the wait ends or breaks, the old memory is put back
+        and the error is raised, so the fact is not lost to a failed rewrite. If putting it back fails too, the error
+        says the fact is lost."""
+        from goodmem.errors import NotFoundError
+
         old_text = old.original_content
         if isinstance(old_text, bytes):  # the service returns the text as bytes; create() takes text
             old_text = old_text.decode()
         old_metadata = dict(old.metadata or {})
         client.memories.delete(id=memory_id)
         try:
-            return client.memories.create(
+            created = client.memories.create(
                 space_id=str(self.space_id), memory_id=memory_id, original_content=text, metadata=metadata
             )
+            return self._wait_indexed(client, created)
         except Exception as exc:
             try:
+                try:  # the failed replacement may exist (it was created, then failed to index): free its id
+                    client.memories.delete(id=memory_id)
+                except NotFoundError:
+                    pass
                 client.memories.create(
                     space_id=str(self.space_id), memory_id=memory_id, original_content=old_text, metadata=old_metadata
                 )
@@ -285,6 +295,19 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
                     f"putting the old one back ({restore!r})"
                 ) from exc
             raise
+
+    def _wait_indexed(self, client: Goodmem, memory: Memory) -> Memory:
+        """Poll one memory until it is indexed. Raises on a reported failure, a read that fails, or two minutes."""
+        deadline = monotonic() + 120
+        while not self._indexed(memory.memory_id, memory.processing_status):
+            if monotonic() >= deadline:
+                raise TimeoutError(f"GoodMem memory {memory.memory_id} is still indexing")
+            sleep(0.5)
+            item = client.memories.batch_get(memory_ids=[memory.memory_id]).results[0]
+            if not item.success or item.memory is None:
+                raise RuntimeError(f"GoodMem could not read the indexing status for {memory.memory_id}")
+            memory = item.memory
+        return memory
 
     @staticmethod
     def _indexed(memory_id: str, status: str | None) -> bool:

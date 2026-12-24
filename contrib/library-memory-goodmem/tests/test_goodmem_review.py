@@ -175,3 +175,70 @@ def test_a_read_that_could_not_look_at_everything_does_not_say_there_is_nothing_
     alice.write_memory("semantic", {"key": "a", "content": "trains alice"})
     got = alice.read_memory("semantic", {"search": "trains", "limit": 2})
     assert got["count"] == 0 and got["has_more"] is True
+
+
+def _rewrite_with_a_replacement_that_never_indexes(
+    final_status: str | None,
+) -> goodmem.GoodMemMemoryProvider:
+    """A provider whose rewrite to "two" creates a memory that reports PENDING, then ``final_status`` (None: stays
+    PENDING)."""
+    import base64
+    import json
+
+    fake = FakeGoodMem("")
+    space, url = _shared_space(fake)
+    fake.space = space
+    p = _provider(space, url, "ag")
+    p.write_memory("semantic", {"key": "a", "content": "one"})
+
+    def service(request: httpx.Request) -> httpx.Response:
+        response = fake(request)
+        path = request.url.path
+        if request.method == "POST" and path == "/v1/memories" and b'"two"' in request.content:
+            body = json.loads(response.content)
+            return httpx.Response(response.status_code, json={**body, "processingStatus": "PENDING"})
+        if path == "/v1/memories:batchGet":
+            body = json.loads(response.content)
+            for result in body["results"]:
+                memory = result.get("memory")
+                if memory and base64.b64decode(memory["originalContent"]) == b"two":
+                    memory["processingStatus"] = final_status or "PENDING"
+            return httpx.Response(200, json=body)
+        return response
+
+    SERVICES[url] = httpx.MockTransport(service)
+    return p
+
+
+def test_a_replacement_that_fails_to_index_puts_the_old_fact_back() -> None:
+    p = _rewrite_with_a_replacement_that_never_indexes("FAILED")
+    with pytest.raises(RuntimeError, match="failed to index"):
+        p.write_memory("semantic", {"key": "a", "content": "two"})
+    items = p.read_memory("semantic", {"search": "one"})["items"]
+    assert [i["content"] for i in items] == ["one"]
+    assert p.read_memory("semantic", {"search": "two"})["items"] == []  # the failed replacement is gone
+
+
+def test_a_replacement_that_never_finishes_indexing_puts_the_old_fact_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = iter(range(0, 10_000, 40))  # each look at the clock is 40 s later: the 120 s window ends after a few polls
+    monkeypatch.setattr(goodmem, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(goodmem, "sleep", lambda _s: None)
+    p = _rewrite_with_a_replacement_that_never_indexes(None)
+    with pytest.raises(TimeoutError, match="still indexing"):
+        p.write_memory("semantic", {"key": "a", "content": "two"})
+    assert [i["content"] for i in p.read_memory("semantic", {"search": "one"})["items"]] == ["one"]
+
+
+def test_a_replacement_whose_status_cannot_be_read_puts_the_old_fact_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(goodmem, "sleep", lambda _s: None)
+    p = _rewrite_with_a_replacement_that_never_indexes("PENDING")
+    real = p._wait_indexed
+
+    def broken(client, memory):  # the status read answers "not found" for the replacement
+        client.memories.delete(id=memory.memory_id)
+        return real(client, memory)
+
+    monkeypatch.setattr(p, "_wait_indexed", broken)
+    with pytest.raises(RuntimeError, match="could not read the indexing status"):
+        p.write_memory("semantic", {"key": "a", "content": "two"})
+    assert [i["content"] for i in p.read_memory("semantic", {"search": "one"})["items"]] == ["one"]
