@@ -1,0 +1,21 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+# Lab-local library for goodmem.lab (listed from lab-config.yaml). Not a shipped package.
+apiVersion: mas/v1
+kind: Library
+
+name: goodmem-lab-lib
+description: The recall scorer of goodmem.lab.
+version: "0.1.0"
+
+types:
+  - step
+
+plugins:
+  - type: step
+    name: eval_recall
+    module: goodmem_lab.steps.eval_recall
+    class: EvalRecallStep
+    attributes:
+      worker_safe: true
+      uses: []

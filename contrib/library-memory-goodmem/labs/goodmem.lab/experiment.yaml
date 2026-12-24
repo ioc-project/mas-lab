@@ -1,0 +1,54 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+# SQLite against GoodMem, with the facts reaching the model two ways. Four scenarios, six questions, one run each.
+#
+#   sqlite-tools    the model searches the memory (SQLite is the default store, no Flavour change)
+#   goodmem-tools   the same, on GoodMem
+#   sqlite-context  the best 3 facts for the question are put in the prompt (the model has no memory tool)
+#   goodmem-context the same, on GoodMem
+#
+# The agent is the same in all four. The overlay says how the memory is used, the Flavour says where it lives.
+#
+#   mas-lab benchmark run contrib/library-memory-goodmem/labs/goodmem.lab/experiment.yaml --progress
+experiment:
+  name: goodmem-recall
+  description: SQLite and GoodMem as the store of one agent's memory, through tools and through the prompt.
+  models:
+    main: gpt-4o
+  default_flavour: local
+  application:
+    manifest: ./apps/pantry-qa/mas.yaml
+    configs_dir: ./overlays
+  scenarios:
+    - id: sqlite-tools
+      overlays: {logic: [tools, facts-seed], control: [], infra: []}
+    - id: goodmem-tools
+      overlays: {logic: [tools, facts-seed], control: [], infra: []}
+      flavour: goodmem   # a name: flavours/goodmem.yaml
+    - id: sqlite-context
+      overlays: {logic: [context, facts-seed], control: [], infra: []}
+    - id: goodmem-context
+      overlays: {logic: [context, facts-seed], control: [], infra: []}
+      flavour: goodmem   # a name: flavours/goodmem.yaml
+  dataset:
+    path: ./datasets/pantry-questions.yaml
+  schedule:
+    plugin: coverage
+    parallel_scenarios: 1
+  executor:
+    plugin: native
+    timeout: 180
+  bench_emulation:
+    infra:
+      llm: live
+      tools: live
+  run:
+    n_runs: 1
+  post:
+    - name: eval-recall
+      type: goodmem_lab.steps.eval_recall:EvalRecallStep
+      config:
+        dataset: ./datasets/pantry-questions.yaml
+        search_tool: search_facts
+        output_runs: results/recall_runs.csv
+        output_summary: results/recall_summary.csv

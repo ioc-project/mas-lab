@@ -8,10 +8,12 @@ from typing import Any
 
 
 def parse_memory_row(row: Any, field: str) -> dict[str, Any]:
-    """``{url, secret?, params}`` from an address string or an object with a ``url``, a ``secret`` and settings.
+    """``{url?, plugin?, secret?, params}`` from an address string or an object with a ``url`` and/or a ``plugin``, a
+    ``secret`` and settings.
 
     The address names a scheme (``sqlite:``, ``acme://host/spaces/ID``) and carries no credential; a key is a
-    SecretRef in ``secret``, never a value. Raises ``ValueError`` naming ``field``.
+    SecretRef in ``secret``, never a value. ``plugin`` names the backend (its name or URN) instead of leaving the
+    scheme to choose it; with a ``plugin`` the ``url`` is optional. Raises ``ValueError`` naming ``field``.
     """
     from mas.runtime.secrets.errors import SecretRefError
     from mas.runtime.secrets.ref import is_header_map_key, is_ref, is_secret_field
@@ -19,20 +21,34 @@ def parse_memory_row(row: Any, field: str) -> dict[str, Any]:
 
     if isinstance(row, str):
         row = {"url": row}
-    if not isinstance(row, dict) or not isinstance(row.get("url"), str) or not row["url"].strip():
-        raise ValueError(f"{field} is an address or an object with a `url`, got {row!r}")
-    if ":" not in row["url"]:
-        raise ValueError(f"{field}.url {row['url']!r} has no scheme (for example sqlite: or acme://host)")
-    try:
-        check_url_has_no_credentials(row["url"], field=f"{field}.url")
-    except SecretRefError as exc:
-        raise ValueError(str(exc)) from None
+    if not isinstance(row, dict):
+        raise ValueError(f"{field} is an address or an object with a `url` or a `plugin`, got {row!r}")
+    plugin = row.get("plugin")
+    if plugin is not None and (not isinstance(plugin, str) or not plugin.strip()):
+        raise ValueError(f"{field}.plugin is the name or URN of a memory plugin, got {plugin!r}")
+    url = row.get("url")
+    if url is None and plugin is None:
+        raise ValueError(f"{field} is an address or an object with a `url` or a `plugin`, got {row!r}")
+    if url is not None:
+        if not isinstance(url, str) or not url.strip():
+            raise ValueError(f"{field}.url is an address string, got {url!r}")
+        if plugin is None and ":" not in url:
+            raise ValueError(f"{field}.url {url!r} has no scheme (for example sqlite: or acme://host)")
+        try:
+            check_url_has_no_credentials(url, field=f"{field}.url")
+        except SecretRefError as exc:
+            raise ValueError(str(exc)) from None
     secret = row.get("secret")
     if secret is not None and not is_ref(secret):
         raise ValueError(f"{field}.secret is a SecretRef such as {{secret: NAME}}, never a value")
-    params = {key: value for key, value in row.items() if key not in ("url", "secret")}
+    params = {key: value for key, value in row.items() if key not in ("url", "plugin", "secret")}
     _no_literal_credential(params, field, is_ref, is_secret_field, is_header_map_key)
-    return {"url": row["url"].strip(), **({"secret": secret} if secret is not None else {}), "params": params}
+    return {
+        **({"url": url.strip()} if url is not None else {}),
+        **({"plugin": plugin.strip()} if plugin is not None else {}),
+        **({"secret": secret} if secret is not None else {}),
+        "params": params,
+    }
 
 
 def _no_literal_credential(value: Any, path: str, is_ref: Any, is_secret_field: Any, is_header_map_key: Any) -> None:

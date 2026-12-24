@@ -1,0 +1,14 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: Overlay
+metadata:
+  name: tools
+spec:
+  target:
+    kind: Agent
+    name: assistant
+  patch:
+    memory:
+      facts:
+        tools: {search: search_facts, store: store_fact}

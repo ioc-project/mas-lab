@@ -101,10 +101,12 @@ def _binding(raw: Any, name: str, agent_id: str, where: str) -> MemoryBinding:
     params = raw.get("params") or {}
     if not isinstance(params, Mapping):
         raise _fail(f"{where}.params", "must be an object")
+    plugin = str(raw.get("plugin") or "")
     return MemoryBinding(
         name=name,
         agent_id=agent_id,
-        url=str(raw.get("url") or DEFAULT_URL),
+        url=str(raw.get("url") or ("" if plugin else DEFAULT_URL)),
+        plugin=plugin,
         secret=raw.get("secret"),
         params=dict(params),
     )

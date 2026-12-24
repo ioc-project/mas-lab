@@ -235,6 +235,22 @@ def test_mas_ctl_compile_shows_the_flavours_memory_bindings(tmp_path: Path) -> N
     assert compiled.agent["spec"]["memory"]["facts"]["binding"]["url"] == "sqlite:///data/{agent_id}.db"
 
 
+def test_a_compiled_binding_with_a_plugin_name_passes_the_agent_schema(tmp_path: Path) -> None:
+    """The compiled spec is validated; a `plugin` in its binding must be a property the schema knows."""
+    from mas.ctl.compile import compile_manifest
+
+    agent = tmp_path / "agent.yaml"
+    agent.write_text(
+        "apiVersion: mas/v1\nkind: Agent\nmetadata: {name: a1}\n"
+        "spec:\n  description: d\n  memory:\n    facts: {context: true}\n",
+        encoding="utf-8",
+    )
+    compiled = compile_manifest(
+        agent, [], flavour_spec={"bind": {"memory": {"facts": {"plugin": "semantic"}}}}, validate=True
+    )
+    assert compiled.agent["spec"]["memory"]["facts"]["binding"]["plugin"] == "semantic"
+
+
 def test_seeds_without_a_key_stay_distinct() -> None:
     from mas.ctl.adapters.memory_seed import MemorySeedLoader
 
@@ -311,3 +327,67 @@ def test_own_rows_are_listed_by_the_flavour_binding() -> None:
     flavour = {"bind": {"memory": {"facts": "sqlite:"}, "agents": {"ag": {"memory": {"notes": "sqlite:"}}}}}
     infra = _with_memory_bindings(ResolvedInfra(), flavour, ["ag", "other"])
     assert infra.agent_memory_own == {"ag": ("notes",)}
+
+
+# --- a row that names its plugin ---------------------------------------------------------------------------------
+
+
+def test_a_row_may_name_its_plugin_and_then_needs_no_address() -> None:
+    resolved = _bind({"memory": {"facts": {"plugin": "semantic", "max_results": 3}}}, ["a1"])
+    assert resolved.agent_memory["a1"]["facts"] == {"plugin": "semantic", "params": {"max_results": 3}}
+    both = _bind({"memory": {"facts": {"plugin": "mas.mem.semantic", "url": "sqlite:///a.db"}}}, ["a1"])
+    assert both.agent_memory["a1"]["facts"] == {"plugin": "mas.mem.semantic", "url": "sqlite:///a.db", "params": {}}
+
+
+@pytest.mark.parametrize("row", [{"max_results": 3}, {"plugin": ""}, {"plugin": 7}, {"plugin": "x", "url": ""}])
+def test_a_row_needs_a_url_or_a_plugin_and_both_must_be_strings(row: Any) -> None:
+    with pytest.raises(BindError):
+        _bind({"memory": {"facts": row}}, ["a1"])
+
+
+@pytest.mark.parametrize("plugin", ["semantic", "mas.mem.semantic", "SEMANTIC"])
+def test_the_plugin_is_found_by_name_or_urn_and_opens(plugin: str, tmp_path: Path) -> None:
+    backend = open_memory(
+        MemoryBinding(name="facts", agent_id="a1", plugin=plugin, url=f"sqlite://{tmp_path}/x.sqlite")
+    )
+    backend.write_memory("semantic", {"key": "k", "content": "hello world"})
+    assert (tmp_path / "x.sqlite").is_file()
+
+
+def test_a_named_plugin_that_needs_no_address_gets_its_default() -> None:
+    from mas.runtime.registry.memory_stores import plugin_for
+
+    assert plugin_for(MemoryBinding(name="facts", agent_id="a1", plugin="semantic")) == "mas.mem.semantic"
+    assert plugin_for(MemoryBinding(name="facts", agent_id="a1")) == "mas.mem.semantic"  # no row: sqlite:
+
+
+def test_the_plugin_name_wins_over_the_scheme() -> None:
+    """The scheme chooses nothing when a plugin is named: an address no plugin serves reaches the named one."""
+    from mas.runtime.registry.memory_stores import plugin_for
+
+    binding = MemoryBinding(name="facts", agent_id="a1", plugin="semantic", url="nobody://x")
+    assert plugin_for(binding) == "mas.mem.semantic"
+
+
+def test_an_unknown_or_ambiguous_plugin_name_says_what_is_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mas.runtime.registry import get_registry
+    from mas.runtime.registry.memory_stores import plugin_for
+
+    with pytest.raises(ValueError, match=r"no installed memory plugin is named 'nosuch'.*mas\.mem\.semantic"):
+        plugin_for(MemoryBinding(name="facts", agent_id="a1", plugin="nosuch"))
+    registry = get_registry()
+    entry = registry.get_entry("mas.mem.semantic")
+    other = type(entry)(urn="mas.mem.other", shortcuts=["semantic"])
+    monkeypatch.setattr(registry, "entries_named", lambda name, types=None: [entry, other])
+    with pytest.raises(ValueError, match=r"ambiguous.*mas\.mem\.other, mas\.mem\.semantic"):
+        plugin_for(MemoryBinding(name="facts", agent_id="a1", plugin="semantic"))
+
+
+def test_compile_checks_the_named_plugin() -> None:
+    doc = {"kind": "Agent", "metadata": {"name": "ag"}, "spec": {"memory": {"facts": {"context": True}}}}
+    bad = ResolvedInfra(agent_memory={"ag": {"facts": {"plugin": "nosuch", "params": {}}}})
+    with pytest.raises(CompileError, match="nosuch"):
+        fill_agent_defaults(doc, resolved_infra=bad)
+    good = ResolvedInfra(agent_memory={"ag": {"facts": {"plugin": "semantic", "params": {}}}})
+    binding = fill_agent_defaults(doc, resolved_infra=good)["spec"]["memory"]["facts"]["binding"]
+    assert binding["plugin"] == "semantic" and "url" not in binding

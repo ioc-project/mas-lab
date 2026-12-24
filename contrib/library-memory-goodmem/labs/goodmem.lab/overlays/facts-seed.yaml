@@ -1,0 +1,50 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: Overlay
+metadata:
+  name: facts-seed
+# The twelve facts the `facts` memory starts from. Each has a key, so the scorer can tell which facts a search returned and a
+# replayed seed is a no-op.
+spec:
+  target:
+    kind: Agent
+    name: assistant
+  patch:
+    memory_seed:
+    - key: p01
+      source: profile
+      content: "Sam's favourite trail is the Ridge Loop."
+    - key: p02
+      source: profile
+      content: "Sam is allergic to peanuts."
+    - key: p03
+      source: profile
+      content: "Sam's race bib number is 417."
+    - key: p04
+      source: profile
+      content: "Sam drives a green Volvo estate."
+    - key: p05
+      source: profile
+      content: "Sam's coach is called Marta Lindqvist."
+    - key: p06
+      source: profile
+      content: "Sam's weekly long run is on Sunday at 6 am."
+    - key: p07
+      source: profile
+      content: "Sam wears size 43 trail shoes."
+    - key: p08
+      source: profile
+      content: "Sam's resting heart rate is 48 beats per minute."
+    - key: p09
+      source: profile
+      content: "Sam's next race is the Alpine 50K in June."
+    - key: p10
+      source: profile
+      content: "Sam's sister Noor lives in Lisbon."
+    - key: p11
+      source: profile
+      content: "Sam drinks oat milk in coffee."
+    - key: p12
+      source: profile
+      content: "Sam's gym locker number is 82."

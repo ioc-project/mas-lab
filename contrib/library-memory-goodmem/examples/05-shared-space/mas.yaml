@@ -1,0 +1,20 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: MAS
+metadata:
+  name: research-desk
+  description: A researcher and a writer, each with its own notes.
+spec:
+  agency:
+    agents:
+      - id: researcher
+        ref: agents/researcher.yaml
+      - id: writer
+        ref: agents/writer.yaml
+  workflow:
+    entry: researcher
+    nodes:
+      - id: researcher
+        delegates_to: [writer]
+      - id: writer

@@ -1,0 +1,22 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: Agent
+metadata:
+  name: assistant
+spec:
+  description: Answers short questions about Sam, a trail runner, from its memory.
+  models:
+    - model: any
+      temperature: 0
+      max_tokens: 400
+  design_pattern:
+    type: react
+  context:
+    role: |
+      You answer short questions about Sam, a trail runner. Use what you remember about Sam. If the
+      question is not about Sam, answer it directly. Answer in one short sentence.
+  # What the agent remembers. How it reaches the model (prompt or tools) is set by the overlays,
+  # and where it lives is set by the Flavour.
+  memory:
+    facts: {}

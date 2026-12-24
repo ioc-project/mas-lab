@@ -81,7 +81,8 @@ class RetentionPolicy:
 class MemoryBinding:
     """What a backend is built from: the agent, the name the agent gave the memory, and the address.
 
-    ``url`` is the address (``sqlite:``, ``acme://host/spaces/ID``). Its scheme chose the backend; the rest is the
+    ``plugin`` names the backend (its name or URN) when the row says so; else the scheme of ``url`` (``sqlite:``,
+    ``acme://host/spaces/ID``) chose it. ``url`` may be empty for a backend that needs no address. The rest is the
     backend's own to read. ``secret`` is a ``SecretRef`` (never a value), ``params`` the other fields of the
     ``bind.memory`` row. A backend reads nothing else: not the agent spec, not the environment.
     """
@@ -89,6 +90,7 @@ class MemoryBinding:
     name: str
     agent_id: str
     url: str = ""
+    plugin: str = ""
     secret: Any = field(default=None, repr=False)
     params: Mapping[str, Any] = field(default_factory=dict, repr=False)
 

@@ -1,0 +1,28 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+# GoodMem memory backend (contrib package). See docs/schemas/library.schema.yaml.
+
+apiVersion: mas/v1
+kind: Library
+
+name: memory-goodmem
+description: >
+  GoodMem as a memory backend. A Flavour row `plugin: goodmem` with `url: http(s)://HOST:PORT` (the short forms `goodmem://` and `goodmems://` also work), with the
+  `space_id` of an existing space and a `secret` holding the API key, binds a memory to it.
+version: "0.1.0"
+
+module_base: mas.library.memory_goodmem
+
+types:
+  - memory
+
+plugins:
+  - type: memory
+    name: goodmem
+    urn: mas.mem.goodmem
+    module: mas.library.memory_goodmem.goodmem
+    class: GoodMemMemoryProvider
+    requires: [goodmem]
+    attributes:
+      url_schemes: {goodmem: http, goodmems: https}
+      connect_as: memory_store

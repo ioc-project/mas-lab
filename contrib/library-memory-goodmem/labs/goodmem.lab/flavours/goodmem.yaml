@@ -1,0 +1,16 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: flavour/v1
+kind: Flavour
+metadata:
+  name: goodmem
+  description: Binds the facts memory to a GoodMem space.
+spec:
+  bind:
+    memory:
+      facts:
+        plugin: goodmem
+        url: http://localhost:8080
+        # Set this to a dedicated, empty space before running the lab.
+        space_id: REPLACE-WITH-THE-SPACE-UUID
+        secret: {secret: goodmem}

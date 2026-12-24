@@ -1,0 +1,23 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: Overlay
+metadata:
+  name: recipe-seed
+# Starting facts. A key makes a replayed seed a no-op: run the example twice and the space holds three recipes, not six.
+# Change the content of a seed and you must use a fresh space.
+spec:
+  target:
+    kind: Agent
+    name: recipes-agent
+  patch:
+    memory_seed:
+    - key: pancakes
+      source: recipe-book
+      content: "Pancakes: whisk 200 g flour, 2 eggs and 300 ml milk. Rest 10 minutes. Fry in butter."
+    - key: dal
+      source: recipe-book
+      content: "Dal: simmer 1 cup red lentils with turmeric for 20 minutes. Finish with fried cumin and garlic."
+    - key: guacamole
+      source: recipe-book
+      content: "Guacamole: mash 2 avocados with lime juice, salt, chopped onion and coriander."

@@ -1,0 +1,23 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: flavour/v1
+kind: Flavour
+metadata:
+  name: goodmem-desk-own-space
+  description: The researcher uses the shared space; the writer has a space of its own.
+spec:
+  bind:
+    memory:
+      notes:
+        plugin: goodmem
+        url: http://localhost:8080
+        space_id: REPLACE-WITH-THE-SPACE-UUID
+        secret: {secret: goodmem}
+    agents:
+      writer:
+        memory:
+          notes:
+            plugin: goodmem
+            url: http://localhost:8080
+            space_id: REPLACE-WITH-THE-WRITER-SPACE-UUID
+            secret: {secret: goodmem}

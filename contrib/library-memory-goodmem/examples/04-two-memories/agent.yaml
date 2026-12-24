@@ -1,0 +1,21 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: Agent
+metadata:
+  name: two-stores-agent
+spec:
+  description: Keeps durable facts and a scratch log in different stores.
+  models:
+    - model: gpt-4o
+  design_pattern:
+    type: react
+  context:
+    role: |
+      Store lasting facts about the user with store_fact. Log what you did this session with log_step.
+  memory:
+    facts:
+      context: {top_k: 3}
+      tools: {search: search_facts, store: store_fact}
+    session_log:
+      tools: {search: search_log, store: log_step}

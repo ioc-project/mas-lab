@@ -1,0 +1,18 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: Agent
+metadata:
+  name: writer
+spec:
+  description: Writes a short summary.
+  models:
+    - model: gpt-4o
+  design_pattern:
+    type: react
+  context:
+    role: |
+      Write a short summary. Search your notes for style rules first.
+  memory:
+    notes:
+      tools: {search: search_notes, store: store_note}
