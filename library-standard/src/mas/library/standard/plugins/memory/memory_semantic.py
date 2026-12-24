@@ -584,6 +584,16 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
         )
         return {"status": "ok", "key": doc_id, "version": int(row[0]) if row else 1}
 
+    def delete_memory(self, memory_type: str, key: str) -> Dict[str, Any]:
+        self._ensure_initialized()
+        assert self._conn is not None
+        found = self._conn.execute("SELECT 1 FROM documents WHERE id = ?", (key,)).fetchone() is not None
+        self._conn.execute("DELETE FROM chunks WHERE doc_id = ?", (key,))
+        self._conn.execute("DELETE FROM documents WHERE id = ?", (key,))
+        self._conn.commit()
+        self._invalidate_cache()
+        return {"status": "ok", "key": key, "deleted": found}
+
     # ------------------------------------------------------------------
     # ContextContract: inject search results into prompt
     # ------------------------------------------------------------------

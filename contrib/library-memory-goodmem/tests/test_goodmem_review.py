@@ -172,7 +172,8 @@ def test_a_read_that_could_not_look_at_everything_does_not_say_there_is_nothing_
     alice, bob = _provider(space, url, "alice"), _provider(space, url, "bob")
     for n in range(10):
         bob.write_memory("semantic", {"key": f"b{n}", "content": f"trains bob {n}"})
-    alice.write_memory("semantic", {"key": "a", "content": "trains alice"})
+    # the service returns the nearest chunks first: alice's is further from "trains" than every one of bob's
+    alice.write_memory("semantic", {"key": "a", "content": "trains alice with a good many other words around it"})
     got = alice.read_memory("semantic", {"search": "trains", "limit": 2})
     assert got["count"] == 0 and got["has_more"] is True
 
@@ -216,7 +217,8 @@ def test_a_replacement_that_fails_to_index_puts_the_old_fact_back() -> None:
         p.write_memory("semantic", {"key": "a", "content": "two"})
     items = p.read_memory("semantic", {"search": "one"})["items"]
     assert [i["content"] for i in items] == ["one"]
-    assert p.read_memory("semantic", {"search": "two"})["items"] == []  # the failed replacement is gone
+    found = p.read_memory("semantic", {"search": "two"})["items"]
+    assert [i for i in found if i["content"] == "two"] == []  # the failed replacement is gone
 
 
 def test_a_replacement_that_never_finishes_indexing_puts_the_old_fact_back(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -242,3 +244,72 @@ def test_a_replacement_whose_status_cannot_be_read_puts_the_old_fact_back(monkey
     with pytest.raises(RuntimeError, match="could not read the indexing status"):
         p.write_memory("semantic", {"key": "a", "content": "two"})
     assert [i["content"] for i in p.read_memory("semantic", {"search": "one"})["items"]] == ["one"]
+
+
+def test_metadata_comes_back_with_the_types_it_was_written_with() -> None:
+    # the service keeps every number as a double: 1 would come back as 1.0
+    space, url = _shared_space()
+    p = _provider(space, url, "ag")
+    meta = {"i": 1, "f": 1.5, "t": True, "n": None, "s": "1", "l": [1, "a"], "d": {"x": {"y": [2]}}}
+    p.write_memory("semantic", {"key": "typed", "content": "typed fact", "metadata": meta})
+    got = p.read_memory("semantic", {"search": "typed fact"})["items"][0]["metadata"]
+    assert {k: got[k] for k in meta} == meta
+    assert type(got["i"]) is int and type(got["l"][0]) is int and type(got["d"]["x"]["y"][0]) is int
+    assert "mas_metadata" not in got
+
+
+def test_the_version_keeps_moving_on_with_every_rewrite_and_is_a_whole_number() -> None:
+    space, url = _shared_space()
+    p = _provider(space, url, "ag")
+    versions = [p.write_memory("semantic", {"key": "k", "content": f"fact number {n}"})["version"] for n in range(4)]
+    assert versions == [1, 2, 3, 4]
+    assert all(type(v) is int for v in versions)
+    assert p.read_memory("semantic", {"search": "fact number 3"})["items"][0]["metadata"]["mas_version"] == 4
+
+
+def test_a_memory_written_without_exact_types_still_has_a_whole_version() -> None:
+    # a memory made before the exact copy existed holds its version as the service returns numbers: a double
+    fake = FakeGoodMem("")
+    space, url = _shared_space(fake)
+    fake.space = space
+    p = _provider(space, url, "ag")
+    p.write_memory("semantic", {"key": "k", "content": "first"})
+    memory = next(iter(fake.memories.values()))
+    memory["metadata"] = {k: v for k, v in memory["metadata"].items() if k != "mas_metadata"} | {"mas_version": 2.0}
+    assert p.write_memory("semantic", {"key": "k", "content": "second"})["version"] == 3
+
+
+@pytest.mark.parametrize("search", ["\x00", " ", "\x00\x01\x02", "\t\n", ""])
+def test_a_search_with_nothing_to_search_for_is_empty_and_does_not_ask_the_service(search: str) -> None:
+    space, url = _shared_space()
+    p = _provider(space, url, "ag")
+    SERVICES[url] = httpx.MockTransport(lambda request: pytest.fail(f"asked the service: {request.url}"))
+    assert p.read_memory("semantic", {"search": search}) == {"status": "ok", "items": [], "count": 0, "has_more": False}
+
+
+def test_control_characters_are_taken_out_of_a_search_that_has_text() -> None:
+    space, url = _shared_space()
+    p = _provider(space, url, "ag")
+    p.write_memory("semantic", {"key": "k", "content": "alpha beta"})
+    got = p.read_memory("semantic", {"search": "\x00alpha\x01 beta"})
+    assert [i["key"] for i in got["items"]] == ["k"]
+
+
+def test_what_a_search_returns_is_the_text_that_was_written_without_the_chunkers_line_break() -> None:
+    space, url = _shared_space()
+    p = _provider(space, url, "ag")
+    for key, text in (("a", "plain text"), ("b", "two lines\nof text")):
+        p.write_memory("semantic", {"key": key, "content": text})
+    got = {i["key"]: i["content"] for i in p.read_memory("semantic", {"search": "text"})["items"]}
+    assert got == {"a": "plain text", "b": "two lines\nof text"}
+
+
+def test_items_as_near_as_each_other_come_back_in_the_order_of_their_keys_whatever_the_space() -> None:
+    answers = []
+    for _ in range(3):  # a new space each time: the service orders ties by memory ids, which differ
+        space, url = _shared_space()
+        p = _provider(space, url, "ag")
+        for key in ("d2", "d0", "d3", "d1"):
+            p.write_memory("semantic", {"key": key, "content": f"{key} common text"})
+        answers.append([i["key"] for i in p.read_memory("semantic", {"search": "common text"})["items"]])
+    assert answers[0] == sorted(answers[0]) and answers[0] == answers[1] == answers[2]

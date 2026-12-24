@@ -65,7 +65,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           install-dev: "true"
-      - run: task test-library LIB=${{ matrix.dir }}
+      - run: task test-library LIB=${{ matrix.dir }} INSTALL="${{ matrix.install }}"
 
   # The slow end-to-end suites run on the oldest and the newest version only.
   suite:

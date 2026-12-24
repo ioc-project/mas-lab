@@ -146,8 +146,8 @@ row could later take `layers:` as an `agent_comm` row does (cache, identity, tra
   section of the best `top_k` matches. The same turn gives the same section in every arm of a lab.
 - **Tools (the model's choice).** An entry with `tools` makes compile add the `memory` system plugin to
   `spec.system_plugins`, the way `spec.skills` adds `activate_skill`. The plugin advertises one tool per operation
-  (`search`, `store`) under the name the entry gives, and routes the call to that memory. Each tool declares
-  `semantics: {concept: memory, op: read|write}`, so policies, traces and metrics treat every backend alike.
+  (`search`, `store`, `forget`) under the name the entry gives, and routes the call to that memory. Each tool declares
+  `semantics: {concept: memory, op: read|write|delete}`, so policies, traces and metrics treat every backend alike.
 - A memory with neither is only a target for seeds.
 
 Backends write none of this. They implement the contract; MAS Lab supplies the section, the tools and the checks.
@@ -194,8 +194,9 @@ tracing, the lifetime and the isolation checks.
 
 1. **Implement the contract.** Subclass `MemoryProviderPlugin`. Write `read_memory(memory_type, query)` and
    `write_memory(memory_type, payload)`. The query carries `search` and `limit`. Answer errors with
-   `{"status": "error", "error": "..."}`. Optional: `write_many(payloads)` for a faster seed load, `close()` to release
-   a client.
+   `{"status": "error", "error": "..."}`. Optional: `delete_memory(memory_type, key)` (deletes one item by the key a search
+   returned; answers `deleted: false` for a key that is not there; this is what the `forget` tool calls), `write_many(payloads)`
+   for a faster seed load, `close()` to release a client.
 2. **Build from the binding.** Write `from_binding(cls, binding)`. `binding` is a `MemoryBinding`: `name`, `agent_id`,
    `url`, `secret` (resolved by the host's secret store, never a literal) and `params` (the row's other fields). Parse
    the URL yourself; refuse what you do not understand.
@@ -214,14 +215,17 @@ tracing, the lifetime and the isolation checks.
 
 4. **Keep the class declarations true.** `implements` lists every contract the class inherits. `USES` lists the APIs it
    asks of the host.
-5. **Pass the kit.** `mas-ctl verify --plugin memory <name>` runs the memory kit, 27 invariants (ME-01 to ME-27). They ask
+5. **Pass the kit.** `mas-ctl verify --plugin memory <name>` runs the memory kit, 33 invariants (ME-01 to ME-33). They ask
    that a write is found by a search, that a rewrite replaces and moves the version, that hostile queries are
    answered and a limit is honoured (and `has_more` says when it cut), that keys, metadata types and long contents are
    kept whole, that a retry adds nothing, that two plugins on one store lose nothing, that agents are isolated, that a
-   write is found after a crash, and that a store which is down is a failure and never an empty memory, with no part
-   of its credential in what it raises or logs. Two invariants need a store you can break and a second plugin on the
-   same store; a test in your package supplies them (`MemoryConformance.failing` and `.sibling`, see
-   `library-standard/tests/test_memory_kit.py`). Put a fake server in your tests; the kit must pass without a network.
+   delete removes exactly one item, can be repeated and is seen by every plugin on the store, that two agents on one store
+   keep the same key apart, that a write is found after a crash, and that a store which is down is a failure and never an empty memory, with no part
+   of its credential in what it raises or logs. Some invariants need a store you can break, a second plugin on the
+   same store, or a plugin for another agent on it; a test in your package supplies them (`MemoryConformance.failing`,
+   `.sibling` and `.other_agent`, see `library-standard/tests/test_memory_kit.py`). A search is judged by what it
+   returns: a store that ranks by similarity answers every query with its nearest items, so "gone" means no returned
+   item holds the content. Put a fake server in your tests; the kit must pass without a network.
 6. **Document it** in the class docstring (it feeds the plugins reference): the URL form, the row's fields, what the
    service guarantees that the contract does not.
 

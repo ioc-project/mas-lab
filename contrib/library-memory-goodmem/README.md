@@ -96,6 +96,9 @@ managed [cloud](https://cloud.goodmem.ai); its sign-up and pricing are not cover
   a seed whose content changed is an error, so use a fresh space when you change seed content. The model's own store
   tool is different: writing a key again replaces the memory and moves its version on, as the memory contract says.
   A seed replayed after the agent rewrote that key leaves the agent's version in place.
+- The `forget` tool deletes one memory by its key (or by the UUID a keyless write was given). A memory of another
+  agent, another named memory, or another space is never deleted; deleting a key that is not there answers
+  `deleted: false`.
 - GoodMem has no update call, so a rewrite deletes the old memory and creates the new one. If the create fails, the old
   one is put back and the error is raised; if that fails too, the error says the fact was lost.
 - Agents and memories can share a space: ids, writes and searches are scoped by agent and memory name
@@ -107,6 +110,12 @@ managed [cloud](https://cloud.goodmem.ai); its sign-up and pricing are not cover
 - The row's address is `http(s)://HOST[:PORT]` only (`goodmem://` and `goodmems://` are short forms of the same, with no `plugin:` line): no user, path or query (the key goes in `secret`). `mas_version`,
   `mas_agent` and `mas_memory` are kept by the memory and cannot be set in a write's metadata.
 - Search returns chunks in GoodMem's order, each with the key of its memory and the relevance score. It asks for one chunk more than the limit, to say in `has_more` that the limit cut the answer.
+- Metadata comes back with the types it was written with. GoodMem keeps every number as a double, so the exact values
+  are also kept as JSON text in a `mas_metadata` field that the memory reads back; a memory written without it is read
+  as GoodMem returns it. The version is always a whole number.
+- GoodMem answers a search with the nearest chunks however far they are: there is no relevance cutoff, so a search for
+  something that is not stored still returns the closest items, with their score. A search with nothing to search for
+  (empty, blank, or only control characters) answers with no items and does not ask the service.
 - A failure (HTTP 403, an indexing failure) is raised and reaches the agent as a memory error, not an empty result.
 
 ## Check it

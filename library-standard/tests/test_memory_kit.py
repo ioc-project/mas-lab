@@ -21,6 +21,14 @@ def _failing(secret: str) -> Any:
     return SemanticMemoryPlugin(db_path=str(blocker / "memory.db"))
 
 
+def _other_agent(plugin: SemanticMemoryPlugin) -> SemanticMemoryPlugin:
+    """A plugin on the same configured store for another agent: the path holds the agent (``{agent_id}``)."""
+    other = SemanticMemoryPlugin(db_path=plugin._db_path_template)
+    other.agent_id = "agent-two"
+    return other
+
+
 class TestSemanticMemory(MemoryConformance):
     plugin_class = SemanticMemoryPlugin
     failing = staticmethod(_failing)
+    other_agent = staticmethod(_other_agent)

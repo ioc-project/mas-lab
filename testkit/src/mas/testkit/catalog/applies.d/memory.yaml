@@ -2,8 +2,12 @@ features:
   state_map: "a state map (a Stateful plugin: its state joins a checkpoint)"
   store_path: "a store path (a db_path setting: agents can share one file)"
   close: "a close() method (it holds a client or a file)"
+  delete: "a delete_memory() method (the model may forget an item)"
   failing_store: "a way to make its store fail (MemorySubject.failing), to check what a failure shows"
   shared_store: "a second plugin on the store it uses (a store path, or MemorySubject.sibling)"
+  shared_delete: "a delete_memory() method on a store a second plugin can open"
+  agent_scopes: "a plugin for another agent on the store it uses (MemorySubject.other_agent)"
+  agent_delete: "a delete_memory() method and a plugin for another agent on the store it uses"
 requires:
   ME-11: state_map
   ME-12: state_map
@@ -11,6 +15,12 @@ requires:
   ME-16: store_path
   ME-17: state_map
   ME-27: close
+  ME-28: delete
+  ME-29: delete
+  ME-30: delete
   ME-18: failing_store
   ME-19: failing_store
   ME-21: shared_store
+  ME-31: shared_delete
+  ME-32: agent_scopes
+  ME-33: agent_delete

@@ -125,13 +125,14 @@ def compile_cmd(
         return
     if check_only:
         raise click.UsageError("--check is for a team policy (a file with `schema: team-policy/v1`)")
+    flavour = flavour_argument(flavour)
     try:
         with manifest_cwd(manifest, overlay_paths=overlays) as session:
             search_dirs = (
                 [session.original_cwd, session.manifest_dir] if session.manifest_dir else [session.original_cwd]
             )
             flavour_spec = resolve_session_flavour(
-                flavour_argument(flavour),
+                flavour,
                 overrides=overrides,
                 controls=controls,
                 search_dirs=search_dirs,

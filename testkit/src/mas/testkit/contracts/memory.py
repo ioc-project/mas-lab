@@ -22,10 +22,14 @@ checkpoint) and a store path (a ``db_path`` setting: agents can share one file).
 
 Two more hooks let the kit break things the plugin cannot break by itself: ``failing(secret)`` builds a plugin whose
 store fails every call (the service is down, the key is refused) and whose credential, if it has one, is ``secret``;
-``sibling(plugin)`` builds a second plugin on the store the first one uses (the same file, the same space). A subject
-that gives a hook declares the feature, and the invariant that needs it is asked (ME-18 and ME-19 need ``failing``,
-ME-21 a sibling); a subject that gives none is not held to them, and ``mas-ctl verify`` lists them as outside its
-contract. A memory kept in a file gets its sibling for free.
+``sibling(plugin)`` builds a second plugin on the store the first one uses (the same file, the same space), and
+``other_agent(plugin)`` one on that store for a different agent. A subject that gives a hook declares the feature, and
+the invariant that needs it is asked (ME-18 and ME-19 need ``failing``, ME-21 and ME-31 a sibling, ME-32 and ME-33 an
+other agent); a subject that gives none is not held to them, and ``mas-ctl verify`` lists them as outside its contract.
+A memory kept in a file gets its sibling for free.
+
+A search is judged by what it returns, not by whether it returns something: a store that ranks by similarity answers
+every query with its nearest items, so "the old content is gone" means no item holds it.
 
 Not asked of a memory: being safe to call from several threads of one instance. The memory host serializes the calls of
 one memory; two instances on one store (two workers of a lab) do not wait for each other, and ME-21 holds them to it.
@@ -84,14 +88,20 @@ def _write(p: Any, payload: dict[str, Any]) -> dict[str, Any]:
     return p.write_memory(MEMORY_TYPE, payload)
 
 
+def _delete(p: Any, key: str) -> dict[str, Any]:
+    return p.delete_memory(MEMORY_TYPE, key)
+
+
 @dataclass
 class MemorySubject:
     make: Callable[[], Any]
     name: str
     read: Callable[..., dict[str, Any]] = _read
     write: Callable[[Any, dict[str, Any]], dict[str, Any]] = _write
+    delete: Callable[[Any, str], dict[str, Any]] = _delete
     failing: Callable[[str], Any] | None = None
     sibling: Callable[[Any], Any] | None = None
+    other_agent: Callable[[Any], Any] | None = None
 
     def plugin(self) -> Any:
         return self.make()
@@ -113,8 +123,19 @@ def declared(subject: MemorySubject) -> set[str]:
         features.add("store_path")
     if callable(getattr(cls, "close", None)):
         features.add("close")
+    from mas.runtime.contracts.memory_contract import MemoryContract
+
+    deleter = getattr(cls, "delete_memory", None)
+    if callable(deleter) and deleter is not MemoryContract.delete_memory:
+        features.add("delete")
     if subject.sibling is not None or "store_path" in features:
         features.add("shared_store")
+    if "delete" in features and "shared_store" in features:
+        features.add("shared_delete")
+    if subject.other_agent is not None:
+        features.add("agent_scopes")
+        if "delete" in features:
+            features.add("agent_delete")
     return features
 
 
@@ -124,6 +145,11 @@ def _word(i: int) -> str:
 
 def _keys(result: dict[str, Any]) -> list[str]:
     return [item["key"] for item in result["items"]]
+
+
+def _holding(result: dict[str, Any], word: str) -> list[str]:
+    """The keys of the items whose content holds ``word``: what a search found, not what it merely returned."""
+    return [item["key"] for item in result["items"] if word in str(item["content"])]
 
 
 @invariant(
@@ -165,9 +191,9 @@ def _rewrite_replaces(s: MemorySubject) -> None:
     p = s.plugin()
     s.write(p, {"key": "same", "content": f"{_word(10)} first"})
     s.write(p, {"key": "same", "content": f"{_word(11)} second"})
-    assert "same" not in _keys(s.read(p, _word(10))), "the old content of a rewritten key is still found"
-    new = s.read(p, _word(11))
-    assert _keys(new).count("same") == 1, f"the rewritten key is found {_keys(new).count('same')} times, not once"
+    assert not _holding(s.read(p, _word(10)), _word(10)), "the old content of a rewritten key is still found"
+    held = _holding(s.read(p, _word(11)), _word(11))
+    assert held == ["same"], f"the new content of the rewritten key is held by {held!r}, not by one item"
 
 
 @invariant(
@@ -230,13 +256,15 @@ def _limit(s: MemorySubject) -> None:
         assert got["count"] == len(got["items"]), f"limit {n}: count {got['count']} is not the number of items"
 
 
-@invariant("ME-08", "A rewrite of a key moves its version on: the version after the second write is above the first.")
+@invariant("ME-08", "A rewrite of a key moves its version on: each write of a key is above the one before.")
 def _version_moves(s: MemorySubject) -> None:
     p = s.plugin()
     first = s.write(p, {"key": "v", "content": f"{_word(60)} one"})["version"]
     second = s.write(p, {"key": "v", "content": f"{_word(61)} two"})["version"]
+    third = s.write(p, {"key": "v", "content": f"{_word(63)} three"})["version"]
     other = s.write(p, {"key": "w", "content": f"{_word(62)} other"})["version"]
     assert second > first, f"a rewrite reported version {second} after {first}"
+    assert third > second, f"a second rewrite reported version {third} after {second}: the version stopped moving"
     assert other >= 1, f"a first write reported version {other}"
 
 
@@ -702,8 +730,8 @@ def _keys_are_distinct(s: MemorySubject) -> None:
         kept[key] = i
     assert len(kept) >= 6, f"the store refused most of the keys a caller can give: only {sorted(kept)} were taken"
     for key, i in kept.items():
-        got = s.read(p, _word(170 + i))
-        assert _keys(got) == [key], f"the key {key[:20]!r} came back as {_keys(got)!r}"
+        held = _holding(s.read(p, _word(170 + i)), _word(170 + i))
+        assert held == [key], f"the content written under the key {key[:20]!r} came back under {held!r}"
     first = s.write(p, {"content": f"{_word(190)} no key one"})["key"]
     second = s.write(p, {"content": f"{_word(191)} no key two"})["key"]
     assert first != second, f"two writes without a key got the same key {first!r}"
@@ -789,6 +817,128 @@ def _close_is_safe(s: MemorySubject) -> None:
     p.close()
 
 
+@invariant(
+    "ME-28",
+    "A delete removes one item: a search no longer finds it, the other items are still found, and the answer says an "
+    "item was deleted.",
+)
+def _delete_removes(s: MemorySubject) -> None:
+    p = s.plugin()
+    for i in range(3):
+        s.write(p, {"key": f"d{i}", "content": f"{_word(200)} deletable item {i} {_word(201 + i)}"})
+    assert _keys(s.read(p, _word(200))) and "d1" in _keys(s.read(p, _word(200))), "the item to delete was not written"
+    got = s.delete(p, "d1")
+    assert got.get("status") == "ok", f"a delete answered {got}"
+    assert got.get("key") == "d1" and got.get("deleted") is True, f"a delete of an existing key answered {got}"
+    after = _keys(s.read(p, _word(200)))
+    assert "d1" not in after, f"the item was deleted and a search still finds it: {after!r}"
+    assert "d0" in after and "d2" in after, f"a delete took other items with it: {after!r}"
+    assert not _holding(s.read(p, _word(202)), _word(202)), "the deleted item is still found by its own words"
+
+
+@invariant(
+    "ME-29",
+    "Deleting what is not there is not an error: an unknown key, and a key already deleted, answer ok with "
+    "deleted false, and nothing else changes.",
+)
+def _delete_missing(s: MemorySubject) -> None:
+    p = s.plugin()
+    s.write(p, {"key": "keep", "content": f"{_word(205)} stays"})
+    for key in ("never-written", "keep-not"):
+        got = s.delete(p, key)
+        assert got.get("status") == "ok" and got.get("deleted") is False, f"a delete of {key!r} answered {got}"
+    assert _holding(s.read(p, _word(205)), _word(205)) == ["keep"], (
+        "a delete of a key that is not there changed another item"
+    )
+    s.delete(p, "keep")
+    again = s.delete(p, "keep")
+    assert again.get("status") == "ok" and again.get("deleted") is False, f"a second delete answered {again}"
+    assert not _holding(s.read(p, _word(205)), _word(205)), "the deleted item came back"
+
+
+@invariant(
+    "ME-30",
+    "A deleted key can be written again: the new content is found and the old content is not.",
+)
+def _write_after_delete(s: MemorySubject) -> None:
+    p = s.plugin()
+    s.write(p, {"key": "again", "content": f"{_word(206)} first life"})
+    s.delete(p, "again")
+    wrote = s.write(p, {"key": "again", "content": f"{_word(207)} second life"})
+    assert wrote.get("status") == "ok", f"a write after a delete answered {wrote}"
+    assert _holding(s.read(p, _word(207)), _word(207)) == ["again"], "the rewritten item is not found"
+    assert not _holding(s.read(p, _word(206)), _word(206)), "the content from before the delete is still found"
+
+
+@invariant(
+    "ME-31",
+    "A delete is durable and shared: after one plugin deletes an item, every plugin on the store, one opened "
+    "afterwards included, no longer finds it and still finds the others.",
+)
+def _delete_is_shared(s: MemorySubject) -> None:
+    with _two_on_one_store(s) as (a, b, third):
+        for i in range(3):
+            s.write(a, {"key": f"x{i}", "content": f"{_word(210)} shared item {i} {_word(211 + i)}"})
+        got = s.delete(b, "x1")
+        assert got.get("status") == "ok" and got.get("deleted") is True, (
+            f"a delete through a second plugin answered {got}"
+        )
+        for reader in (a, b, third()):
+            assert not _holding(s.read(reader, _word(212)), _word(212)), (
+                "an item deleted through one plugin is still found by another on the same store"
+            )
+            held = sorted(_holding(s.read(reader, _word(210)), _word(210)))
+            assert held == ["x0", "x2"], f"after the delete the store holds {held!r}, not the two other items"
+
+
+@invariant(
+    "ME-32",
+    "Agents on one store keep the same key apart: two agents that write the same key each read only their own "
+    "content, and a rewrite by one leaves the other's item and version as they were.",
+)
+def _agents_keep_keys_apart(s: MemorySubject) -> None:
+    assert s.other_agent is not None
+    a = s.plugin()
+    b = s.other_agent(a)
+    first = s.write(a, {"key": "same-key", "content": f"{_word(215)} written by the first agent"})
+    s.write(b, {"key": "same-key", "content": f"{_word(216)} written by the second agent"})
+    assert _holding(s.read(a, _word(215)), _word(215)) == ["same-key"], "the first agent lost what it wrote"
+    assert not _holding(s.read(a, _word(216)), _word(216)), "an agent reads what another agent wrote under its key"
+    assert _holding(s.read(b, _word(216)), _word(216)) == ["same-key"], "the second agent does not find what it wrote"
+    assert not _holding(s.read(b, _word(215)), _word(215)), "an agent reads what another agent wrote under its key"
+    s.write(b, {"key": "same-key", "content": f"{_word(217)} rewritten by the second agent"})
+    assert _holding(s.read(a, _word(215)), _word(215)) == ["same-key"], "a rewrite by one agent replaced another's item"
+    again = s.write(a, {"key": "same-key", "content": f"{_word(220)} rewritten by the first agent"})
+    assert again["version"] == first["version"] + 1, (
+        f"after a rewrite by another agent, this agent's rewrite is version {again['version']}, "
+        f"not {first['version'] + 1}: the two agents share a version"
+    )
+
+
+@invariant(
+    "ME-33",
+    "An agent forgets only its own: deleting a key leaves an item that another agent holds under the same key, and "
+    "the other agent's delete of it works.",
+)
+def _agents_forget_their_own(s: MemorySubject) -> None:
+    assert s.other_agent is not None
+    a = s.plugin()
+    b = s.other_agent(a)
+    s.write(a, {"key": "shared-name", "content": f"{_word(218)} held by the first agent"})
+    s.write(b, {"key": "shared-name", "content": f"{_word(219)} held by the second agent"})
+    got = s.delete(b, "shared-name")
+    assert got.get("status") == "ok" and got.get("deleted") is True, f"a delete of an agent's own key answered {got}"
+    assert not _holding(s.read(b, _word(219)), _word(219)), "an agent's own item is still found after its delete"
+    assert _holding(s.read(a, _word(218)), _word(218)) == ["shared-name"], (
+        "a delete by one agent took another agent's item with the same key"
+    )
+    got = s.delete(b, "shared-name")
+    assert got.get("status") == "ok" and got.get("deleted") is False, (
+        f"a second delete by the same agent answered {got}: it removed another agent's item"
+    )
+    assert _holding(s.read(a, _word(218)), _word(218)) == ["shared-name"], "another agent's item is gone"
+
+
 KIT = Kit(INVARIANTS, "memory", declared)
 run_invariants = KIT.run
 
@@ -800,9 +950,11 @@ class MemoryConformance(PluginConformance):
 
     subject_type = MemorySubject
     #: ``failing(secret)`` and ``sibling(plugin)``, the hooks of :class:`MemorySubject`; without them ME-18, ME-19 and
-    #: (for a plugin with no store path) ME-21 are reported as not checked.
+    #: (for a plugin with no store path) ME-21 and ME-31 are reported as not checked.
     failing: ClassVar[Callable[[str], Any] | None] = None
     sibling: ClassVar[Callable[[Any], Any] | None] = None
+    #: ``other_agent(plugin)``: a plugin on the store the first one uses, for a different agent (ME-32, ME-33).
+    other_agent: ClassVar[Callable[[Any], Any] | None] = None
 
     @classmethod
     def _hook(cls, name: str) -> Any:
@@ -821,4 +973,5 @@ class MemoryConformance(PluginConformance):
             self.plugin_name or type(self.make_plugin()).__name__,
             failing=self._hook("failing"),
             sibling=self._hook("sibling"),
+            other_agent=self._hook("other_agent"),
         )

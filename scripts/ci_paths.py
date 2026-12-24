@@ -28,6 +28,8 @@ LIBRARIES = {
     "lib_skill_catalog": "library-skill-catalog/",
     "lib_samples": "library-samples/",
     "lib_lab": "library-lab/",
+    "contrib_goodmem": "contrib/library-memory-goodmem/",
+    "contrib_letta": "contrib/library-memory-letta/",
 }
 
 JOBS = (
@@ -115,6 +117,24 @@ LIBRARY_ROWS = (
         "fail_under": "90",
     },
     {"flag": "lib_lab", "name": "lab", "dir": "library-lab", "cov": "mas.library.lab", "fail_under": "90"},
+    # contrib packages are not part of the workspace install: the `install` of a row installs the package first
+    {
+        "flag": "contrib_goodmem",
+        "name": "contrib goodmem",
+        "dir": "contrib/library-memory-goodmem",
+        "cov": "mas.library.memory_goodmem",
+        "fail_under": "90",
+        "install": "-e contrib/library-memory-goodmem",
+    },
+    {
+        "flag": "contrib_letta",
+        "name": "contrib letta",
+        "dir": "contrib/library-memory-letta",
+        "cov": "mas.library.memory_letta",
+        "fail_under": "90",
+        # letta pins opentelemetry-sdk==1.30.0; the tests use stand-ins for its two classes
+        "install": "-e contrib/library-memory-letta --no-deps",
+    },
 )
 
 DOCS_EXACT = frozenset({"mkdocs.yml", "requirements-docs.txt"})

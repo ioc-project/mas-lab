@@ -16,7 +16,7 @@ A block is a keyed item: its label is the key, its value the content.
 * ``recall: search`` (the default) answers a read with the blocks that contain the query, the block whose value is
   the query first, as every memory does.
 * ``recall: all`` answers every read with every block, whatever the query. That is Letta's own way: a block is always
-  in the context, so the query does not select among them. The extensions lab uses it.
+  in the context, so the query does not select among them. `extensions.lab` uses it.
 
 A write sets the value of the block named by ``key`` and creates the block when there is none (an unkeyed write gets
 a key of its own). A value longer than the block's limit, and a write to a read-only block, are refused with an error
@@ -24,8 +24,8 @@ status.
 
 Dependencies
 ------------
-Requires the ``letta`` package (see ``labs/extensions.lab/README.md``).
-It is not a ``mas-lab`` extra — install it into the lab's own venv::
+Requires the ``letta`` package, which pins ``opentelemetry-sdk==1.30.0`` and so cannot share an environment with
+``google-adk`` (the skills library's ``all`` extra). Install this package into a dedicated venv::
 
     task install-lab LAB=labs/extensions.lab
 """
@@ -172,6 +172,18 @@ class LettaCoreMemory(MemoryProviderPlugin, Stateful):
             for block in blocks
         ]
         return {"status": "ok", "items": items, "count": len(items), "has_more": more}
+
+    def delete_memory(self, memory_type: str, key: str) -> Dict[str, Any]:
+        blocks = self._blocks()
+        block = blocks.get(key)
+        if block is None:
+            return {"status": "ok", "key": key, "deleted": False}
+        if block.read_only:
+            return {"status": "error", "error": f"memory block {key!r} is read only"}
+        self._memory = _letta_memory_cls(blocks=[b for label, b in blocks.items() if label != key])
+        self._meta.pop(key, None)
+        self._versions.pop(key, None)
+        return {"status": "ok", "key": key, "deleted": True}
 
     def write_memory(self, memory_type: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         content = payload.get("content", "")

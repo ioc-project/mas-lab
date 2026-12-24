@@ -488,6 +488,10 @@ properties:
                   type: string
                   minLength: 1
                   description: Name of the tool that writes a memory.
+                forget:
+                  type: string
+                  minLength: 1
+                  description: Name of the tool that deletes a memory by its key (the key a search returns).
             lifetime:
               type: string
               enum: [session, call]

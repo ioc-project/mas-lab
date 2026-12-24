@@ -24,7 +24,7 @@ Context sources are typed contracts. Adding memory is an **overlay** change, not
 
 Vector-memory scenarios use the in-tree `SemanticMemoryPlugin`. They need no extra install.
 
-The Letta scenarios (`with-letta-memory`, `with-letta-factrecall`) need the upstream [`letta`](https://pypi.org/project/letta/) package, declared in [`requirements.txt`](requirements.txt). It is not a `mas-lab` extra. Letta pins `opentelemetry-sdk==1.30.0`, which conflicts with `google-adk` used by `library-skills[all]`. So Letta gets its own venv:
+The Letta scenarios (`with-letta-memory`, `with-letta-factrecall`) need the Letta memory plugin, [`contrib/library-memory-letta`](../../contrib/library-memory-letta/README.md), which pulls in the upstream [`letta`](https://pypi.org/project/letta/) package. [`requirements.txt`](requirements.txt) installs it. It is not a `mas-lab` extra. Letta pins `opentelemetry-sdk==1.30.0`, which conflicts with `google-adk` used by `library-skills[all]`. So Letta gets its own venv:
 
 ```bash
 # from the repo root
@@ -71,7 +71,7 @@ mas-lab benchmark show RUN plots
 | `experiment-fact-recall*.yaml` | Fact-level provenance variants (full and smoke) |
 | `datasets/` | Lab-local datasets |
 | `overlays/` | **Overlay** manifests |
-| `extensions_lab/` | Lab-local library: custom **pipeline steps** and Letta helpers |
+| `extensions_lab/` | Lab-local library: custom **pipeline steps** |
 | `RESULTS.md` | Dated notes on an earlier run |
 
 ## See also

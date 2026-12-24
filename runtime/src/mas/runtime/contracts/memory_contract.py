@@ -110,7 +110,7 @@ class MemoryContract(CapabilityContract):
     - Governance (access control, quotas)
     - Observability (track memory usage)
     
-    Subclasses MUST implement read_memory() and write_memory().
+    Subclasses MUST implement read_memory() and write_memory(); delete_memory() is for a backend that can delete.
     """
 
     @classmethod
@@ -197,6 +197,22 @@ class MemoryContract(CapabilityContract):
             NotImplementedError: Must be implemented by subclass
         """
         raise NotImplementedError(f"{self.__class__.__name__} must implement write_memory()")
+
+    def delete_memory(self, memory_type: str, key: str) -> Dict[str, Any]:
+        """Delete one item by its key.
+
+        Returns:
+            ``{"status": "ok", "key": str, "deleted": bool}``. ``deleted`` is false when no item had the key: deleting
+            what is not there is not an error, and deleting twice answers the same as once. Afterwards a search no
+            longer finds the item, and the other items are untouched. The same key can be written again.
+
+            A backend that cannot delete does not override this; a memory bound to it offers no ``forget`` tool that
+            works, and the kit does not ask it.
+
+        Raises:
+            NotImplementedError: The backend cannot delete.
+        """
+        raise NotImplementedError(f"{self.__class__.__name__} must implement delete_memory()")
 
     # Hook methods (optional overrides)
 

@@ -1,0 +1,28 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+# Letta core memory backend (contrib package). See docs/schemas/library.schema.yaml.
+
+apiVersion: mas/v1
+kind: Library
+
+name: memory-letta
+description: >
+  Letta core memory blocks as a memory backend. A Flavour row `url: letta:core` (or `plugin: letta`) with
+  `blocks` and `recall` binds a memory to Letta's BasicBlockMemory.
+version: "0.1.0"
+
+module_base: mas.library.memory_letta
+
+types:
+  - memory
+
+plugins:
+  - type: memory
+    name: letta
+    urn: mas.mem.letta
+    module: mas.library.memory_letta.letta_wrapper
+    class: LettaCoreMemory
+    requires: [letta]
+    attributes:
+      url_schemes: {letta: file}
+      connect_as: memory_store
