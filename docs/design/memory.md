@@ -86,7 +86,25 @@ bind:
 ```
 
 The scheme (`sqlite`, `acme`, ...) picks the plugin. A scheme no installed plugin serves is an error at compile time, and it lists the schemes that are
-served. A server shared by several Flavours is named once as a `Memory` infra row and linked from `bind.memory`, as a `Sandbox`
+served.
+
+A row may name the plugin instead, by its name or its URN. The scheme then picks nothing: the plugin reads the address
+itself, and a plugin that needs no address needs no `url`:
+
+```yaml
+bind:
+  memory:
+    facts:
+      plugin: acme            # or the URN, mas.mem.acme; the same row as acme://memory.example.com/spaces/3f2a
+      url: https://memory.example.com
+      space: 3f2a
+```
+
+This is the way every other plugin is chosen (a name or a URN, with its parameters), so the address is only the
+parameters. `acme://...` stays as the short form for a plugin that declares the scheme. A name that two installed
+plugins answer to is an error that lists their URNs, and a name nobody answers to lists what is installed.
+
+A server shared by several Flavours is named once as a `Memory` infra row and linked from `bind.memory`, as a `Sandbox`
 row is:
 
 ```yaml
@@ -158,7 +176,7 @@ never reads seeds and never knows a fact came from one. A seed with no memory to
 
 | Decision | Why | Left out |
 | --- | --- | --- |
-| Backend chosen by URL scheme, declared by the plugin | The mechanism exists for protocols; nothing names a backend; a new backend adds no core code | A `backend: <name>` field with names listed in the runtime |
+| Backend chosen by plugin name or URN, or by the URL scheme the plugin declares | A name is how every plugin is chosen; the scheme is the short form for one that declares it; nothing in the runtime lists backends; a new backend adds no core code | A `backend: <name>` field with names listed in the runtime |
 | `bind.memory`, not a field of the spec | Same line as `bind.llm` / `bind.tools`; a lab swaps a store without touching an agent | An address in `spec.memory`; two ways to say it |
 | `context` and `tools` are independent | The assembler's use is deterministic, the model's is a choice; a lab compares them | A single "inject" flag |
 | One generic set of tools, names set by the entry | Every backend looks the same to the model and to traces; authors write no tool; two memories never collide | One tool class per backend; a fixed `memory-search` tool |

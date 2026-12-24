@@ -1,0 +1,18 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: Agent
+metadata:
+  name: recipes-agent
+spec:
+  description: Answers from a recipe book it starts with.
+  models:
+    - model: gpt-4o
+  design_pattern:
+    type: react
+  context:
+    role: |
+      Answer cooking questions from your recipes. Name the recipe you used.
+  memory:
+    recipes:
+      tools: {search: search_recipes}

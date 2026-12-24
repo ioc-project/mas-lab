@@ -6,11 +6,14 @@ title: MemorySpec
 description: >
   Memory kind: where a memory lives, named once so several Flavours share it. ``url`` is the address (``sqlite:`` or
   ``SCHEME://host/path`` for a scheme a memory plugin serves; no password in it), ``secret`` a secret reference, and
-  every other field a setting of the backend. A Flavour's ``bind.memory.<name>: {row: NAME}`` links a memory to the row.
+  ``plugin`` names the backend (its name or URN) instead of its scheme; with it ``url`` is optional. Every other field is a setting of the backend. A Flavour's ``bind.memory.<name>: {row: NAME}`` links a memory to the row.
 type: object
-required: [url]
+anyOf:
+  - required: [url]
+  - required: [plugin]
 additionalProperties: true
 properties:
   url: { type: string, minLength: 1 }
+  plugin: { type: string, minLength: 1 }
   secret:
     $ref: "./secret-ref.schema.yaml"

@@ -323,10 +323,9 @@ practical examples.
 
 ### Memory
 
-| Class                   | Full module path                                      | Library            |
-| ----------------------- | ----------------------------------------------------- | ------------------ |
-| `GoodMemMemoryProvider` | `mas.library.standard.plugins.memory.goodmem`         | `library-standard` |
-| `SemanticMemoryPlugin`  | `mas.library.standard.plugins.memory.memory_semantic` | `library-standard` |
+| Class                  | Full module path                                      | Library            |
+| ---------------------- | ----------------------------------------------------- | ------------------ |
+| `SemanticMemoryPlugin` | `mas.library.standard.plugins.memory.memory_semantic` | `library-standard` |
 
 ### Model_Catalog
 

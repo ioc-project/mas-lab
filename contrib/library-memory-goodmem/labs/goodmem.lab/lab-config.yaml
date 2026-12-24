@@ -1,0 +1,8 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+lab:
+  name: goodmem
+  description: "SQLite and GoodMem as the store of one agent's memory, through tools and through the prompt"
+
+  libraries:
+    - goodmem_lab/

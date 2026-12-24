@@ -503,6 +503,8 @@ properties:
               properties:
                 url:
                   type: string
+                plugin:
+                  type: string
                 secret:
                   $ref: "./fragments/secret-ref.schema.yaml"
                 params:

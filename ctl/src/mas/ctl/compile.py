@@ -230,19 +230,13 @@ def _fill_memory(doc: dict[str, Any], infra: Any) -> None:
         parsed = parse_memory(spec, agent_id)
     except ValueError as exc:
         raise CompileError(f"Agent {agent_id!r}: {exc}") from None
-    from mas.runtime.registry.memory_stores import memory_schemes, scheme_of
+    from mas.runtime.registry.memory_stores import plugin_for
 
-    try:
-        served = memory_schemes()
-    except ValueError as exc:
-        raise CompileError(str(exc)) from None
-    for name, entry in parsed.items():
-        scheme = scheme_of(entry.binding.url)
-        if scheme not in served:
-            raise CompileError(
-                f"Agent {agent_id!r}: memory {name!r} is at {entry.binding.url!r}, and no installed plugin serves "
-                f"{scheme!r} (served: {', '.join(sorted(served)) or 'none'})"
-            )
+    for entry in parsed.values():
+        try:
+            plugin_for(entry.binding)
+        except ValueError as exc:
+            raise CompileError(f"Agent {agent_id!r}: {exc}") from None
 
 
 def _fill_model_limits(spec: dict[str, Any], infra: Any) -> None:

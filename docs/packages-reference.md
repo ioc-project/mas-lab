@@ -101,7 +101,7 @@ MAS Runtime V2 — Mealy kernel (embeddable library)
 
 ```bash
 uv pip install -e runtime  # source
-uv pip install "mas-lab-runtime[dev]"  # PyPI
+uv pip install "mas-lab-runtime[dev]"  # PyPI, all extras
 ```
 
 **Optional extras:**
@@ -125,7 +125,7 @@ MAS control plane V2 — compile, compose, session, placement
 
 ```bash
 uv pip install -e ctl  # source
-uv pip install "mas-lab-ctl[curses,dev]"  # PyPI
+uv pip install "mas-lab-ctl[curses,dev]"  # PyPI, all extras
 ```
 
 **Depends on:** `mas-lab-runtime`, `mas-lab-library-standard`, `mas-lab-library-skills`  
@@ -190,7 +190,7 @@ MAS Lab controller daemon — workers, IPC, HTTP API for CLI and UI.
 
 ```bash
 uv pip install -e lab/components/controller  # source
-uv pip install "mas-lab-component-controller[dev]"  # PyPI
+uv pip install "mas-lab-component-controller[dev]"  # PyPI, all extras
 ```
 
 **Depends on:** `mas-lab-component-core`, `mas-lab-component-bench`, `mas-lab-runtime`, `mas-lab-ctl`  
@@ -212,16 +212,10 @@ Standard library for MAS — infra bundles, tools, and pattern aliases.
 
 ```bash
 uv pip install -e library-standard  # source
-uv pip install "mas-lab-library-standard[goodmem]"  # PyPI
+uv pip install mas-lab-library-standard  # PyPI
 ```
 
 **Depends on:** `mas-lab-runtime`  
-
-**Optional extras:**
-
-| Extra     | Packages / features    |
-| --------- | ---------------------- |
-| `goodmem` | `goodmem>=0.1.47,<0.2` |
 
 **Python entry point `mas.runtime.manifest_libraries`:** this package advertises 1 discoverable item(s) so the runtime can load `runtime.manifest_libraries` without a hard-coded path.
 
@@ -275,7 +269,7 @@ Evaluation and quality metrics library for MAS Lab — MCE integration.
 
 ```bash
 uv pip install -e library-eval  # source
-uv pip install "mas-lab-library-eval[dev]"  # PyPI
+uv pip install "mas-lab-library-eval[dev]"  # PyPI, all extras
 ```
 
 **Depends on:** `mas-lab-component-core`, `mas-lab-component-bench`, `mas-lab-runtime`, `mas-lab-library-standard`  

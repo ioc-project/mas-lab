@@ -704,12 +704,6 @@ plugins:
       url_schemes: {sqlite: file}
       connect_as: memory_store
 
-  - type: memory
-    name: goodmem
-    urn: mas.mem.goodmem
-    module: mas.library.standard.plugins.memory.goodmem
-    class: GoodMemMemoryProvider
-
   # Governance plugins
   - type: governance
     name: sample

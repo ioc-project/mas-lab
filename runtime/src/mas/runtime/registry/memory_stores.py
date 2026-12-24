@@ -39,19 +39,45 @@ def scheme_of(url: str) -> str:
     return urlsplit(url).scheme.lower()
 
 
-def open_memory(binding: MemoryBinding) -> MemoryContract:
-    """The backend that serves ``binding.url``, built from it. An address no installed plugin serves is an error that
-    lists the schemes that are served."""
-    url = binding.url or DEFAULT_URL
-    scheme = scheme_of(url)
+def plugin_for(binding: MemoryBinding) -> str:
+    """The URN of the memory plugin that serves *binding*.
+
+    A row that names a ``plugin`` (its name or its URN) gets that plugin, whatever its address looks like: the plugin
+    reads the address itself. Without one, the scheme of the address chooses (a row with neither is ``sqlite:``).
+    Anything that matches no installed plugin, or two, is an error that says what is installed."""
+    registry = get_registry()
+    if binding.plugin:
+        hits = registry.entries_named(binding.plugin, "memory")
+        if len(hits) > 1:
+            urns = ", ".join(sorted(entry.urn for entry in hits))
+            raise ValueError(
+                f"memory {binding.name!r}: the plugin name {binding.plugin!r} is ambiguous ({urns}); write the URN"
+            )
+        if not hits:
+            installed = ", ".join(
+                sorted(f"{entry.urn} ({', '.join(entry.shortcuts)})" for entry in registry.get_by_category("memory"))
+            )
+            raise ValueError(
+                f"memory {binding.name!r}: no installed memory plugin is named {binding.plugin!r} "
+                f"(installed: {installed or 'none'}). Install the library that provides it"
+            )
+        return hits[0].urn
+    scheme = scheme_of(binding.url or DEFAULT_URL)
     schemes = memory_schemes()
     urn = schemes.get(scheme)
     if urn is None:
         served = ", ".join(sorted(schemes)) or "none installed"
         raise ValueError(
             f"memory {binding.name!r}: no installed memory plugin serves {scheme or 'a URL with no scheme'!r} "
-            f"(served: {served}). Install the library that does, or bind another address"
+            f"(served: {served}). Install the library that does, bind another address, or name the plugin"
         )
-    entry = get_registry().get_entry(urn)
+    return urn
+
+
+def open_memory(binding: MemoryBinding) -> MemoryContract:
+    """The backend that serves *binding*, built from it."""
+    entry = get_registry().get_entry(plugin_for(binding))
     cls = entry.resolve().load_class()
-    return cls.from_binding(binding if binding.url else MemoryBinding(**{**binding.__dict__, "url": url}))
+    if binding.url or binding.plugin:
+        return cls.from_binding(binding)
+    return cls.from_binding(MemoryBinding(**{**binding.__dict__, "url": DEFAULT_URL}))

@@ -1,0 +1,17 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: flavour/v1
+kind: Flavour
+metadata:
+  name: goodmem-desk
+  description: Both agents keep their notes in one GoodMem space.
+spec:
+  bind:
+    memory:
+      # One row for every agent that has a `notes` memory. Writes and searches are scoped by agent and memory name,
+      # so the researcher never reads the writer's notes.
+      notes:
+        plugin: goodmem
+        url: http://localhost:8080
+        space_id: REPLACE-WITH-THE-SPACE-UUID
+        secret: {secret: goodmem}

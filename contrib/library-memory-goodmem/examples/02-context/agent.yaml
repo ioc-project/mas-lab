@@ -1,0 +1,18 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: Agent
+metadata:
+  name: context-agent
+spec:
+  description: Answers with the best matching notes already in its prompt.
+  models:
+    - model: gpt-4o
+  design_pattern:
+    type: react
+  context:
+    role: |
+      Answer from the notes shown in your context. Say so when they do not hold the answer.
+  memory:
+    notes:
+      context: {top_k: 3}   # the 3 best matches for the user's text go into the prompt, every turn

@@ -11,7 +11,7 @@ from uuid import UUID, uuid5
 import httpx
 import pytest
 from goodmem.errors import PermissionDeniedError
-from mas.library.standard.plugins.memory import goodmem
+from mas.library.memory_goodmem import goodmem
 from mas.runtime.secrets import SecretResolver, set_process_resolver
 from mas.runtime.secrets.errors import SecretRefError
 from secret_fakes import MemorySecretStore
@@ -20,7 +20,7 @@ SPACE = "02922ba9-2708-48f4-8762-559f88442f1c"
 URL = "https://goodmem.example"
 PARAMS = {"url": URL, "space_id": SPACE, "api_key": {"secret": "goodmem"}}
 FACT = {"key": "f004", "content": "Daily budget: $200", "source": "profile"}
-ID = str(uuid5(UUID(SPACE), "f004"))
+ID = str(uuid5(UUID(SPACE), json.dumps(["", "", "f004"])))
 AUDIT = {"createdAt": 1, "updatedAt": 1, "createdById": ID, "updatedById": ID}
 
 
@@ -49,7 +49,7 @@ def test_search_resolves_fact_keys_from_memory_definitions(monkeypatch):
         assert request.headers["x-api-key"] == "test-key"
         body = json.loads(request.content)
         assert body["spaceKeys"] == [{"spaceId": SPACE}]
-        assert body["fetchMemory"] and body["requestedSize"] == 2
+        assert body["fetchMemory"] and body["requestedSize"] == 3  # one more than the limit, to set has_more
         chunk = {
             **AUDIT,
             "memoryId": ID,
@@ -97,7 +97,7 @@ def test_write_waits_for_index_and_verifies_replayed_seed(monkeypatch):
     assert backend.write_many([FACT]) == ["f004"]
     assert backend.write_memory("semantic", FACT) == {"status": "ok", "key": "f004", "version": 1}
     with pytest.raises(ValueError, match="different content"):
-        backend.write_memory("semantic", {**FACT, "content": "Changed"})
+        backend.write_many([{**FACT, "content": "Changed"}])
 
 
 @pytest.mark.parametrize("source", [None, ""])
@@ -181,10 +181,7 @@ def test_denied_and_incomplete_retrieval_do_not_return_empty_results(monkeypatch
 
 
 def test_explicit_space_and_secret_reference():
-    layer = {"name": "semantic", "backend": "goodmem", "params": PARAMS}
-    assert goodmem.goodmem_from_config({"types": [layer]}).space_id == UUID(SPACE)
-    assert goodmem.goodmem_from_config({"enabled": False, "types": [layer]}) is None
-    assert goodmem.goodmem_from_config("semantic") is None
+    assert goodmem.GoodMemMemoryProvider(**PARAMS).space_id == UUID(SPACE)
     with pytest.raises(SecretRefError):
         goodmem.GoodMemMemoryProvider(**{**PARAMS, "api_key": "literal"})
     backend = goodmem.GoodMemMemoryProvider(**{**PARAMS, "url": "http://other.invalid"})
@@ -224,7 +221,7 @@ def test_unsupported_memory_type(monkeypatch):
 
 
 def test_bulk_replay_reads_existing_seeds_in_one_request(monkeypatch):
-    second_id = str(uuid5(UUID(SPACE), "f005"))
+    second_id = str(uuid5(UUID(SPACE), json.dumps(["", "", "f005"])))
     second = {**FACT, "key": "f005"}
     content = base64.b64encode(FACT["content"].encode()).decode()
     requests = []
@@ -268,3 +265,155 @@ def test_bulk_seed_read_denial_is_propagated(monkeypatch):
     backend = mock_server(monkeypatch, serve)
     with pytest.raises(RuntimeError, match=ID):
         backend.write_many([FACT, {**FACT, "key": "f005"}])
+
+
+def binding(url="goodmem://localhost:8080", **row):
+    from mas.runtime.contracts.memory_contract import MemoryBinding
+    from mas.runtime.secrets.ref import SecretRef
+
+    params = {"space_id": SPACE, **row.pop("params", {})}
+    return MemoryBinding(name="facts", agent_id="a", url=url, secret=SecretRef(name="goodmem"), params=params, **row)
+
+
+def test_from_binding_reads_the_address_space_and_secret():
+    backend = goodmem.GoodMemMemoryProvider.from_binding(binding())
+    assert (backend.url, backend.space_id) == ("http://localhost:8080", UUID(SPACE))
+    assert (
+        goodmem.GoodMemMemoryProvider.from_binding(binding("goodmems://gm.example.com")).url == "https://gm.example.com"
+    )
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        ({"url": "goodmem://"}, "goodmem://HOST"),
+        ({"params": {"space_id": ""}}, "space_id"),
+        ({"params": {"colour": "red"}}, "unknown GoodMem field"),
+        ({"secret": None}, "needs a secret"),
+    ],
+)
+def test_from_binding_refuses_an_incomplete_row(row, message):
+    b = binding(**{k: v for k, v in row.items() if k == "params"})
+    b = type(b)(**{**b.__dict__, **{k: v for k, v in row.items() if k != "params"}})
+    with pytest.raises(ValueError, match=message):
+        goodmem.GoodMemMemoryProvider.from_binding(b)
+
+
+def test_the_bound_provider_searches_with_the_bound_secret(monkeypatch):
+    seen = {}
+
+    def serve(request):
+        seen["key"] = request.headers["x-api-key"]
+        return httpx.Response(
+            200,
+            text=json.dumps(
+                {"status": {"code": "FEATURE_DISABLED", "message": "", "details": {"feature": "summarization"}}}
+            ),
+        )
+
+    set_process_resolver(SecretResolver(MemorySecretStore({"goodmem": {"value": "bound-key"}})))
+    monkeypatch.setattr(goodmem, "httpx_client_kwargs_for", lambda url: {"transport": httpx.MockTransport(serve)})
+    backend = goodmem.GoodMemMemoryProvider.from_binding(binding())
+    assert backend.read_memory("semantic", {"search": "budget"})["count"] == 0
+    assert seen["key"] == "bound-key"
+
+
+def test_a_rewrite_replaces_the_memory_and_moves_the_version_on(monkeypatch):
+    calls = []
+    stored = {**memory(), "originalContent": base64.b64encode(FACT["content"].encode()).decode()}
+
+    def serve(request):
+        calls.append((request.method, request.url.path))
+        if request.method == "POST":
+            if any(m == "DELETE" for m, _ in calls):
+                body = json.loads(request.content)
+                assert body["metadata"] == {"mas_key": "f004", "source": "profile", "mas_version": 2}
+                return httpx.Response(201, json={**memory(), "metadata": {**memory()["metadata"], "mas_version": 2}})
+            return httpx.Response(409, json={"error": "exists"})
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(200, json=stored)
+
+    backend = mock_server(monkeypatch, serve)
+    receipt = backend.write_memory("semantic", {**FACT, "content": "Daily budget: $300"})
+    assert receipt == {"status": "ok", "key": "f004", "version": 2}
+    assert ("DELETE", f"/v1/memories/{ID}") in calls
+
+
+@pytest.mark.parametrize(
+    ("url", "ca_file"),
+    [("goodmem://localhost:8080", "/tmp/ca.pem"), ("goodmems://localhost:8080", ""), ("goodmems://localhost:8080", 7)],
+)
+def test_ca_file_is_a_path_for_an_https_address_only(url, ca_file):
+    b = binding(url, params={"ca_file": ca_file})
+    with pytest.raises(ValueError, match="ca_file"):
+        goodmem.GoodMemMemoryProvider.from_binding(b)
+
+
+def test_a_service_with_its_own_certificate_is_verified_against_ca_file(tmp_path):
+    """A real HTTPS server with a self-signed certificate: refused without ca_file, served with it. Never unverified."""
+    import http.server
+    import shutil
+    import ssl
+    import subprocess
+    import threading
+
+    if not shutil.which("openssl"):
+        pytest.skip("openssl is not installed")
+    cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+         "-addext", "subjectAltName=DNS:localhost", "-keyout", str(key), "-out", str(cert)],
+        check=True,
+        capture_output=True,
+    )  # fmt: skip
+    body = json.dumps({"status": {"code": "FEATURE_DISABLED", "message": "", "details": {"feature": "summarization"}}})
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("content-length") or 0))
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(body.encode())
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    set_process_resolver(SecretResolver(MemorySecretStore({"goodmem": {"value": "k"}})))
+    try:
+        url = f"goodmems://localhost:{server.server_port}"
+        plain = goodmem.GoodMemMemoryProvider.from_binding(binding(url))
+        with pytest.raises(Exception, match="(?i)certificate|ssl|connect"):
+            plain.read_memory("semantic", {"search": "x"})
+        pinned = goodmem.GoodMemMemoryProvider.from_binding(binding(url, params={"ca_file": str(cert)}))
+        assert pinned.read_memory("semantic", {"search": "x"})["count"] == 0
+    finally:
+        server.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("http://localhost:8080", "http://localhost:8080"),
+        ("https://gm.example.com", "https://gm.example.com"),
+        ("goodmem://localhost:8080", "http://localhost:8080"),
+        ("goodmems://gm.example.com", "https://gm.example.com"),
+    ],
+)
+def test_an_http_address_and_the_short_forms_reach_the_same_service(url, expected):
+    assert goodmem.GoodMemMemoryProvider.from_binding(binding(url)).url == expected
+
+
+def test_only_an_https_address_takes_a_ca_file_and_other_schemes_are_refused():
+    ok = goodmem.GoodMemMemoryProvider.from_binding(binding("https://gm.example.com", params={"ca_file": "/x/ca.pem"}))
+    assert ok.ca_file == "/x/ca.pem"
+    with pytest.raises(ValueError, match="ca_file"):
+        goodmem.GoodMemMemoryProvider.from_binding(binding("http://gm.example.com", params={"ca_file": "/x/ca.pem"}))
+    with pytest.raises(ValueError, match="http"):
+        goodmem.GoodMemMemoryProvider.from_binding(binding("ftp://gm.example.com"))

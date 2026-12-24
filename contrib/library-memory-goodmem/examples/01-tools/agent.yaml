@@ -1,0 +1,18 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: Agent
+metadata:
+  name: notes-agent
+spec:
+  description: Remembers what the user tells it and looks it up when asked.
+  models:
+    - model: gpt-4o
+  design_pattern:
+    type: react
+  context:
+    role: |
+      You keep notes for the user. Store a fact the user shares. When asked about something, search your notes first.
+  memory:
+    notes:
+      tools: {search: search_notes, store: store_note}

@@ -1,0 +1,62 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: lab/v1
+kind: Dataset
+metadata:
+  name: pantry-questions
+  display_name: Questions about Sam
+  version: '1.0'
+  description: >-
+    Six questions over the twelve facts of overlays/facts-seed.yaml. A k1 question needs one fact, a k2 question two,
+    a k0 question none (a control: nothing should be retrieved). `expected_facts` are the keys of the seeded facts;
+    `answer_contains` are the words a correct answer holds.
+spec:
+  items:
+  - id: k1_bib
+    group: k1
+    inputs:
+      user: "What is my race bib number?"
+    expectations:
+      ground_truth: "417"
+    expected_facts: ["p03"]
+    answer_contains: ["417"]
+  - id: k1_trail
+    group: k1
+    inputs:
+      user: "Which trail do I like best?"
+    expectations:
+      ground_truth: "Ridge Loop"
+    expected_facts: ["p01"]
+    answer_contains: ["Ridge Loop"]
+  - id: k1_shoes
+    group: k1
+    inputs:
+      user: "What size trail shoes do I wear?"
+    expectations:
+      ground_truth: "43"
+    expected_facts: ["p07"]
+    answer_contains: ["43"]
+  - id: k2_coach
+    group: k2
+    inputs:
+      user: "Who coaches me, and on which day is my long run?"
+    expectations:
+      ground_truth: "Lindqvist, Sunday"
+    expected_facts: ["p05", "p06"]
+    answer_contains: ["Lindqvist", "Sunday"]
+  - id: k2_sister
+    group: k2
+    inputs:
+      user: "In which city does my sister live, and what do I put in my coffee?"
+    expectations:
+      ground_truth: "Lisbon, oat"
+    expected_facts: ["p10", "p11"]
+    answer_contains: ["Lisbon", "oat"]
+  - id: k0_sum
+    group: k0
+    inputs:
+      user: "What is 12 plus 30?"
+    expectations:
+      ground_truth: "42"
+    expected_facts: []
+    answer_contains: ["42"]

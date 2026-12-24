@@ -1,0 +1,15 @@
+#  Copyright (c) 2026 PAIR Systems, Inc.
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: flavour/v1
+kind: Flavour
+metadata:
+  name: goodmem-notes
+  description: Notes live in a GoodMem space.
+spec:
+  bind:
+    memory:
+      notes:
+        plugin: goodmem
+        url: http://localhost:8080          # https://HOST for HTTPS
+        space_id: REPLACE-WITH-THE-SPACE-UUID   # an existing space with an embedder
+        secret: {secret: goodmem}               # mas-ctl secrets set goodmem
