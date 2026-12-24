@@ -44,6 +44,7 @@ def write_results_csv(csv_path: Path, results_rows: list) -> None:
         "elapsed_ms",
         "error",
         "attempts",
+        "failure_class",  # added last: a reader that counts columns keeps working
     ]
     with open(csv_path, "w", newline="") as csvfile:
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)

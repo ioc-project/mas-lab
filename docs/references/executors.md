@@ -25,7 +25,7 @@ The commands of the kernel, by kind, and the executor that serves each (a field 
 | `InvokeEngineIo.TOOL_CALL` | `E-TOOL` | `correlation_id`: integer, `op`: LLM_CALL\|TOOL_CALL\|MEMORY_OP\|TRANSPORT_MSG, `destructive`?: boolean, `call_id`?: string, `parent_call_id`?: string |
 | `InvokeEngineIo.MEMORY_OP` | `E-MEM` | `correlation_id`: integer, `op`: LLM_CALL\|TOOL_CALL\|MEMORY_OP\|TRANSPORT_MSG, `destructive`?: boolean, `call_id`?: string, `parent_call_id`?: string |
 | `InvokeEngineIo.TRANSPORT_MSG` | `E-NET` | `correlation_id`: integer, `op`: LLM_CALL\|TOOL_CALL\|MEMORY_OP\|TRANSPORT_MSG, `destructive`?: boolean, `call_id`?: string, `parent_call_id`?: string |
-| `EmitClientResponse` | `E-REPLY` | `content`?: string, `finish_reason`?: stop\|error\|cancelled, `artifacts`?: list of object, `task_state`?: working\|completed\|input_required or null, `stream_chunks`?: list of string |
+| `EmitClientResponse` | `E-REPLY` | `content`?: string, `finish_reason`?: stop\|error\|cancelled, `artifacts`?: list of object, `task_state`?: working\|completed\|input_required or null, `stream_chunks`?: list of string, `failure_class`?: string |
 | `EmitHitlRequest` | `E-HUMAN` | `request_id`: integer, `question_type`?: HitlQuestionType, `question`?: string, `choices`?: list of string, `pending_schedule`?: NONE\|LLM_CALL\|TOOL_CALL\|MEMORY_OP\|TRANSPORT_MSG, `offered_actions`?: list of HitlResolveChoice, `context_data`?: object |
 | `RaiseBoundaryError` | `E-REPLY` | `code`: string, `recoverable`?: boolean, `message`?: string, `policy_name`?: string |
 | `RequestCtxAssembly` | `E-CTX` | `collect_id`?: string, `operator_context`?: string |

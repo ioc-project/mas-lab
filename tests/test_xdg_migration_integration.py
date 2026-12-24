@@ -53,7 +53,10 @@ def test_fresh_workspace_config_yaml_writes_under_xdg_paths(tmp_path, monkeypatc
         encoding="utf-8",
     )
     monkeypatch.setenv("MAS_WORKSPACE_ROOT", str(workspace))
-    monkeypatch.setenv("MAS_MCE_OFFLINE", "1")
+    from mas.runtime import settings
+
+    monkeypatch.setattr(settings, "_DEFAULT", settings._DEFAULT)  # restored at teardown
+    settings.install_default({"MAS_MCE_OFFLINE": "1"})
     monkeypatch.setenv("MAS_INFRA_REFS", mas_infra_refs_for_ci())
     require_ci_cache()
 

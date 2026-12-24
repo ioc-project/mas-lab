@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from mas.runtime import hostenv
+from mas.runtime import hostenv, settings
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +27,12 @@ def _system_ssl_context() -> ssl.SSLContext | None:
 
 def _default_ca_bundle() -> str | None:
     """Prefer certifi PEM path; fall back to common platform bundle locations."""
-    for env_key in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "MAS_LLM_CA_BUNDLE"):
-        raw = hostenv.get(env_key, "").strip()
+    for raw in (
+        hostenv.get("SSL_CERT_FILE", ""),  # process-level CA bundles stay on the host
+        hostenv.get("REQUESTS_CA_BUNDLE", ""),
+        settings.get("MAS_LLM_CA_BUNDLE"),
+    ):
+        raw = raw.strip()
         if raw and Path(raw).is_file():
             return raw
     try:
@@ -51,8 +55,13 @@ def _default_ca_bundle() -> str | None:
 
 
 def resolve_ssl_verify(llm_proxy: dict[str, Any] | None = None) -> bool | str | ssl.SSLContext:
-    """Return httpx ``verify`` argument: SSLContext, CA bundle path, or False."""
-    env = hostenv.get("MAS_LLM_VERIFY_SSL", "").strip().lower()
+    """Return httpx ``verify`` argument: SSLContext, CA bundle path, or False.
+
+    Order, as before: ``MAS_LLM_VERIFY_SSL`` off disables verification; the LLMProxy row's ``proxy:`` block
+    (``verify_ssl: false``, ``ca_bundle``) comes next; the system store, then ``SSL_CERT_FILE``,
+    ``REQUESTS_CA_BUNDLE`` and the ``MAS_LLM_CA_BUNDLE`` setting, then certifi.
+    """
+    env = settings.get("MAS_LLM_VERIFY_SSL").strip().lower()
     if env in ("0", "false", "no", "off"):
         logger.warning("MAS_LLM_VERIFY_SSL disables TLS certificate verification (dev only)")
         return False
@@ -62,15 +71,14 @@ def resolve_ssl_verify(llm_proxy: dict[str, Any] | None = None) -> bool | str | 
         logger.warning("infra llm_proxy.verify_ssl=false — TLS verification disabled")
         return False
 
-    for key in ("ca_bundle",):
-        raw = proxy.get(key)
-        if raw:
-            path = str(raw)
-            ctx = _system_ssl_context()
-            if ctx is not None:
-                ctx.load_verify_locations(cafile=path)
-                return ctx
-            return path
+    raw = proxy.get("ca_bundle")
+    if raw:
+        path = str(raw)
+        ctx = _system_ssl_context()
+        if ctx is not None:
+            ctx.load_verify_locations(cafile=path)
+            return ctx
+        return path
 
     ctx = _system_ssl_context()
     if ctx is not None:

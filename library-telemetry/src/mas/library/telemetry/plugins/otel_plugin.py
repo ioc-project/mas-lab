@@ -7,7 +7,8 @@ opts into incremental topology/tool/llm signals; when it is on, the
 end-of-run ``.graph`` span is not also emitted (realtime replaces it).
 
 Live OTLP does not need an infra ``OtelCollector`` manifest: add the ``otel``
-plugin on the spec and set ``otlp_endpoint`` (a plain overlay URL). A collector that
+plugin on the spec and set ``otlp_endpoint`` (a plain overlay URL), or declare an ``otel`` row in
+a ``kind: Datastore`` infra. A collector that
 wants credentials gets them through ``headers`` (name to string or SecretRef; an auth
 header must be a SecretRef), revealed when the exporter is built.
 

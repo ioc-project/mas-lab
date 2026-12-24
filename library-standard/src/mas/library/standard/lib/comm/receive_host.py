@@ -42,6 +42,7 @@ from mas.library.standard.lib.comm.payload import MAX_MESSAGE_SIZE
 from mas.library.standard.lib.comm.turn_end import (
     _TURN,
     BOUND_HEADER,
+    FAILURE_CLASS_HEADER,
     TURN_ERROR_HEADER,
     BoundReached,
     TurnLog,
@@ -92,6 +93,7 @@ from mas.runtime.driver.executors import ctx_calls
 from mas.runtime.driver.tables import Driven
 from mas.runtime.machines import spec as _machines
 from mas.runtime.machines.carry import Carrier, declaration_of
+from mas.runtime.reliability.classes import failure_class_of
 from mas.runtime.schema.transport import (
     INTERNAL,
     MESSAGE_COMPLETED,
@@ -1436,6 +1438,8 @@ class ReceiveHost(Stateful):
             headers = {TURN_ERROR_HEADER: key[0]} if failure is not None else None
             if headers is not None and isinstance(failure, BoundReached):
                 headers[BOUND_HEADER] = key[0]
+            if headers is not None and (failure_class := failure_class_of(failure)):
+                headers[FAILURE_CLASS_HEADER] = failure_class
             body = f"{key[0]} failed: {failure}" if failure is not None else text
             self._check_sent(self._wait(call(made.name, {"message": body, **made.args}, headers)))
         elif route in {"raise", "answered_raise"}:

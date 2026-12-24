@@ -136,10 +136,9 @@ def test_inject_skills_uses_app_root_not_agent_dir(tmp_path: Path):
     assert "data-access-protocol" in parts_root[0].content
 
 
-def testresolve_skill_plugin_config_prefers_manifest_entry_over_env(monkeypatch, tmp_path: Path):
+def testresolve_skill_plugin_config_prefers_env_over_manifest_entry(monkeypatch, tmp_path: Path):
     from mas.ctl.session.bootstrap import resolve_skill_plugin_config
 
-    monkeypatch.setenv("MAS_SKILL_IMPL", "native")
     manifest = {
         "spec": {
             "tools": [
@@ -153,6 +152,8 @@ def testresolve_skill_plugin_config_prefers_manifest_entry_over_env(monkeypatch,
     cfg = resolve_skill_plugin_config(manifest, default_base_dir=tmp_path)
     assert cfg.impl == "adk"
     assert cfg.base_dir == (tmp_path / "skills").resolve()
+    monkeypatch.setenv("MAS_SKILL_IMPL", "native")  # the command-line override wins
+    assert resolve_skill_plugin_config(manifest, default_base_dir=tmp_path).impl == "native"
 
 
 def testresolve_skill_plugin_config_reads_auto_inject_from_context_sources(tmp_path: Path):

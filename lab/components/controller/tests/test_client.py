@@ -221,7 +221,6 @@ def _fake_daemon(monkeypatch, *, code, running=0, env=None):
         state["env"] = {}
 
     monkeypatch.setattr(client_mod.cfg, "code_fingerprint", lambda: "current")
-    monkeypatch.setattr(client_mod.cfg, "env_fingerprint", lambda: {})
     monkeypatch.setattr(client_mod.ControllerClient, "call", fake_call)
     monkeypatch.setattr(client_mod.ControllerClient, "is_running", lambda self: state["alive"])
     monkeypatch.setattr(client_mod, "stop_daemon", fake_stop)
@@ -256,50 +255,11 @@ def test_ensure_running_warns_on_stale_daemon_by_default(temp_mas_home, monkeypa
     assert "mas-lab control stop" in caplog.text
 
 
-def test_drift_names_changed_environment_variables(temp_mas_home, monkeypatch):
-    _fake_daemon(monkeypatch, code="current", env={"MAS_INFRA_REFS": "aaa", "OPENAI_API_KEY": "k"})
-    import mas.lab.controller.client as client_mod
-
-    monkeypatch.setattr(client_mod.cfg, "env_fingerprint", lambda: {"OPENAI_API_KEY": "k", "MAS_CTL_MODEL": "m"})
-    assert ControllerClient().drift() == ["its environment differs for MAS_CTL_MODEL, MAS_INFRA_REFS"]
-
-
-def test_ensure_running_restarts_idle_daemon_on_env_drift(temp_mas_home, monkeypatch):
-    state = _fake_daemon(monkeypatch, code="current", env={"MAS_INFRA_REFS": "aaa"})
+def test_a_different_environment_is_not_drift(temp_mas_home, monkeypatch):
+    """Each job runs in a child with the caller's environment, so a busy daemon is never refused for it."""
+    state = _fake_daemon(monkeypatch, code="current", env={"MAS_INFRA_REFS": "aaa"}, running=1)
     ControllerClient().ensure_running(restart_stale=True)
-    assert state["stopped"] and state["started"]
-
-
-def test_env_fingerprint_is_the_declared_scheduler_keys_only():
-    """No secret, hashed or not, is part of what the daemon answers to a ping."""
-    from mas.lab.controller import config as cfg
-
-    fp = cfg.env_fingerprint(
-        {
-            "MAS_LLM_RPM": "30",
-            "OPENAI_API_KEY": "sk-CANARY",
-            "MAS_SECRET_OPENAI": "sk-CANARY",
-            "MAS_CONTROLLER_PORT": "9000",
-            "HOME": "/h",
-        }
-    )
-    assert fp == {"MAS_LLM_RPM": "30"}
-
-
-def test_a_daemon_started_by_the_client_matches_its_fingerprint(monkeypatch):
-    """The keys the fingerprint compares travel to the daemon, so an idle daemon is not restarted for ever."""
-    from mas.lab.controller import config as cfg
-    from mas.library.standard.lib.llm_scheduler import ENV_KEYS
-    from mas.runtime import hostenv
-    from mas.runtime.envkeys import declare_lab_keys
-    from mas.runtime.secrets.process import child_env
-
-    host = {"PATH": "/bin", "MAS_LLM_RPM": "30", "MAS_LLM_SCHEDULER_MODEL": "m", "OPENAI_API_KEY": "sk-CANARY"}
-    hostenv.install(host)
-    declare_lab_keys(ENV_KEYS)  # what the entry point does before it starts a daemon
-    daemon_env = child_env(lab=True)
-    assert cfg.env_fingerprint(daemon_env) == cfg.env_fingerprint(host)
-    assert "OPENAI_API_KEY" not in daemon_env
+    assert not state["stopped"] and not state["started"]
 
 
 def test_code_fingerprint_tracks_source_changes(tmp_path, monkeypatch):

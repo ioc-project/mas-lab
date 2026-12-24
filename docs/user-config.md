@@ -38,10 +38,10 @@ Field-by-field `config.yaml` keys (including `mas_ctl.trace`) are in the
 | `MAS_DATA_ROOT` / `MAS_LAB_DATA` | — | Env override for data root |
 | `MAS_TRACE_CACHE` | — | Env override for trace cache |
 | `MAS_DATA_CACHE` | — | Env override for pipeline cache |
-| `MAS_LLM_CACHE` | — | Env override for the LLM response cache file path |
-| `MAS_LLM_CACHE_READ` / `MAS_LLM_CACHE_WRITE` | — | Turn the `llm_cache` step on — [llm-cache.md](manifests/llm-cache.md), [references/llm-cache.md](references/llm-cache.md) |
-| `MAS_LLM_MAX_TOKENS` / `MAS_LLM_MAX_COMPLETION_TOKENS` | — (no limit sent) | Output-token budget for model rows that set none; below `spec.models[]` overrides and above infra `generation` — [Output-token limits](manifests/agent.md#output-token-limits) |
-| `MAS_LLM_ON_TRUNCATION` | — | `ignore` \| `warn` \| `error` \| `escalate`; default action below `spec.models[].on_truncation` |
+| `MAS_LLM_CACHE` | — | LLM response cache file path. Overrides the LLMProxy row `cache_path` for this run. Stable form: `cache_path` on the LLMProxy row (see the table of overrides below) |
+| `MAS_LLM_CACHE_READ` / `MAS_LLM_CACHE_WRITE` | — | Turns the `llm_cache` step on or off when `spec.cache` does not say. Stable form: `RuntimeEngine` `spec.cache.read` / `write` — [llm-cache.md](manifests/llm-cache.md), [references/llm-cache.md](references/llm-cache.md) |
+| `MAS_LLM_MAX_TOKENS` / `MAS_LLM_MAX_COMPLETION_TOKENS` | — (no limit sent) | Command-line override of the output-token budget. It beats the model row and infra `generation`; an explicit `max_tokens_override` from code still wins. Stable form: `spec.models[]` or infra `spec.models.generation` — [Output-token limits](manifests/agent.md#output-token-limits) |
+| `MAS_LLM_ON_TRUNCATION` | — | Command-line default action, used when no model row sets one. Stable form: `on_truncation` on `spec.models[]` or in infra `generation` |
 | `MAS_HOME` | `$XDG_DATA_HOME/mas` | Env override for controller data root |
 | `MAS_CONTROLLER_SOCKET` | `$XDG_DATA_HOME/mas/controller.sock` | Env override for controller socket |
 
@@ -183,24 +183,38 @@ When `paths.cache_dir` is set in `config.yaml`, trace cache defaults to
 Configure MAS Lab with manifests, `config.yaml`, and CLI flags. They are
 versioned with the project and give the same result on every machine.
 
-The variables below are last-resort overrides for test harnesses and one-off
-debugging. Do not put them in `.env` files or shell profiles. They apply
+The variables below are last-minute overrides for test harnesses and one-off
+debugging. The command line reads them once, at start. The stable way to set
+any of them is the spec (the column "Stable form" below). Where both are set,
+the spec wins for the cache path, cache read and write, streaming, the CA bundle,
+the scheduler state path, `proxy.verify_ssl: false` and the skill implementation;
+the variable fills in where the spec is silent. The variable wins for the model
+fallback, the pacing keys, the output-token budget and `MAS_LLM_VERIFY_SSL=off`.
+This is the order they always had. Do not put them in
+`.env` files or shell profiles. They apply
 silently to every run in that environment, including the long-lived controller
 daemon, which keeps the environment it started with. Model and infra or runtime
 ref overrides log a warning when applied.
 
-| Variable | Overrides |
-|----------|-----------|
-| `MAS_CTL_MODEL` / `MAS_LLM_MODEL` | `spec.models` and, when `models.judge` is omitted, the eval judge default (use the experiment's `models:`) |
+| Variable | Overrides | Stable form (spec) |
+|----------|-----------|--------------------|
+| `MAS_CTL_MODEL` / `MAS_LLM_MODEL` | Last resort when no model is named anywhere else; also the eval judge default when `models.judge` is omitted | `spec.models` of the agent; the experiment's `models:` |
+| `OPENAI_BASE_URL` / `OPENAI_API_BASE` | The model address, only when no LLMProxy row sets `api_base` (a row's `api_base` wins and a warning says so) | `proxy.api_base` on an LLMProxy row |
+| `MAS_LLM_VERIFY_SSL` / `MAS_LLM_CA_BUNDLE` | TLS verification off, and a CA bundle used when the row sets none | `verify_ssl` and `ca_bundle` in the `proxy:` block of an LLMProxy row |
+| `MAS_LLM_RPM`, `MAS_LLM_MAX_IN_FLIGHT`, `MAS_LLM_SCHEDULER_*` | Pacing | `llm_scheduler` layer params — [llm-scheduler.md](manifests/llm-scheduler.md) |
+| `MAS_LLM_STREAM` | Streaming completions, when `spec.stream` is not set | `RuntimeEngine` `spec.stream` |
+| `MAS_SKILL_IMPL` | Skill implementation, when the spec names none | `spec.context_sources` or the skill entry `impl` |
+| `MAS_SKILL_STATE_DIR` | State directory seen by skill scripts and `file_tail` (set by the skill shell, not by hand) | none: the runtime sets it per session |
+| `MAS_MCE_OFFLINE` | Stubs LLM-as-judge scores | `offline: true` on the `eval_mce` step |
 | `MAS_INFRA_REFS` / `MAS_RUNTIME_REFS` | Workspace `infra_refs` / `runtime_refs` (use `--infra-ref` / `--runtime-ref`) |
 | `MAS_WORKSPACE_ROOT` | Workspace discovery from the current directory |
 | `MAS_LABS_ROOT`, `MAS_RUNS_ROOT` | `paths.labs_dir`, `paths.runs_dir` |
 | `MAS_DATA_ROOT` / `MAS_LAB_DATA` | Data root (derived from `paths.labs_dir`) |
 | `MAS_TRACE_CACHE`, `MAS_DATA_CACHE` | Trace / pipeline step cache (use `--trace-cache` / `--data-cache`) |
-| `MAS_LLM_CACHE` | Cache file path of an inserted `llm_cache` step — [llm-cache.md](manifests/llm-cache.md) |
-| `MAS_LLM_CACHE_READ` / `MAS_LLM_CACHE_WRITE` | Turn the `llm_cache` step on — [llm-cache.md](manifests/llm-cache.md) |
-| `MAS_LLM_HTTP_RETRIES` | Last-resort interactive override of extra LLM HTTP retries (`attempts = retries + 1`). Prefer a `retry` layer on the infra pipeline — [reliability.md](references/reliability.md) |
-| `MAS_LLM_HTTP_RETRY_BACKOFF` | Last-resort interactive override of LLM HTTP base backoff seconds (also disables jitter) |
+| `MAS_LLM_CACHE` | Cache file path of an inserted `llm_cache` step, when the row has no `cache_path`. Stable form: `cache_path` on the LLMProxy row — [llm-cache.md](manifests/llm-cache.md) |
+| `MAS_LLM_CACHE_READ` / `MAS_LLM_CACHE_WRITE` | Turn the `llm_cache` step on, when `spec.cache` does not say. Stable form: `spec.cache` of the `RuntimeEngine` — [llm-cache.md](manifests/llm-cache.md) |
+| `MAS_LLM_HTTP_RETRIES` | Override of extra LLM HTTP retries (`attempts = retries + 1`). Stable form: a `retry` layer on the infra pipeline — [reliability.md](references/reliability.md) |
+| `MAS_LLM_HTTP_RETRY_BACKOFF` | Override of LLM HTTP base backoff seconds (also disables jitter). Stable form: `backoff_s` of the `retry` layer |
 | `MAS_HOME`, `MAS_CONTROLLER_SOCKET` | Controller data root / socket |
 
 Secrets (`api_key`, proxy credentials) belong in the file store

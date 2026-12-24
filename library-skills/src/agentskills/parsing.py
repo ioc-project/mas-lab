@@ -37,7 +37,7 @@ def parse_skill_frontmatter(text: str) -> tuple[dict, str]:
         return {}, text.strip()
 
     yaml_block = text[3:end].strip()
-    body = text[end + 4:].strip()
+    body = text[end + 4 :].strip()
 
     meta = _parse_yaml_block(yaml_block)
     return meta, body

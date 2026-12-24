@@ -10,7 +10,7 @@
  "model_return": "{\"cache_events\":[{\"k\":\"v\"}],\"cache_layer\":\"\",\"cache_status\":\"hit\",\"correlation_id\":1,\"exec_ms\":null,\"failure_class\":\"\",\"failure_code\":\"\",\"finish_reason\":\"\",\"kind\":\"ENGINE_IO_RETURN\",\"max_tokens\":null,\"next_step\":\"STOP\",\"offered_tools\":null,\"parallel_tools\":[{\"tool_arguments\":{},\"tool_name\":\"u\"}],\"pricing\":{\"in\":0.5},\"provider_state\":{},\"queue_wait_ms\":null,\"response_kind\":\"MODEL_TEXT\",\"retry_attempts\":0,\"text\":\"ok\",\"tool_arguments\":{\"x\":2,\"y\":1},\"tool_fingerprint\":\"\",\"tool_name\":\"t\",\"truncation_retries\":0,\"usage\":{\"in\":5,\"out\":3}}",
  "nothing": "{\"kind\":\"NO_OP\"}",
  "pause": "{\"kind\":\"LIFECYCLE_PAUSE\",\"reason\":\"r\"}",
- "reply": "{\"artifacts\":[{\"a\":[1,2],\"b\":1}],\"content\":\"é密\",\"finish_reason\":\"stop\",\"kind\":\"EMIT_CLIENT_RESPONSE\",\"stream_chunks\":[\"x\"],\"task_state\":null}",
+ "reply": "{\"artifacts\":[{\"a\":[1,2],\"b\":1}],\"content\":\"é密\",\"failure_class\":\"\",\"finish_reason\":\"stop\",\"kind\":\"EMIT_CLIENT_RESPONSE\",\"stream_chunks\":[\"x\"],\"task_state\":null}",
  "resolve": "{\"answer\":{\"b\":1},\"kind\":\"HITL_RESOLVE\",\"operator_context\":{\"o\":1},\"request_id\":3,\"resolution\":\"SKIP\"}",
  "resume": "{\"kind\":\"LIFECYCLE_RESUME\"}",
  "steer": "{\"context_text\":\"c\",\"intent\":\"\",\"kind\":\"OPERATOR_STEER_RECEIVED\",\"sender\":\"\",\"source\":\"\",\"steer_id\":\"s1\"}",

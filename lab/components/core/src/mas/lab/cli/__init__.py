@@ -72,13 +72,13 @@ def app(ctx: click.Context, verbose: int, secrets_dir: str | None, secret_store:
     """
     ctx.ensure_object(dict)
     ctx.obj["verbose"] = verbose
-    from mas.ctl.session.llm_scheduler_env import install_env_overrides
+    from mas.ctl.env import install_run_settings
     from mas.runtime.entrypoint import install_host_environment
 
     # First: the host snapshot enters hostenv and the process environment is reduced to the
     # child allowlist, before anything reads the host or spawns.
     host = install_host_environment()
-    install_env_overrides()
+    install_run_settings()
 
     try:
         from mas.ctl.logging_setup import setup_logging

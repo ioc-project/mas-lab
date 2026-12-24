@@ -8,6 +8,7 @@ from pathlib import Path
 
 import click
 from mas.ctl.cli.bind_flags import control_option
+from mas.runtime import settings
 from mas.runtime.secrets.process import child_env
 
 CONFIRM_ABOVE = 500
@@ -222,6 +223,14 @@ def _confirm_large_run(spec: dict) -> None:
     help="Remove benchmark output for scenarios no longer in the experiment YAML "
     "(and unreferenced trace-cache entries when enabled in config).",
 )
+@click.option(
+    "--isolation",
+    type=click.Choice(["thread", "process"]),
+    default=None,
+    help="Where the controller runs this job: in a thread of the daemon, or in a child process of its own "
+    "(its own module state and working directory; a cancel kills the whole process group). Overrides the "
+    "`isolation` of the RuntimeEngine (workspace runtime_refs); default thread.",
+)
 def run_cmd(
     experiment_yaml: Path,
     force: bool,
@@ -251,6 +260,7 @@ def run_cmd(
     background: bool,
     allow_non_reproducible: bool,
     clean_stale: bool,
+    isolation: str | None,
     assume_yes: bool,
 ) -> None:
     """Run a benchmark from an experiment YAML via the controller daemon.
@@ -296,7 +306,7 @@ def run_cmd(
                 trace_cache_dir=trace_cache_dir,
                 data_cache_dir=data_cache_dir,
                 force_lock=force_lock,
-                flavour_name=flavour or "local",
+                flavour_name=flavour,
                 controls=list(controls),
                 infra_name=infra,
                 scheduler=plugin_override,
@@ -307,6 +317,7 @@ def run_cmd(
             )
             raise SystemExit(0 if ok else 1)
 
+    from mas.lab.cli.isolation import resolve_isolation
     from mas.lab.controller.client import ControllerClient, follow_worker
 
     spec = {
@@ -338,10 +349,13 @@ def run_cmd(
         "clean_stale": clean_stale,
         # Allowlist only. Fixture processes do not inherit the host snapshot.
         "fixture_env": child_env(lab=True),
+        # The one place the environment is read: the run settings of this command line travel with the job.
+        "settings": settings.snapshot(),
+        "isolation": resolve_isolation(isolation, overrides=overrides),
     }
     from mas.lab.secret_host import process_settings
 
-    spec["secrets"] = (settings := process_settings()) and settings.to_payload()  # the daemon refuses another store
+    spec["secrets"] = (store := process_settings()) and store.to_payload()  # the daemon refuses another store
 
     if not dry_run and not background and not assume_yes and _asks_before_running():
         _confirm_large_run(spec)

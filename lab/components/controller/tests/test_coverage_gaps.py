@@ -4,9 +4,11 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import threading
 import time
+from unittest import mock
 
 import pytest
 from mas.lab.controller.api import ControllerAPI
@@ -191,13 +193,12 @@ def test_serve_http_refuses_an_open_bind_before_it_listens(monkeypatch):
 def test_serve_http_hands_the_tls_files_to_the_server(monkeypatch):
     import mas.lab.controller.daemon as daemon_mod
     from mas.lab.controller.settings import ControllerSettings
-    from mas.runtime import hostenv
     from secret_fakes import bound_secrets
 
     started = []
     monkeypatch.setattr("uvicorn.run", lambda app, **kw: started.append(kw))
     files = {"MAS_DEMO_UI_SSL_CERTFILE": "/tmp/cert.pem", "MAS_DEMO_UI_SSL_KEYFILE": "/tmp/key.pem"}
-    with hostenv.overlay(files), bound_secrets({"ui-ingest": "secret"}):
+    with mock.patch.dict(os.environ, files), bound_secrets({"ui-ingest": "secret"}):
         daemon_mod._serve_http(host="10.0.0.8", port=9099, settings=ControllerSettings(host="10.0.0.8", token="t"))
     assert started[0]["ssl_certfile"] == "/tmp/cert.pem" and started[0]["ssl_keyfile"] == "/tmp/key.pem"
 

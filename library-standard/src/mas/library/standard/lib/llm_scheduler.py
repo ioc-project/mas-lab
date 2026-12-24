@@ -20,8 +20,9 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any, Iterator
 
+from mas.runtime import settings
 from mas.runtime.driver.executors import clock
 from mas.runtime.reliability.tables import Run
 
@@ -31,13 +32,13 @@ except ImportError:  # pragma: no cover - non-Unix
     fcntl = None  # type: ignore[assignment]
 
 _LOCK = threading.Lock()
-_POLICY: "SchedulerPolicy | None" = None
+_POLICY: ContextVar["SchedulerPolicy | None"] = ContextVar("mas_llm_scheduler_policy", default=None)
 
 _VALID_KEYS = frozenset({"provider", "model", "user"})
 
-# The environment variables a host may read for the scheduler, and the override each one sets. The host
-# (``mas-ctl``, ``mas-lab``) reads them once; this module never reads the environment. Each value is not a
-# secret, so a host may forward the names to a child (see ``mas.runtime.envkeys.declare_lab_keys``).
+# The settings that override a step's ``params``, and the override each one sets. They are run settings
+# (``mas.runtime.settings``): ``mas-ctl`` and ``mas-lab`` read the environment once and put them in the job's
+# settings, so two jobs in one process pace differently. A setting wins over the step's ``params``.
 ENV_OVERRIDES: dict[str, tuple[str, type]] = {
     "MAS_LLM_RPM": ("requests_per_minute", float),
     "MAS_LLM_MAX_IN_FLIGHT": ("max_in_flight", int),
@@ -46,44 +47,20 @@ ENV_OVERRIDES: dict[str, tuple[str, type]] = {
     "MAS_LLM_SCHEDULER_MODEL": ("model", str),
     "MAS_LLM_SCHEDULER_STATE": ("state_path", str),
 }
-ENV_KEYS = frozenset(ENV_OVERRIDES)
-
-# Explicit overrides a host (``mas-ctl``, ``mas-lab``) installs for this process.
-# The runtime never reads the environment: the CLI reads its variables once and
-# hands the values over here. Keys: ``requests_per_minute``, ``max_in_flight``,
-# ``user``, ``provider``, ``model``, ``state_path``. A key set here wins over
-# the step's ``params``.
-_OVERRIDES: dict[str, Any] = {}
-_OVERRIDE_KEYS = frozenset({"requests_per_minute", "max_in_flight", "user", "provider", "model", "state_path"})
-
-
-def install_overrides(overrides: Mapping[str, Any] | None) -> None:
-    """Replace the process-wide scheduler overrides (``None`` clears them)."""
-    unknown = set(overrides or {}) - _OVERRIDE_KEYS
-    if unknown:
-        raise ValueError(f"unknown llm_scheduler override(s): {sorted(unknown)}")
-    _OVERRIDES.clear()
-    _OVERRIDES.update({k: v for k, v in (overrides or {}).items() if v not in (None, "")})
-
 
 _DEFAULT_USER: ContextVar[str] = ContextVar("mas_llm_scheduler_default_user", default="")
 
 
 def _effective_overrides() -> dict[str, Any]:
-    out = dict(_OVERRIDES)
+    """The overrides in force for this job: its settings, plus this run's default user."""
+    out: dict[str, Any] = {}
+    for name, (key, cast) in ENV_OVERRIDES.items():
+        raw = settings.get(name).strip()
+        if raw:
+            out[key] = cast(raw)
     if not out.get("user") and _DEFAULT_USER.get():
         out["user"] = _DEFAULT_USER.get()
     return out
-
-
-def current_overrides() -> dict[str, Any]:
-    """What a spawned worker needs to reproduce: the installed overrides plus this run's default user."""
-    return _effective_overrides()
-
-
-def explicit_overrides() -> dict[str, Any]:
-    """Only what a host installed (no run default), for save and restore."""
-    return dict(_OVERRIDES)
 
 
 @contextmanager
@@ -101,11 +78,9 @@ def default_user(user: str) -> Iterator[None]:
 
 
 def resolve_state_path(path: str | Path | None = None) -> Path:
-    if path:
-        return Path(path).expanduser().resolve()
-    override = _OVERRIDES.get("state_path")
-    if override:
-        return Path(str(override)).expanduser().resolve()
+    chosen = _effective_overrides().get("state_path") or path  # the command-line setting wins, then the spec path
+    if chosen:
+        return Path(str(chosen)).expanduser().resolve()
     from mas.runtime.xdg import mas_cache_root
 
     return (mas_cache_root() / "llm_scheduler.json").resolve()
@@ -187,13 +162,12 @@ class SchedulerPolicy:
 
 
 def install_policy(policy: SchedulerPolicy | dict[str, Any] | None) -> SchedulerPolicy | None:
-    """Process-global policy so judge completions share the runtime limiter."""
-    global _POLICY
+    """The policy of this job (context), so judge completions share the runtime limiter."""
     if policy is None:
-        _POLICY = None
+        _POLICY.set(None)
         return None
     resolved = policy if isinstance(policy, SchedulerPolicy) else SchedulerPolicy.from_params(policy)
-    _POLICY = resolved
+    _POLICY.set(resolved)
     return resolved
 
 
@@ -208,7 +182,7 @@ def policy_from_pipeline(pipeline: list[dict[str, Any]] | None) -> SchedulerPoli
 
 
 def current_policy() -> SchedulerPolicy | None:
-    return _POLICY
+    return _POLICY.get()
 
 
 def reset_policy() -> None:
@@ -544,13 +518,13 @@ def infer_model(engine: Any) -> str:
     model = call_model(engine)
     if model:
         return model
-    return str(_OVERRIDES.get("model") or "")
+    return str(_effective_overrides().get("model") or "")
 
 
 def infer_provider(engine: Any, fallback: str = "") -> str:
     if fallback:
         return fallback
-    override = str(_OVERRIDES.get("provider") or "")
+    override = str(_effective_overrides().get("provider") or "")
     if override:
         return override
     from urllib.parse import urlparse

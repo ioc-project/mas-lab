@@ -315,7 +315,10 @@ def _should_pump(channel: Any, node: Node, stream_id: str, *, live: bool) -> boo
         return True
     if live and node.key is not None and not node.depends_on:
         return True
-    return bool(channel.is_sealed(stream_id) or channel.replay(stream_id))
+    if channel.is_sealed(stream_id):
+        return True
+    one = getattr(channel, "frame", None)
+    return (one(stream_id, 0) is not None) if callable(one) else bool(channel.replay(stream_id))
 
 
 def scope_parent_id(scope: str, cfg: dict[str, Any] | None, key: RunKey | None) -> str | None:

@@ -47,8 +47,8 @@ Destinations
   ``traces/`` dir).  No network access required.
 
 * ``otlp``  — Pushes spans to the configured OTel collector (e.g. the example
-  OTel server).  Requires ``endpoint`` in config or
-  ``OTEL_EXPORTER_OTLP_ENDPOINT`` env var.
+  OTel server).  Requires ``endpoint`` in config, or an ``otel`` row of a bound
+  ``Datastore`` infra (or the user connections).
 
 * ``mock``  — Same as ``otlp`` but targets the local Docker collector at
   ``http://localhost:4318``.  Start the collector first::
@@ -65,13 +65,11 @@ from typing import Any
 
 from mas.lab.benchmark.pipeline import ConfigParam, PipelineStep, StepOutput
 from mas.lab.benchmark.pipeline.executor import ExecutionContext
-from mas.runtime import hostenv
 from mas.runtime.registry import import_late
 
 logger = logging.getLogger(__name__)
 
 _MOCK_ENDPOINT = "http://localhost:4318"
-_OTLP_ENDPOINT_ENV = "OTEL_EXPORTER_OTLP_ENDPOINT"
 
 
 class ExportOtelStep(PipelineStep):
@@ -98,7 +96,7 @@ class ExportOtelStep(PipelineStep):
             default=None,
             description="OTLP HTTP endpoint. Required for destination=otlp. "
             "Defaults to http://localhost:4318 for destination=mock. "
-            "Also read from OTEL_EXPORTER_OTLP_ENDPOINT env var.",
+            "Else the endpoint of the bound 'otel' Datastore row.",
         ),
         ConfigParam("service_name", str, default="mas-runtime", description="OTel service.name resource attribute."),
         ConfigParam(
@@ -201,12 +199,11 @@ def _resolve_endpoint(destination: str, config: dict[str, Any]) -> str:
     if destination == "mock":
         return config.get("endpoint", _MOCK_ENDPOINT)
     # destination == "otlp"
-    endpoint = config.get("endpoint", "")
-    if not endpoint:
-        endpoint = hostenv.get(_OTLP_ENDPOINT_ENV, "")
+    from mas.lab.connections import resolve_otel_endpoint
+
+    endpoint = resolve_otel_endpoint(config.get("endpoint") or None)
     if not endpoint:
         raise ValueError(
-            "export_otel: destination=otlp requires 'endpoint' in config "
-            f"or the {_OTLP_ENDPOINT_ENV} environment variable."
+            "export_otel: destination=otlp requires 'endpoint' in config or an 'otel' row of a bound Datastore infra."
         )
     return endpoint

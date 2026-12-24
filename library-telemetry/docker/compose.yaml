@@ -6,8 +6,7 @@
 # `echo PASS | mas-ctl secrets set clickhouse`.
 #
 #   docker compose -f library-telemetry/docker/compose.yaml up -d
-#   export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
-#   export CLICKHOUSE_HOST=localhost
+#   mas-lab telemetry push FILE --infra library-telemetry/infra/local-otel.yaml
 name: mas-telemetry
 
 services:

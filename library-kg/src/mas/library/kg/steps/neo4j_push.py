@@ -8,17 +8,12 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-from mas.runtime import hostenv
 from mas.runtime.secrets import current_resolver
 from mas.runtime.secrets.ref import parse_secret_ref_optional
 
 from mas.library.kg.artifact import KGArtifact
 
 logger = logging.getLogger(__name__)
-
-_ENV_URI = "NEO4J_URI"
-_ENV_USER = "NEO4J_USER"
-_ENV_DATABASE = "NEO4J_DB_AGENT"
 
 
 def _resolve_conn(
@@ -29,13 +24,22 @@ def _resolve_conn(
     *,
     reveal: bool = True,
 ) -> Dict[str, str]:
-    """Resolve Neo4j connection params. Host for uri/user/database; SecretRef for password."""
-    ref = parse_secret_ref_optional(password, field="password") if reveal else None
+    """Resolve Neo4j connection params: explicit value, else the bound Datastore row, the
+    connections, the defaults.
+
+    The password is a SecretRef (explicit, else the one the row or the connections declare); it is
+    revealed here, at the call that connects, and only when *reveal*.
+    """
+    from mas.lab.connections import declared_password, resolve_neo4j_conn
+
+    lab = resolve_neo4j_conn(uri=uri, user=username, database=database)
+    raw = password or declared_password("neo4j")
+    ref = parse_secret_ref_optional(raw, field="password") if reveal else None
     return {
-        "uri": uri or hostenv.get(_ENV_URI, "bolt://localhost:7687"),
-        "username": username or hostenv.get(_ENV_USER, "neo4j"),
+        "uri": lab["uri"],
+        "username": lab["user"],
         "password": (current_resolver().reveal_or_none(ref) or "") if ref else "",
-        "database": database or hostenv.get(_ENV_DATABASE, "neo4j"),
+        "database": lab["database"],
     }
 
 
@@ -57,9 +61,9 @@ def run_neo4j_push(
 ) -> Dict[str, Any]:
     """Push a KG to Neo4j.
 
-    Connection params fall back to host values
-    (``NEO4J_URI``, ``NEO4J_USER``, ``NEO4J_DB_AGENT``). The password is a
-    SecretRef (required unless optional); none declared means no password.
+    Connection params fall back to the ``neo4j`` row of the bound ``Datastore``
+    infra, then the user connections, then the built-in defaults. The password
+    is a SecretRef (required unless optional); none declared means no password.
 
     Args:
         artifact: Input KG. Accepts a KGArtifact, a path string, or a Path

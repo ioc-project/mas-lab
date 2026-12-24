@@ -12,11 +12,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
-from mas.runtime import hostenv
-
 T = TypeVar("T")
 
-# The working directory and the environment belong to the whole process, so two calls cannot be inside a
+# The working directory belongs to the whole process, so two calls cannot be inside a
 # sandbox at once: calls are taken one after the other, across threads and event loops. A call made from inside a
 # running call goes straight in, whatever task or thread it is on: the marker below lives in the context, which a
 # task made with ``gather`` or ``create_task`` and a thread made with ``to_thread`` inherit (so a body that awaits
@@ -32,9 +30,9 @@ async def _acquire() -> None:
 
 
 class WorkdirSandbox:
-    """Tools see ``root`` as cwd / ``MAS_EXECUTE_ROOT``. Host stays outside.
+    """Tools see ``root`` as their working directory. Host stays outside.
 
-    It changes the working directory and the environment of the process, and nothing else: a body that writes by an
+    It changes the working directory of the process, and nothing else: a body that writes by an
     absolute path, or by climbing out with ``..``, writes outside ``root``. A body cannot be confined from inside its
     own process, so this sandbox says so (``confines_writes = False``) rather than promise it.
     """
@@ -71,8 +69,7 @@ class WorkdirSandbox:
         previous = os.getcwd()
         os.chdir(self.root)
         try:
-            with hostenv.overlay({"MAS_EXECUTE_ROOT": str(self.root)}):
-                return fn()
+            return fn()
         finally:
             os.chdir(previous)
 
@@ -91,7 +88,6 @@ class WorkdirSandbox:
         previous = os.getcwd()
         os.chdir(self.root)
         try:
-            with hostenv.overlay({"MAS_EXECUTE_ROOT": str(self.root)}):
-                return await fn()
+            return await fn()
         finally:
             os.chdir(previous)

@@ -108,7 +108,7 @@ mas-ctl [-v] [--env FILE] [--secrets-dir DIR] [--secret-store file|env] COMMAND 
 | Flag | Default | Description |
 | --- | --- | --- |
 | `-v` / `--verbose` | off | Repeatable. `-v` adds session hints and internal logs (cache hits, summarization) and the host each model leaf sends its requests to. `-vv` also enables `--trace-engine` when tracing (`chat`, `run-mas`). |
-| `--env FILE` | `.env` in the current directory and next to the manifest | Load this dotenv file. The file must exist. It holds non-secret settings only (such as `MAS_LLM_*`); it is not exported into child processes and is never a place for API keys. |
+| `--env FILE` | `.env` in the current directory and next to the manifest | Load this dotenv file. The file must exist. It holds non-secret last-minute overrides only (such as `MAS_LLM_*`; the stable form of each is in the spec, see [user-config.md](../user-config.md)); it is not exported into child processes and is never a place for API keys. |
 | `--secrets-dir DIR` | workspace `secrets.dir`, else `$XDG_CONFIG_HOME/mas/secrets` | Directory of the file secret store. |
 | `--secret-store file\|env` | workspace `secrets.store`, else `file` | Secret store. `env` is for development only (`MAS_SECRET_<NAME>` and `MAS_SECRET_<NAME>__<KEY>` variables). |
 

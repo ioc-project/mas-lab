@@ -54,7 +54,7 @@ the same models without OTel or `norm`, because nothing else reads
 `mas-lab kg normalize` and `kg neo4j-push` are shortcuts for the steps
 `normalize_events`, `normalize_otel` and `neo4j_push`
 (`kg:pipelines/native-to-kg.yaml`, `native-to-neo4j.yaml`). The sink is a file
-path (`-o`), an infra manifest (`--infra`, `kind: Neo4j`) or `$NEO4J_URI`.
+path (`-o`), an infra manifest (`--infra`, `kind: Neo4j`) or the `neo4j` row of a `kind: Datastore` infra.
 The default graph holds the core classes only: `Session`, `MASCall`, `AgentCall`,
 `LLMCall`, `ToolCall`, `ProcessingCall`, their States and Transitions, and the
 `MAS` / `Agent` / `LLM` / `Tool` / `Processing` catalog. One option, `categories`,
@@ -135,8 +135,11 @@ Steps 1 and 2 wrote files. To query the graph, push it to Neo4j.
 
 ```bash
 docker compose -f library-kg/docker/compose.yaml up -d
-export NEO4J_URI=bolt://localhost:7687
 ```
+
+The local Neo4j is the built-in default (`bolt://localhost:7687`). For another server, declare a
+`neo4j` row in a `kind: Datastore` infra ([Datastores](../../manifests/infra.md#datastores)) or pass
+`--uri`.
 
 `--dry-run` prints the Cypher statements (Neo4j's query language) without
 connecting. `neo4j-push` is an alias of `push`.
@@ -237,7 +240,7 @@ and the kg library. Neither exists yet.
 1. OTel→KG reuses SCOPE's `norm`; native→KG is first-party. Both target
    `scope_ontology.models.*`, and a test keeps them aligned.
 2. `kg normalize` and `kg neo4j-push` are shortcuts for pipeline steps; a path,
-   `--infra` or `$NEO4J_URI` picks the sink, and `--dry-run` needs no Neo4j.
+   `--infra` or a `neo4j` Datastore row picks the sink, and `--dry-run` needs no Neo4j.
 3. The default graph is the core classes; `categories` opts the others in
    (`capabilities`, `annotations`, `worker`, `thinking`, or `all`).
    Realtime KG means re-normalizing the whole growing file on a timer.

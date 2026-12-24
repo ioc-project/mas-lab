@@ -17,10 +17,10 @@ def apps_group() -> None:
 
 
 @apps_group.command("list")
-@click.option("--host", default=None, callback=check_host_option, help="ClickHouse host (overrides config/env).")
+@click.option("--host", default=None, callback=check_host_option, help="ClickHouse host (overrides the spec).")
 @click.option("--port", type=int, default=None, help="ClickHouse HTTP port (default 8123).")
-@click.option("--user", default=None, help="ClickHouse user (overrides config/env).")
-@click.option("--database", default=None, help="ClickHouse database (overrides config/env).")
+@click.option("--user", default=None, help="ClickHouse user (overrides the spec).")
+@click.option("--database", default=None, help="ClickHouse database (overrides the spec).")
 @click.option("--table", default="otel_traces", show_default=True, help="OTel traces table name.")
 @click.option("--start-service", is_flag=True, help="Start the 'clickhouse' service via mas-lab before querying.")
 @click.option("--json-output", "json_out", is_flag=True, help="Print result as JSON list.")
@@ -40,8 +40,8 @@ def list_apps_cmd(
     ``ServiceName``).  Rows where ``application_id`` is empty or NULL are
     included and displayed as ``(empty)``.
 
-    Connection parameters are resolved: CLI flags → $XDG_CONFIG_HOME/mas/connections.yaml
-    → CLICKHOUSE_* env vars → built-in defaults (localhost:8123). The password is the
+    Connection parameters are resolved: CLI flags → the bound infra's ``clickhouse`` Datastore row
+    → $XDG_CONFIG_HOME/mas/connections.yaml → built-in defaults (localhost:8123). The password is the
     ``password`` ref of the ``clickhouse`` connection (``{secret: NAME}``); none declared means empty.
 
     \b

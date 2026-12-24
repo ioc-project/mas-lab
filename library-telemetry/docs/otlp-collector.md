@@ -48,8 +48,8 @@ mas-lab telemetry push otel_sdk_spans.jsonl --endpoint http://localhost:4318 --d
 ```
 
 Without `--endpoint`, the collector comes from `--infra` (an infra manifest with
-an `OtelCollector` target, for example `infra/local-otel.yaml`) or
-`$OTEL_EXPORTER_OTLP_ENDPOINT`. `--dry-run` falls back to
+an `OtelCollector` target, for example `infra/local-otel.yaml`), then the `otel` row of
+the bound `kind: Datastore` infra, then the user connections file. `--dry-run` falls back to
 `http://localhost:4318` when none is set.
 
 Write OTLP/SDK JSONL without sending:
@@ -79,9 +79,9 @@ mas-lab telemetry dump <SESSION_ID> -o /tmp/session.otel.jsonl
 mas-lab telemetry dump <TRACE_HEX_ID> --by trace -o /tmp/trace.otel.jsonl
 ```
 
-Connection defaults come from `$CLICKHOUSE_HOST` (default `localhost`),
-`$CLICKHOUSE_PORT` (`8123`), `$CLICKHOUSE_USER` (`admin`) and
-`$CLICKHOUSE_DATABASE` (`default`). The password is `{secret: clickhouse}`
+Each field comes from a flag (`--host`, `--port`, `--user`, `--database`), then the `clickhouse` row of the
+bound `kind: Datastore` infra, then the user connections file, then the default (`localhost`, `8123`,
+`admin`, `default`). The password is `{secret: clickhouse}`
 (`echo PASS | mas-ctl secrets set clickhouse`). Local stack:
 [`../docker/README.md`](../docker/README.md).
 

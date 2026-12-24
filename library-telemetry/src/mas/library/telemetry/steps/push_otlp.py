@@ -27,7 +27,7 @@ def run_push_otlp(
 
     Auto-detects native ``events.jsonl`` vs OTel SDK spans input.  The collector
     endpoint is resolved from *endpoint*, else an *infra* manifest's
-    ``OtelCollector`` target, else ``$OTEL_EXPORTER_OTLP_ENDPOINT``.
+    ``OtelCollector`` target, else the ``otel`` row of the bound ``Datastore`` infra.
     """
     from mas.library.telemetry.collector.otlp import push_file
     from mas.library.telemetry.infra import OtelCollectorTarget, resolve_otel_collector

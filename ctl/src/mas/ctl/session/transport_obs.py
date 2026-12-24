@@ -29,7 +29,6 @@ A2A_SDK_OTEL_FLAG = "OTEL_INSTRUMENTATION_A2A_SDK_ENABLED"
 _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 _BOOL_ATTRS = {"enabled", "hooks", "internals", "sdk_spans", "propagate_metadata"}
-_we_set_a2a_flag = False
 
 
 def apply_sdk_span_env(config: TransportObservabilityConfig) -> bool:
@@ -37,21 +36,19 @@ def apply_sdk_span_env(config: TransportObservabilityConfig) -> bool:
 
     The SDK reads the flag once, when ``a2a.utils.telemetry`` is imported. An explicit
     ``OTEL_INSTRUMENTATION_A2A_SDK_ENABLED=true`` in the process environment is an opt-in that is left
-    alone (see ``library_ioa.plugins.a2a.otel_pin``); a resolved ``sdk_spans: true`` turns the flag on; otherwise
+    alone (see ``library_ioa.plugins.a2a.otel_pin``); a resolved ``sdk_spans: true`` turns the flag on and nothing
+    turns it off; otherwise
     the flag keeps whatever the pin set (off).
     """
-    global _we_set_a2a_flag
     a2a = config.for_protocol("a2a")
     wanted = a2a.enabled and a2a.sdk_spans
     previous = hostenv.get(A2A_SDK_OTEL_FLAG, "").strip().lower()
     imported = "a2a.utils.telemetry" in sys.modules
+    # A process-wide switch the SDK reads from ``os.environ`` once, at import: it is set here and never toggled
+    # back, so concurrent runs cannot flip it under each other.
     if wanted:
         os.environ[A2A_SDK_OTEL_FLAG] = "true"
-        _we_set_a2a_flag = True
-    elif _we_set_a2a_flag:
-        os.environ[A2A_SDK_OTEL_FLAG] = "false"
-        _we_set_a2a_flag = False
-    else:  # a fixed non-secret constant for an SDK that reads only the process environment
+    else:
         os.environ.setdefault(A2A_SDK_OTEL_FLAG, "false")
     return bool(wanted and imported and previous not in _TRUE)
 

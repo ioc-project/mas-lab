@@ -183,6 +183,27 @@ class WorkspaceConfig(RuntimeWorkspaceConfig):
             return env_refs
         return self.runtime_refs
 
+    def _inline_block(self, key: str) -> dict[str, Any]:
+        """The ``runtime:`` or ``infra:`` block, checked once against the config schema (a bad value raises)."""
+        raw = self._data.get(key)
+        if raw is None:
+            return {}
+        from mas.ctl.validate import validate_data
+
+        where = f"config.yaml: {key}"
+        validate_data({key: raw}, kind="config", source=where).raise_if_failed()
+        return dict(raw)
+
+    @property
+    def inline_runtime(self) -> dict[str, Any]:
+        """``runtime:``: a RuntimeEngine ``spec`` written in ``config.yaml`` (empty when absent)."""
+        return self._inline_block("runtime")
+
+    @property
+    def inline_infra(self) -> dict[str, Any]:
+        """``infra:``: infra rows written in ``config.yaml`` (empty when absent)."""
+        return self._inline_block("infra")
+
     @property
     def middleware_refs(self) -> list[str]:
         from mas.runtime.layers.call_kinds import as_str_list
@@ -221,13 +242,29 @@ class WorkspaceConfig(RuntimeWorkspaceConfig):
         return str(self.mas_ctl.get("cache") or "").strip().lower() == "read-only"
 
     @property
+    def flavour(self) -> str | None:
+        """``mas_ctl.flavour``: the Flavour a session runs when ``--flavour`` is not given."""
+        return str(self.mas_ctl.get("flavour") or "").strip() or None
+
+    @property
+    def benchmark_flavour(self) -> str | None:
+        """``mas_lab.benchmark_flavour``: the Flavour a benchmark runs when the CLI and the experiment name none."""
+        lab = self._data.get("mas_lab")
+        return str((lab.get("benchmark_flavour") if isinstance(lab, dict) else "") or "").strip() or None
+
+    @property
+    def dotenv_name(self) -> str | None:
+        """``mas_ctl.env``: the dotenv file name, relative to the workspace root."""
+        return str(self.mas_ctl.get("env") or "").strip() or None
+
+    @property
     def deployment_name(self) -> str | None:
         dep = self.mas_ctl.get("deployment")
         return str(dep) if dep else None
 
     @property
     def runtime_id(self) -> str | None:
-        rid = self.mas_ctl.get("runtime_id") or self.mas_ctl.get("kernel")
+        rid = self.mas_ctl.get("runtime_id")
         return str(rid) if rid else None
 
     @property

@@ -94,12 +94,12 @@ class ChainHandles(Mapping[str, StackHandle]):
             else:
                 self.delegations_failed += 1
 
-    def answer(self, to: str, sender: str, text: str, *, failed: bool = False) -> None:
+    def answer(self, to: str, sender: str, text: str, *, failed: bool = False, failure_class: str = "") -> None:
         """The user mailbox: what an agent said to a user (``user`` or ``user:<id>``) from any turn. A plain ``user``
         is the user of the request the turn belongs to: the endpoint that request came in by."""
         if to == "user":
             to = self.ingress.get(trace_of(merge_headers(None).get("traceparent")), to)
-        self.mailbox.say(to, sender, text, failed=failed)
+        self.mailbox.say(to, sender, text, failed=failed, failure_class=failure_class)
 
     @property
     def answers(self) -> list[tuple[str, str, str]]:

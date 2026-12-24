@@ -37,10 +37,10 @@ def test_env_var_used_when_runtime_silent(monkeypatch):
     assert _cache_write_enabled({}) is True
 
 
-def test_runtime_field_wins_over_env_var(monkeypatch):
+def test_env_var_wins_over_runtime_field(monkeypatch):
     monkeypatch.setenv("MAS_LLM_CACHE_READ", "false")
     rt = _runtime({"read": True})
-    assert _cache_read_enabled(rt) is True
+    assert _cache_read_enabled(rt) is False
 
 
 def test_cli_override_wins_over_everything(monkeypatch):

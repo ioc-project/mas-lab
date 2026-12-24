@@ -87,9 +87,21 @@ Refs merge left to right:
 
 1. Workspace `infra_refs`. The `MAS_INFRA_REFS` env var replaces this list when set.
 2. The user `default_infra`, only when the workspace lists no refs.
-3. Each CLI `--infra-ref`.
+3. The `infra:` block of `config.yaml`, if any: the same properties as `spec` of a bundle, written inline (see below). It wins over the files of step 1.
+4. Each CLI `--infra-ref`. It replaces steps 1 and 2; the inline block of step 3 still applies, under it.
 
 The merge drops duplicates.
+
+The same rows can be written inline in `config.yaml`, with no file, and changed from the command line:
+
+```yaml
+# config.yaml
+infra:
+  stores:
+    neo4j: {uri: "bolt://localhost:7687", user: neo4j, password: {secret: neo4j-password}}
+```
+
+`--override workspace:infra.stores.neo4j.uri=bolt://other:7687` changes one value for one run. `includes`, `entries`, `proxy`, `server` and `runtime_engine` are not accepted inline; use `infra_refs`, `providers` and `runtime:`.
 When nothing is configured, the runtime uses `standard:production` (direct OpenAI).
 `standard:local-tools` is always merged first (see [Local tool source](#local-tool-source)).
 
@@ -179,7 +191,7 @@ How steps land there:
 | `ToolServerRegistry` | MCP endpoint to consume or deploy, or local tool/skill paths (`protocol: local`) | `tool_servers[]` |
 | `ArtifactLibraryRegistry` | Remote skill and prompt libraries (GitHub, static HTTP index, later MCP) | `libraries[]` |
 | `Application` | Named service and A2A agent endpoints | `endpoints` |
-| `Datastore` | Named data-store connections (read by `mas-lab` pipeline steps) | `stores` |
+| `Datastore` | Named data-store connections (Neo4j, ClickHouse, OpenTelemetry, any other name). See [Datastores](#datastores) | `stores` |
 | `ServiceBundle` | Processes or compose stacks started by `service_start` / `service_stop` | `services` |
 | `ToolRegistry` | Logical tool-set id → JSON tool index path | `tools[]` |
 | `ToolProvider` | Semantic tool name → in-process implementation | `tools{}` |
@@ -192,6 +204,33 @@ How steps land there:
 | `Memory` | Where a memory lives, named once so several Flavours share it: an address (`sqlite:` or a scheme a memory plugin serves), a secret reference and the backend's own settings. A Flavour's `bind.memory.<name>: {row: NAME}` links a memory to it. See [Memory](../design/memory.md) | `url`, `secret`, backend settings |
 | `Authorization` | Named policies: who may call, apart from who they are. A chain row names one with `authorize`. See [Authorization](../references/authorization.md) | `policies[]` |
 | `LifecycleHook` | `lifecycle_hook` plugins `mas-ctl` calls when an exposure or a run opens or closes, each with its `params`. See [Lifecycle hooks](../references/lifecycle-hooks.md) | `hooks[]` |
+
+### Datastores
+
+A `Datastore` row names the stores a lab step or exporter talks to. The spec is the stable configuration; a CLI
+flag or an environment variable is only a last-minute override. Precedence: CLI, then spec, then default.
+
+```yaml
+apiVersion: infra/v1
+kind: Datastore
+metadata: {name: stores}
+spec:
+  stores:
+    neo4j:
+      uri: bolt://localhost:7687
+      user: neo4j
+      database: neo4j
+      password: {secret: neo4j}
+    otel:
+      endpoint: http://localhost:4318
+      protocol: http
+      service_name: my-lab
+```
+
+Well-known names: `neo4j` (`uri`, `user`, `database`, `password`), `clickhouse` (`host`, `port`, `user`, `database`,
+`uri`, `table`, `password`) and `otel` (`endpoint`, `protocol`, `service_name`, `app_name`). Any other name is a free
+mapping. A `password` must be a SecretRef, a `uri` or `endpoint` must not hold credentials, and a `port` is an
+integer. When two files name the same store, the later one replaces the earlier one.
 
 ### Service bundles
 

@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from mas.lab.benchmark.execution.roles import MAX_SPENT_ATTEMPTS, AttemptRecord, Executor, Retrier
+from mas.runtime.reliability.classes import failure_class_of as exception_failure_class
 from mas.runtime.reliability.classify import is_gateway_refused_text
 
 _FATAL_RUN_MARKERS = (
@@ -69,6 +70,21 @@ def lab_run_error_is_retryable(error: str, *, status: str) -> bool:
     return not any(marker in text for marker in _FATAL_RUN_MARKERS)
 
 
+def failure_class_of(source: object) -> str:
+    """The :class:`~mas.runtime.reliability.classes.FailureClass` value a failure carries, or ``""``.
+
+    ``source`` is an exception (its cause chain is searched for a ``ClassifiedFailure``) or a runner
+    result mapping that names it (``failure_class``, or the same key in its ``metadata``).
+    """
+    if isinstance(source, BaseException):
+        return exception_failure_class(source)
+    if isinstance(source, dict):
+        meta = source.get("metadata")
+        found = source.get("failure_class") or (meta.get("failure_class") if isinstance(meta, dict) else "")
+        return str(found or "")
+    return ""
+
+
 def retry_after_seconds(error: str) -> float | None:
     """Seconds an endpoint asked the caller to wait, parsed from the error text."""
     text = error or ""
@@ -99,6 +115,10 @@ class RunOutcome:
     output: str
     attempts: int
     """Attempts spent on this run across every round, including ``attempts_before``."""
+    failure_class: str = ""
+    """The last failure's class (``""`` when the run completed or the failure had none)."""
+    stopped: str = ""
+    """Why the retrier stopped, when the run ended in error (``"not retried: fatal failure"``)."""
 
 
 async def run_with_retrier(
@@ -122,12 +142,14 @@ async def run_with_retrier(
         status, error = done.status, done.error
         if status != "error" and not executor.is_complete(done.result, status=status, error=error):
             status, error = "error", error or "incomplete"
-        history.append(AttemptRecord(status, error, done.fatal))
+        history.append(AttemptRecord(status, error, done.fatal, done.failure_class))
         if status != "error":
             return RunOutcome(done.result, status, error, done.output, len(history))
         decision = retrier.decide(history)
         if not decision.retry:
-            return RunOutcome(done.result, status, error, done.output, len(history))
+            return RunOutcome(
+                done.result, status, error, done.output, len(history), done.failure_class, decision.reason
+            )
         if on_retry is not None:
             on_retry(len(history), error)
         if decision.delay_s > 0:

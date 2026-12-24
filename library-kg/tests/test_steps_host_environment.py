@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""KG steps read hosts from hostenv and secrets from SecretRef."""
+"""KG steps read hosts from the bound Datastore row and secrets from SecretRef."""
 
 from __future__ import annotations
 
@@ -9,14 +9,15 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from mas.runtime import hostenv
 from secret_fakes import bound_secrets
 
 from mas.library.kg.steps import embed_states as es
 from mas.library.kg.steps import neo4j_dump as nd
 
 
-def test_neo4j_dump_connection_comes_from_the_host_and_secret_store(monkeypatch, tmp_path) -> None:
+def test_neo4j_dump_connection_comes_from_the_bound_row_and_secrets(monkeypatch, tmp_path) -> None:
+    from mas.ctl.workspace.config import bind_infra_refs
+
     seen: dict = {}
 
     def fake_fetch(**kw):
@@ -24,13 +25,14 @@ def test_neo4j_dump_connection_comes_from_the_host_and_secret_store(monkeypatch,
         return {"nodes": [{"id": "n"}], "edges": []}
 
     monkeypatch.setattr("mas.library.kg.neo4j.dump.fetch_kg_from_neo4j", fake_fetch)
-    env = {
-        "NEO4J_URI": "bolt://db:7687",
-        "NEO4J_USER": "kg",
-        "NEO4J_DB_AGENT": "agents",
-    }
+    store = tmp_path / "stores.yaml"
+    store.write_text(
+        "apiVersion: infra/v1\nkind: Datastore\nmetadata: {name: s}\nspec:\n  stores:\n"
+        "    neo4j: {uri: 'bolt://db:7687', user: kg, database: agents}\n",
+        encoding="utf-8",
+    )
     out = tmp_path / "kg" / "out.jsonld"
-    with hostenv.overlay(env), bound_secrets({"neo4j": "pw"}):
+    with bind_infra_refs([str(store)]), bound_secrets({"neo4j": "pw"}):
         artifact = nd.run_neo4j_dump(session_id="s", output_path=out, password={"secret": "neo4j"})
     assert (seen["uri"], seen["username"], seen["password"], seen["database"]) == (
         "bolt://db:7687",

@@ -8,7 +8,7 @@
 # image. Clone ioc-project/scope and use deploy/docker-compose.
 #
 #   docker compose -f library-kg/docker/compose.yaml up -d
-#   export NEO4J_URI=bolt://localhost:7687
+#   mas-lab kg push KG.jsonld   # bolt://localhost:7687 is the default
 name: mas-kg
 
 services:

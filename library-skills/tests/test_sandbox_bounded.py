@@ -61,26 +61,38 @@ def test_children_of_a_timed_out_script_are_stopped(tmp_path: Path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="setrlimit is POSIX")
-def test_a_spec_can_lower_the_cpu_limit_of_a_script(tmp_path: Path, monkeypatch):
-    from mas.runtime import hostenv
+def test_a_spec_can_lower_the_cpu_limit_of_a_script(tmp_path: Path):
     from sandbox.runner import tool_limits
 
-    if not hostenv.installed():  # run alone, no harness has installed the host environment
-        monkeypatch.setattr(hostenv, "_INSTALLED", True)
-        monkeypatch.setattr(hostenv, "_HOST", os.environ)
-
+    one = {"MAS_TOOL_CPU_LIMIT_S": "1", "MAS_TOOL_MEMORY_LIMIT_MB": "128"}
     assert tool_limits() == (60, 512 * 1024 * 1024)
-    with hostenv.overlay({"MAS_TOOL_CPU_LIMIT_S": "1", "MAS_TOOL_MEMORY_LIMIT_MB": "128"}):
-        assert tool_limits() == (1, 128 * 1024 * 1024)
-        script = tmp_path / "spin.py"
-        script.write_text("while True:\n    pass\n", encoding="utf-8")
-        started = time.monotonic()
-        result = run_script(script, cwd=tmp_path, timeout=30)
-        assert not result.ok and time.monotonic() - started < 20  # killed by the CPU limit, not the timeout
-    with hostenv.overlay({"MAS_TOOL_CPU_LIMIT_S": "9999", "MAS_TOOL_MEMORY_LIMIT_MB": "99999"}):
-        assert tool_limits() == (60, 512 * 1024 * 1024)  # never raised
-    with hostenv.overlay({"MAS_TOOL_CPU_LIMIT_S": "soon"}):
-        assert tool_limits() == (60, 512 * 1024 * 1024)
+    assert tool_limits(one) == (1, 128 * 1024 * 1024)
+    script = tmp_path / "spin.py"
+    script.write_text("while True:\n    pass\n", encoding="utf-8")
+    started = time.monotonic()
+    result = run_script(script, cwd=tmp_path, timeout=30, env_extra=one)
+    assert not result.ok and time.monotonic() - started < 20  # killed by the CPU limit, not the timeout
+    assert tool_limits({"MAS_TOOL_CPU_LIMIT_S": "9999", "MAS_TOOL_MEMORY_LIMIT_MB": "99999"}) == (
+        60,
+        512 * 1024 * 1024,
+    )  # never raised
+    assert tool_limits({"MAS_TOOL_CPU_LIMIT_S": "soon"}) == (60, 512 * 1024 * 1024)
+
+
+def test_the_limits_of_a_session_come_from_its_own_spec():
+    from types import SimpleNamespace
+
+    from mas.library.skills.plugins.sk_shell import _tool_limit_env
+    from mas.runtime.contracts.session_handles import SessionHandles
+
+    def ctx(spec):
+        return SimpleNamespace(handles=SessionHandles(current_spec=spec))
+
+    assert _tool_limit_env(None) == {}
+    spec = {"governance": [{"resource_limit": {"max_cpu_s": 9, "tool_max_cpu_s": 7, "tool_max_memory_mb": 64}}]}
+    with_limits = _tool_limit_env(ctx(spec))
+    assert with_limits == {"MAS_TOOL_CPU_LIMIT_S": "7", "MAS_TOOL_MEMORY_LIMIT_MB": "64"}
+    assert _tool_limit_env(ctx({"governance": []})) == {}  # another session's spec has none
 
 
 class _Broken:
@@ -159,17 +171,12 @@ def test_an_interrupt_while_waiting_kills_the_group(monkeypatch: pytest.MonkeyPa
         run_bounded([sys.executable, "-c", "import time; time.sleep(60)"], timeout=5)
 
 
-def test_an_infinite_limit_lowers_nothing_and_does_not_crash(monkeypatch: pytest.MonkeyPatch):
+def test_an_infinite_limit_lowers_nothing_and_does_not_crash():
     # kills: float('inf') passing the >= 1 check and int(inf) raising OverflowError out of tool_limits
-    from mas.runtime import hostenv
     from sandbox.runner import tool_limits
 
-    if not hostenv.installed():
-        monkeypatch.setattr(hostenv, "_INSTALLED", True)
-        monkeypatch.setattr(hostenv, "_HOST", os.environ)
     for raw in ("inf", "Infinity", "1e999"):
-        with hostenv.overlay({"MAS_TOOL_CPU_LIMIT_S": raw, "MAS_TOOL_MEMORY_LIMIT_MB": raw}):
-            assert tool_limits() == (60, 512 * 1024 * 1024)
+        assert tool_limits({"MAS_TOOL_CPU_LIMIT_S": raw, "MAS_TOOL_MEMORY_LIMIT_MB": raw}) == (60, 512 * 1024 * 1024)
 
 
 def test_carriage_returns_become_newlines_as_text_mode_did():

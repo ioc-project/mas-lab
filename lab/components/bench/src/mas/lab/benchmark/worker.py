@@ -53,7 +53,7 @@ def run_benchmark_sync(
     experiment_yaml: str | Path,
     *,
     overrides: Optional[list[str]] = None,
-    flavour_name: str = "local",
+    flavour_name: Optional[str] = None,
     controls: Optional[list[str]] = None,
     force: bool = False,
     run: Optional[str] = None,
@@ -87,7 +87,8 @@ def run_benchmark_sync(
     experiment_yaml:
         Path to the experiment YAML file.
     flavour_name:
-        Runtime flavour (default ``"local"``).
+        Runtime flavour. Omitted: the experiment's ``default_flavour``, then ``mas_lab.benchmark_flavour`` of
+        ``config.yaml``, then ``"local"``.
     force:
         Always create a new run, ignoring completed/interrupted prior runs.
     run:

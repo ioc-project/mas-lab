@@ -60,8 +60,7 @@ steps:
     type: neo4j_push
     depends_on: [validate]
     config:
-      # Connection resolved from DatastoreSpec; falls back to env vars:
-      #   NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD, NEO4J_DB_AGENT
+      # Connection falls back to the `neo4j` row of the bound Datastore infra.
       database: neo4j
       dry_run: false
       batch_size: 200

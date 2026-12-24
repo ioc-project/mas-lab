@@ -184,7 +184,7 @@ Command notes:
 | `verify` | `--level` defaults to `L3`. `--fail` exits with code 1 when any check fails. |
 | `inspect` | Prints span, trace and `mas.boundary` counts as JSON. |
 | `compare` | `--strict/--no-strict` (default strict). |
-| `push` | `--infra` reads the endpoint from an infra manifest. Without either flag the endpoint comes from `$OTEL_EXPORTER_OTLP_ENDPOINT`. `--dry-run` converts and summarizes without sending. |
+| `push` | `--infra` reads the endpoint from an infra manifest. Without either flag the endpoint comes from the `otel` row of the bound `Datastore` infra. `--dry-run` converts and summarizes without sending. |
 | `dump` | From core `mas-lab`. `--by session` (default, the ClickHouse `session_id` column), `--by run` or `--by trace` (hex trace id). |
 | `kinds` | Lists native event kinds that have a registered span handler. |
 
@@ -202,7 +202,7 @@ The step functions in `mas.library.telemetry.steps` are plain Python and do not 
 | `steps.verify_spans` | `run_verify_spans(spans_path, *, spanspec_level, spanspec_strictness, fail_on_error)` | structural + schema + SpanSpec |
 | `steps.compare_spans` | `run_compare_spans(reference, candidate, *, strict, output_path)` | structural span parity |
 | `steps.compare_spans` | `run_compare_spans_multi(reference, candidates, *, strict)` | one reference vs many candidates |
-| `steps.push_otlp` | `run_push_otlp(spans_path, *, endpoint, infra, service_name, app_name, dry_run)` | push to OTLP collector (endpoint from `endpoint`, an infra manifest, or `$OTEL_EXPORTER_OTLP_ENDPOINT`) |
+| `steps.push_otlp` | `run_push_otlp(spans_path, *, endpoint, infra, service_name, app_name, dry_run)` | push to OTLP collector (endpoint from `endpoint`, an infra manifest, or the bound `otel` Datastore row) |
 
 ## API reference
 

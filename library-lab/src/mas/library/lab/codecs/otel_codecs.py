@@ -76,7 +76,7 @@ def _resolve_ch_conn(store: DatastoreSpec) -> dict[str, Any]:
 
     Resolution order:
     1. Fields set on *store* (host, port, user, database), ``store.uri`` over host and port
-    2. ``resolve_clickhouse_conn()`` for any missing fields (connections.yaml → host → defaults)
+    2. ``resolve_clickhouse_conn()`` for any missing fields (bound Datastore row → connections.yaml → defaults)
     3. ``store.password`` SecretRef (required unless optional); unset means no password
     """
     from mas.lab.connections import resolve_clickhouse_conn, reveal_password
@@ -128,8 +128,12 @@ class OtlpOtelCodec(Codec):
 
         if self.store.uri:
             endpoint = self.store.uri.rstrip("/")
-        else:
+        elif self.store.host or self.store.port:
             endpoint = f"http://{self.store.host or 'localhost'}:{self.store.port or 4318}"
+        else:
+            from mas.lab.connections import resolve_otel_endpoint
+
+            endpoint = resolve_otel_endpoint().rstrip("/") or "http://localhost:4318"
         if not isinstance(artifact, (str, Path, list)):
             raise TypeError(f"OtlpOtelCodec.encode: expected list[dict] or Path, got {type(artifact)!r}")
         with tempfile.TemporaryDirectory() as tmp:

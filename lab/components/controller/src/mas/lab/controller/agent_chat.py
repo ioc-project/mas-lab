@@ -85,10 +85,8 @@ def _quiet_logging_for_chat() -> None:
     """Suppress exchange logs; UI chat must not capture CLI-style stdout."""
 
     from mas.ctl.logging_setup import setup_logging
-    from mas.runtime import hostenv
 
-    with hostenv.overlay({"LOG_LEVEL": ""}):
-        setup_logging(verbosity=0)
+    setup_logging(verbosity=0, log_level="WARNING")  # whatever LOG_LEVEL the daemon was started with
     logging.getLogger("mas.runtime").setLevel(logging.WARNING)
     logging.getLogger("mas.ctl").setLevel(logging.WARNING)
 

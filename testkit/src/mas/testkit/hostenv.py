@@ -5,8 +5,8 @@
 * Tests see ``os.environ`` (so ``monkeypatch.setenv`` works) as the host environment.
 * Every test runs with a store holding ``secret`` for each LLM provider default name (``slim`` a
   SLIM-sized value; not ``neo4j``, ``clickhouse``, ``hf`` or ``ui-ingest``); a test marked
-  ``no_secrets`` runs with no store. The process resolver and the overlay a test leaves
-  behind are put back as they were, so tests do not depend on the order they run in.
+  ``no_secrets`` runs with no store. The process resolver a test leaves
+  behind is put back as it was, so tests do not depend on the order they run in.
 """
 
 from __future__ import annotations
@@ -32,9 +32,7 @@ def _host_environment():
     from mas.runtime import hostenv
 
     hostenv.install(os.environ)
-    hostenv.clear_overlay(tuple(hostenv.overlay_snapshot()))
     yield
-    hostenv.clear_overlay(tuple(hostenv.overlay_snapshot()))
     hostenv.install(os.environ)
 
 

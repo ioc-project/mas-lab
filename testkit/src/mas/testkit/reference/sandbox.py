@@ -13,8 +13,6 @@ import weakref
 from pathlib import Path
 from unittest import mock
 
-from mas.runtime import hostenv
-
 _JAILED: list[Path] = []  # the places whose bodies may write only inside them: set while such a body runs
 
 
@@ -63,7 +61,7 @@ class _Base:
     def run(self, fn, *, tool_name: str = ""):
         previous = self._enter()
         try:
-            with hostenv.overlay({"MAS_EXECUTE_ROOT": str(self.root)}), jailed(self.root):
+            with jailed(self.root):
                 return fn()
         finally:
             os.chdir(previous)
@@ -73,7 +71,7 @@ class _Base:
         async with lock:
             previous = self._enter()
             try:
-                with hostenv.overlay({"MAS_EXECUTE_ROOT": str(self.root)}), jailed(self.root):
+                with jailed(self.root):
                     return await fn()
             finally:
                 os.chdir(previous)

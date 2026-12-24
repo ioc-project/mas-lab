@@ -20,11 +20,12 @@ Manifest shape (``kind: Infra``)::
           protocol: otlp-http                  # only otlp-http today
           app_name: my-app                     # optional application_id override
 
-Resolution precedence for the endpoint: explicit call arg → manifest
-``endpoint`` → ``$OTEL_EXPORTER_OTLP_ENDPOINT``. Setting the standard env var
-is a shortcut for shipping ``infra/local-otel.yaml`` — you do not need a
-manifest file when the env is set. ClickHouse read-back is the same idea with
-``$CLICKHOUSE_HOST`` vs ``infra/local-clickhouse.yaml``.
+Resolution precedence for the endpoint: explicit call arg → this manifest's
+``endpoint`` → the ``otel`` row of the bound ``kind: Datastore`` infra → the user
+connections file → the ``OTEL_EXPORTER_OTLP_ENDPOINT`` setting. ClickHouse read-back is the same
+with the ``clickhouse`` row and the ``CLICKHOUSE_*`` settings. No environment variable is read
+here: the stable configuration is the spec; the settings are what the command line read from the
+shell, the last fallback.
 """
 
 from __future__ import annotations
@@ -33,12 +34,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from mas.runtime import hostenv
+from mas.runtime import settings
 from mas.runtime.secrets import load_checked_document
 
 OTEL_COLLECTOR_KIND = "OtelCollector"
 CLICKHOUSE_KIND = "ClickHouse"
-_ENDPOINT_ENV = "OTEL_EXPORTER_OTLP_ENDPOINT"
 
 
 @dataclass(frozen=True)
@@ -51,33 +51,33 @@ class OtelCollectorTarget:
     app_name: str = ""
 
     def resolved_endpoint(self, override: Optional[str] = None) -> str:
-        """Endpoint with precedence: *override* → manifest → ``$OTEL_..._ENDPOINT``."""
-        return override or self.endpoint or hostenv.get(_ENDPOINT_ENV, "")
+        """Endpoint with precedence: *override* → this target → the ``OTEL_EXPORTER_OTLP_ENDPOINT`` setting."""
+        return override or self.endpoint or settings.get("OTEL_EXPORTER_OTLP_ENDPOINT")
 
 
 @dataclass(frozen=True)
 class ClickHouseTarget:
     """A resolved ClickHouse read-back target (collector persistence)."""
 
-    host: str = "localhost"
-    port: int = 8123
-    database: str = "default"
-    user: str = "default"
+    host: str = ""
+    port: int = 0
+    database: str = ""
+    user: str = ""
     password: object = None
     table: str = "otel_traces"
     uri: str = ""
 
     def resolved_host(self) -> str:
-        return self.host or hostenv.get("CLICKHOUSE_HOST", "localhost")
+        return self.host or settings.get("CLICKHOUSE_HOST") or "localhost"
 
     def resolved_port(self) -> int:
-        return self.port or int(hostenv.get("CLICKHOUSE_PORT", "8123"))
+        return self.port or int(settings.get("CLICKHOUSE_PORT") or 8123)
 
     def resolved_database(self) -> str:
-        return self.database or hostenv.get("CLICKHOUSE_DATABASE", "default")
+        return self.database or settings.get("CLICKHOUSE_DATABASE") or "default"
 
     def resolved_user(self) -> str:
-        return self.user or hostenv.get("CLICKHOUSE_USER", "default")
+        return self.user or settings.get("CLICKHOUSE_USER") or "default"
 
 
 def resolve_otel_collector(
@@ -85,55 +85,48 @@ def resolve_otel_collector(
     *,
     endpoint: str | None = None,
 ) -> OtelCollectorTarget:
-    """Resolve an OTel collector the same way a live export would.
+    """Resolve an OTel collector.
 
-    ``$OTEL_EXPORTER_OTLP_ENDPOINT`` is a shortcut for a one-target
-    ``OtelCollector`` infra manifest. Precedence: *endpoint* → *infra* → env.
+    Precedence: *endpoint* → *infra* manifest → the bound ``otel`` Datastore row → the user connections.
     """
+    from mas.lab.connections import bound_row, resolve_otel_endpoint
     from mas.runtime.secrets.url import check_url_has_no_credentials
 
     if endpoint:
         check_url_has_no_credentials(endpoint, field="endpoint")
-    if infra is not None:
-        target = otel_collector_target(infra)
-        resolved = target.resolved_endpoint(endpoint)
-        if not resolved:
-            raise ValueError(f"no OTLP endpoint — infra {infra!r} has an empty endpoint and ${_ENDPOINT_ENV} is unset")
-        return OtelCollectorTarget(
-            endpoint=resolved,
-            protocol=target.protocol,
-            service_name=target.service_name,
-            app_name=target.app_name,
-        )
-    resolved = (endpoint or hostenv.get(_ENDPOINT_ENV, "")).strip()
+    target = otel_collector_target(infra) if infra is not None else OtelCollectorTarget(endpoint="")
+    resolved = (endpoint or target.endpoint or resolve_otel_endpoint()).strip()
     if not resolved:
         raise ValueError(
-            "no OTLP endpoint — pass infra=, endpoint=, or set "
-            f"${_ENDPOINT_ENV} (env is a shortcut for local-otel.yaml)"
+            "no OTLP endpoint: pass endpoint=, an infra= manifest, or declare an 'otel' row in a bound "
+            "`kind: Datastore` infra"
         )
-    return OtelCollectorTarget(endpoint=resolved)
+    row = bound_row("otel") if infra is None else {}
+    return OtelCollectorTarget(
+        endpoint=resolved,
+        protocol=target.protocol if infra is not None else "otlp-http",
+        service_name=target.service_name or str(row.get("service_name") or ""),
+        app_name=target.app_name or str(row.get("app_name") or ""),
+    )
 
 
 def resolve_clickhouse(
     infra: str | Path | Dict[str, Any] | None = None,
 ) -> ClickHouseTarget:
-    """Resolve ClickHouse from an infra manifest, or from ``CLICKHOUSE_*`` env.
-
-    ``$CLICKHOUSE_HOST`` is a shortcut for ``infra/local-clickhouse.yaml``.
-    """
+    """Resolve ClickHouse: the *infra* manifest's target, else the bound ``clickhouse`` row, the user connections
+    and the built-in defaults (the password is the SecretRef they declare, never a value)."""
     if infra is not None:
         return clickhouse_target(infra)
-    host = hostenv.get("CLICKHOUSE_HOST", "").strip()
-    if not host:
-        raise ValueError(
-            "no ClickHouse host — pass infra= or set $CLICKHOUSE_HOST (env is a shortcut for local-clickhouse.yaml)"
-        )
+    from mas.lab.connections import declared_password, resolve_clickhouse_conn
+
+    conn = resolve_clickhouse_conn()
     return ClickHouseTarget(
-        host=host,
-        port=int(hostenv.get("CLICKHOUSE_PORT", "8123")),
-        database=hostenv.get("CLICKHOUSE_DATABASE", "default"),
-        user=hostenv.get("CLICKHOUSE_USER", "default"),
-        password=None,
+        host=conn["host"],
+        port=conn["port"],
+        database=conn["database"],
+        user=conn["user"],
+        password=declared_password("clickhouse") or None,
+        uri=conn["uri"],
     )
 
 
@@ -194,10 +187,10 @@ def clickhouse_target(
         raise ValueError(f"no {CLICKHOUSE_KIND!r} target in infra manifest" + (f" (name={name!r})" if name else ""))
     t = candidates[0]
     return ClickHouseTarget(
-        host=str(t.get("host") or "localhost"),
-        port=int(t.get("port") or 8123),
-        database=str(t.get("database") or "default"),
-        user=str(t.get("user") or "default"),
+        host=str(t.get("host") or ""),
+        port=int(t.get("port") or 0),
+        database=str(t.get("database") or ""),
+        user=str(t.get("user") or ""),
         password=t.get("password") or None,
         table=str(t.get("table") or "otel_traces"),
         uri=str(t.get("uri") or ""),

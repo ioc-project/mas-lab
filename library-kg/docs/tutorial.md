@@ -87,16 +87,10 @@ docker compose -f library-kg/docker/compose.yaml ps   # wait until healthy
 
 The Neo4j Browser is at <http://localhost:7474>.
 
-Connection settings resolve as: explicit flag, then infra manifest, then environment. The
-simplest option is the environment:
-
-```bash
-export NEO4J_URI=bolt://localhost:7687
-```
-
-`NEO4J_URI` is a shortcut for the shipped manifest
-[`infra/local-neo4j.yaml`](../infra/local-neo4j.yaml), which you can also pass with
-`--infra`. The manifest holds a SecretRef, never the password
+Connection settings resolve as: explicit flag, then `--infra` manifest, then the `neo4j` row of the
+bound `kind: Datastore` infra, then the user connections file, then the default
+(`bolt://localhost:7687`, which matches the compose file). The shipped manifest is
+[`infra/local-neo4j.yaml`](../infra/local-neo4j.yaml); pass it with `--infra`. The manifest holds a SecretRef, never the password
 (`echo PASS | mas-ctl secrets set neo4j`). With the authentication-free compose file,
 store an empty value (`echo | mas-ctl secrets set neo4j`).
 
@@ -342,7 +336,7 @@ list of Cypher strings. Then push for real (needs `uv pip install -e
 
 ```bash
 mas-lab kg push /tmp/tutorial-kg.jsonld --infra library-kg/infra/local-neo4j.yaml
-# or, with NEO4J_URI exported:
+# or, with the default local Neo4j:
 mas-lab kg push /tmp/tutorial-kg.jsonld
 ```
 

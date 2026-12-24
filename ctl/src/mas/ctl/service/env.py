@@ -1,6 +1,6 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""The environment of a service child, and what a service exports to the run.
+"""The environment of a service child, and what a service exports to its job.
 
 A declared ``env:`` map for a child process: plain strings, or SecretRefs revealed at spawn.
 
@@ -17,12 +17,13 @@ OTLP endpoint or store address with a user in it (``HTTPS_PROXY: user@proxy:3128
 
 from __future__ import annotations
 
-import threading
-from collections.abc import Hashable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, Union
 
 from mas.ctl.service.spec import ServiceSpec
-from mas.runtime import hostenv
+from mas.runtime import hostenv, settings
 from mas.runtime.envkeys import BASE_KEYS, CHILD_KEYS
 from mas.runtime.secrets import SecretRef, SecretRefError, child_env, prepare_manifest
 from mas.runtime.secrets.resolver import reveal_mapping
@@ -80,48 +81,39 @@ def build_env(
     return env
 
 
-# name -> (value, holders): one process may run several benchmarks (the controller daemon), so what a
-# service exports to the run (the hostenv overlay) is shared and counted.
-_EXPORTED: dict[str, tuple[str, int]] = {}
-_HOLDERS: dict[Hashable, tuple[str, ...]] = {}
-_EXPORT_LOCK = threading.Lock()
+# What the services of ONE job export to that job (a later service's child, a shell step's ``passthrough``).
+# The mapping belongs to the job's own context, like ``mas.runtime.settings``: two jobs in one process may give
+# the same name different values. It never enters the process environment; a child gets it only in its own env.
+_EXPORTED: ContextVar[dict[str, str] | None] = ContextVar("mas_service_exports", default=None)
 
 
-def export_env(owner: Hashable, values: Mapping[str, str], *, label: str = "") -> None:
-    """Export *values* to the run (the hostenv overlay) for *owner*. A SecretRef is never among them.
-
-    The whole map is checked before anything is exported, so a refused map changes nothing; a value that
-    differs from one a running service of another benchmark exported is an error. Idempotent per owner.
-    """
-    with _EXPORT_LOCK:
-        if owner in _HOLDERS:
-            return
-        for key, value in values.items():
-            current = _EXPORTED.get(key)
-            if current is not None and current[0] != value:
-                raise RuntimeError(
-                    f"service {label!r}: env {key} conflicts with the value "
-                    "exported by a service of another running benchmark"
-                )
-        hostenv.set_overlay({k: v for k, v in values.items() if k not in _EXPORTED})
-        for key, value in values.items():
-            held = _EXPORTED.get(key)
-            _EXPORTED[key] = (held[0], held[1] + 1) if held else (value, 1)
-        _HOLDERS[owner] = tuple(values)
+@contextmanager
+def job_exports() -> Iterator[None]:
+    """Give the block its own, empty set of service exports (one job). Entered once where a job starts."""
+    token = _EXPORTED.set({})
+    try:
+        yield
+    finally:
+        _EXPORTED.reset(token)
 
 
-def release_env(owner: Hashable) -> None:
-    """Release *owner*'s exports; the last holder of a name takes it out of the overlay."""
-    with _EXPORT_LOCK:
-        for key in _HOLDERS.pop(owner, ()):
-            value, count = _EXPORTED[key]
-            if count > 1:
-                _EXPORTED[key] = (value, count - 1)
-                continue
-            del _EXPORTED[key]
-            hostenv.clear_overlay([key])
+def export_env(values: Mapping[str, str]) -> None:
+    """Add *values* to what this job's services export. A SecretRef is never among them."""
+    current = _EXPORTED.get()
+    if current is None:  # no job entered: the caller's own context holds them from here on
+        current = {}
+        _EXPORTED.set(current)
+    current.update(values)
+    settings.add(values)  # a run key a service exports (a store address) is seen by the resolvers, as the overlay was
+
+
+def release_env(names: Iterable[str]) -> None:
+    """Take *names* back out of what this job's services export (a service of the job stopped)."""
+    current = _EXPORTED.get()
+    for name in names:
+        (current or {}).pop(name, None)
 
 
 def exported_env() -> dict[str, str]:
-    with _EXPORT_LOCK:
-        return {key: value for key, (value, _count) in _EXPORTED.items()}
+    """A copy of what this job's services export so far."""
+    return dict(_EXPORTED.get() or {})

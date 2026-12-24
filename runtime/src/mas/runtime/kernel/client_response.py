@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 from mas.runtime.kernel.response_text import response_text_from_run
-from mas.runtime.kernel.state import RunLedger
+from mas.runtime.kernel.state import RunLedger, ended_with
 from mas.runtime.schema.egress import EmitClientResponse
 
 
@@ -25,7 +25,7 @@ def client_response_from_run(
     latest = run.latest()
     if latest is not None and latest.response_kind == "ERROR":
         finish = _error_finish(latest.finish_reason)
-    return EmitClientResponse(content=content, finish_reason=finish)  # type: ignore[arg-type]
+    return EmitClientResponse(content=content, finish_reason=finish, failure_class=ended_with(latest))  # type: ignore[arg-type]
 
 
 NO_TEXT_ANSWER = (
@@ -43,5 +43,5 @@ def final_answer_from_run(run: RunLedger) -> EmitClientResponse:
     latest = run.latest()
     if latest is not None and latest.response_kind in ("MODEL_TEXT", "ERROR") and latest.text.strip():
         finish = _error_finish(latest.finish_reason) if latest.response_kind == "ERROR" else "stop"
-        return EmitClientResponse(content=latest.text.strip(), finish_reason=finish)  # type: ignore[arg-type]
+        return EmitClientResponse(content=latest.text.strip(), finish_reason=finish, failure_class=ended_with(latest))  # type: ignore[arg-type]
     return EmitClientResponse(content=NO_TEXT_ANSWER, finish_reason="error")

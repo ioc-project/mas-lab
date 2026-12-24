@@ -8,6 +8,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from mas.ctl.service.env import export_env, job_exports
 from mas.library.lab.steps.services.shell import ShellStep
 from mas.runtime import hostenv
 from mas.runtime.secrets import SecretRefError
@@ -21,14 +22,16 @@ def _run(tmp_path, command: str, **config):
     return out.read_text()
 
 
-def test_undeclared_overlay_and_host_secrets_stay_out(tmp_path, monkeypatch):
+def test_undeclared_export_and_host_secrets_stay_out(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-CANARY")
-    with hostenv.overlay({"SVC_ENDPOINT": "http://svc"}):
+    with job_exports():
+        export_env({"SVC_ENDPOINT": "http://svc"})
         assert _run(tmp_path, 'printf %s "$SVC_ENDPOINT:$OPENAI_API_KEY"') == ":"
 
 
 def test_passthrough_copies_a_named_service_export(tmp_path):
-    with hostenv.overlay({"SVC_ENDPOINT": "http://svc", "OTHER": "x"}):
+    with job_exports():
+        export_env({"SVC_ENDPOINT": "http://svc", "OTHER": "x"})
         seen = _run(tmp_path, 'printf %s "$SVC_ENDPOINT:$OTHER"', passthrough=["SVC_ENDPOINT"])
     assert seen == "http://svc:"
 

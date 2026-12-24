@@ -15,7 +15,6 @@ import pytest
 from mas.library.standard.lib.llm_scheduler import (
     SchedulerPolicy,
     current_policy,
-    install_overrides,
     install_policy,
     llm_slot,
     reset_policy,
@@ -26,6 +25,16 @@ from mas.library.standard.plugins.infra.llm_cache import LlmCacheMiddleware
 from mas.library.standard.plugins.infra.llm_scheduler import LlmSchedulerMiddleware
 from mas.runtime.schema.egress import InvokeEngineIo
 from mas.runtime.schema.ingress import EngineIoReturn
+
+
+def install_overrides(overrides) -> None:
+    """Install scheduler overrides as the process's run settings (what the CLI does from the environment)."""
+    from mas.library.standard.lib.llm_scheduler import ENV_OVERRIDES
+    from mas.runtime import settings
+
+    settings.install_default(
+        {name: str(overrides[key]) for name, (key, _) in ENV_OVERRIDES.items() if key in (overrides or {})}
+    )
 
 
 @dataclass
@@ -295,11 +304,6 @@ def test_default_user_never_replaces_an_override() -> None:
             assert SchedulerPolicy.from_params({}).user == "cli"
     install_overrides(None)
     assert SchedulerPolicy.from_params({}).user == "default"
-
-
-def test_unknown_override_is_refused() -> None:
-    with pytest.raises(ValueError, match="unknown llm_scheduler override"):
-        install_overrides({"rpmm": 1})
 
 
 class _Clock:

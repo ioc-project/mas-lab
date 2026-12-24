@@ -67,35 +67,12 @@ def test_a_limit_must_be_a_positive_number(bad: object) -> None:
         rl.ResourceLimitPlugin(max_rss_mb=bad)  # type: ignore[arg-type]
 
 
-def test_tool_limits_go_to_the_skill_sandbox() -> None:
+def test_tool_limits_are_checked_and_kept_on_the_plugin_only() -> None:
     plugin = rl.ResourceLimitPlugin(tool_max_cpu_s=7, tool_max_memory_mb=64)
-    try:
-        assert hostenv.get("MAS_TOOL_CPU_LIMIT_S") == "7.0"
-        assert hostenv.get("MAS_TOOL_MEMORY_LIMIT_MB") == "64.0"
-    finally:
-        plugin.close()
-        hostenv.clear_overlay(["MAS_TOOL_CPU_LIMIT_S", "MAS_TOOL_MEMORY_LIMIT_MB"])
-
-
-def test_one_agents_tool_limits_do_not_outlive_it_or_leak_to_another() -> None:
-    # kills: set_overlay that is never cleared: the limits of one agent bound every later agent in the process
-    cpu = "MAS_TOOL_CPU_LIMIT_S"
-    assert hostenv.get(cpu) is None
-    first = rl.ResourceLimitPlugin(tool_max_cpu_s=5)
-    second = rl.ResourceLimitPlugin(tool_max_cpu_s=20)
-    assert hostenv.get(cpu) == "5.0"  # the lower of the live ones
-    first.close()
-    assert hostenv.get(cpu) == "20.0"  # the second is still alive and keeps its own
-    first.close()  # closing twice changes nothing
-    assert hostenv.get(cpu) == "20.0"
-    second.close()
-    assert hostenv.get(cpu) is None
-    third = rl.ResourceLimitPlugin(tool_max_cpu_s=3)
-    del third  # collected with its session: the limit goes with it
-    assert hostenv.get(cpu) is None
-    bare = rl.ResourceLimitPlugin(max_rss_mb=100)
-    assert hostenv.get(cpu) is None  # a plugin with no tool limit exports nothing
-    bare.close()
+    assert (plugin.tool_max_cpu_s, plugin.tool_max_memory_mb) == (7, 64)
+    assert hostenv.get("MAS_TOOL_CPU_LIMIT_S") is None  # nothing enters the process: the skill tool reads the spec
+    with pytest.raises(ValueError, match="tool_max_cpu_s"):
+        rl.ResourceLimitPlugin(tool_max_cpu_s=0)
 
 
 def test_the_plugin_is_registered() -> None:

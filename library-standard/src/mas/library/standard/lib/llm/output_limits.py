@@ -6,9 +6,10 @@ No limit is sent unless one is configured: the server default applies, as in
 the OpenAI SDK, LangChain or CrewAI. Resolution, highest precedence first:
 
 1. explicit ``max_tokens_override`` (``LiveLlmEngine(max_tokens=...)``)
-2. ``spec.models[]`` row after overlays and ``--override`` / ``--max-tokens``
-   (then deprecated ``spec.llm``)
-3. ``MAS_LLM_MAX_TOKENS`` / ``MAS_LLM_MAX_COMPLETION_TOKENS`` / ``MAS_LLM_ON_TRUNCATION``
+2. ``MAS_LLM_MAX_TOKENS`` / ``MAS_LLM_MAX_COMPLETION_TOKENS`` / ``MAS_LLM_ON_TRUNCATION``: the command-line
+   override, which beats every spec value below
+3. ``spec.models[]`` row after overlays and ``--override`` / ``--max-tokens``
+   (then deprecated ``spec.llm``). The ``--max-tokens`` flag is such an overlay, so it sits here
 4. infra ``spec.models.generation`` (LLMProxy / LLMLocal)
 5. model catalog ``defaults``
 
@@ -24,7 +25,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from mas.runtime import hostenv
+from mas.runtime import settings
 
 logger = logging.getLogger(__name__)
 _WARNED_CONTEXT_MODELS: set[str] = set()
@@ -196,7 +197,7 @@ def resolve_output_limits(
     from mas.library.standard.lib.llm.request import resolve_model_context
     from mas.runtime.contracts.model_catalog import current_catalog
 
-    env = hostenv.snapshot() if env is None else env
+    env = settings.snapshot() if env is None else env
     entry, fallback, name = resolve_model_context(manifest, model=model)
     entry = entry or {}
     fallback = fallback or {}
@@ -210,9 +211,9 @@ def resolve_output_limits(
     for key in _TOKEN_KEYS:
         raw = _first(
             overrides[key],
+            _env_int(env, env_names[key]),
             entry.get(key),
             fallback.get(key),
-            _env_int(env, env_names[key]),
             generation.get(key),
             catalog_defaults.get(key),
         )
@@ -230,11 +231,11 @@ def resolve_output_limits(
                 values[key] = ceiling
 
     policy = TruncationPolicy.from_spec(generation.get("on_truncation"))
+    policy = TruncationPolicy.from_spec(fallback.get("on_truncation"), base=policy)
+    policy = TruncationPolicy.from_spec(entry.get("on_truncation"), base=policy)
     env_action = str(env.get(ENV_ON_TRUNCATION) or "").strip()
     if env_action:
         policy = replace(policy, action=_action(env_action))
-    policy = TruncationPolicy.from_spec(fallback.get("on_truncation"), base=policy)
-    policy = TruncationPolicy.from_spec(entry.get("on_truncation"), base=policy)
 
     from mas.library.standard.lib.llm.model_data import known_context_window
 

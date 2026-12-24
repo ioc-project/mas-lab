@@ -172,6 +172,15 @@ def test_retry_params_are_validated() -> None:
             NativeRetrier().validate_params(bad)
 
 
+def test_a_fatal_failure_is_not_retried_unless_the_lab_says_so() -> None:
+    fatal = [AttemptRecord("error", "HTTP 503", failure_class="fatal")]
+    decision = _retrier(max_attempts=3, backoff_s=1).decide(fatal)
+    assert not decision.retry and "fatal" in decision.reason
+    assert _retrier(max_attempts=3, backoff_s=1, retry_fatal=True).decide(fatal).retry
+    with pytest.raises(ValueError):
+        NativeRetrier().validate_params({"retry_fatal": "yes"})
+
+
 def test_retrier_is_pure_and_honours_retry_after() -> None:
     retrier = _retrier(max_attempts=3, backoff_s=1)
     history = [AttemptRecord("error", "HTTP 503")]

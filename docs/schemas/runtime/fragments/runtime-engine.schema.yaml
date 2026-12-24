@@ -117,6 +117,13 @@ properties:
         type: boolean
   stream:
     type: boolean
+  isolation:
+    type: string
+    enum: [thread, process]
+    default: thread
+    description: >
+      How the lab controller runs a job: in a thread of the daemon (default) or in a child process of its own. A job
+      with its own working directory always runs in a process. `benchmark run --isolation` overrides it for one run.
   parallel:
     type: boolean
     description: >

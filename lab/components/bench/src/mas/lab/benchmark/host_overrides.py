@@ -1,11 +1,11 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""What a host (the CLI, the controller) handed this process, carried to run workers.
+"""What a host (the CLI, the controller) handed this job, carried to run workers.
 
-A spawned run worker is a fresh process: it never read the CLI's environment and
-inherits no module state. The parent snapshots the explicit overrides it holds
-into the job (:func:`capture`; the host's environment itself is inherited by the
-spawned process) and the worker installs them for the run (:func:`apply`). Nothing here reads an environment variable.
+A spawned run worker is a fresh process: it never read the CLI's environment and inherits no module state. The
+parent snapshots what its job holds (:func:`capture`: the job's run settings, the bound infra refs and the
+LLM-cache default path) into the job payload and the worker installs it for the run (:func:`apply`). Nothing here
+reads an environment variable.
 """
 
 from __future__ import annotations
@@ -16,37 +16,30 @@ from typing import Any
 
 
 def capture() -> dict[str, Any]:
-    """The overrides this process holds, as plain data for a job payload."""
+    """What this job holds, as plain data for a worker's job payload."""
     from mas.ctl.workspace.config import bound_infra_refs
-    from mas.library.standard.lib.llm.cache import snapshot_paths
-    from mas.library.standard.lib.llm_scheduler import current_overrides
-    from mas.runtime import hostenv
+    from mas.library.standard.lib.llm.cache import bound_default_path
+    from mas.runtime import settings
 
     return {
-        "overlay": hostenv.overlay_snapshot(),
-        "scheduler": current_overrides(),
+        "settings": settings.snapshot(),
         "workspace_infra_refs": bound_infra_refs(),
-        "llm_cache": snapshot_paths(),
+        "llm_cache_path": bound_default_path(),
     }
 
 
 @contextmanager
 def apply(host: Mapping[str, Any] | None) -> Iterator[None]:
-    """Install the overrides of :func:`capture` for the duration of a run."""
+    """Install what :func:`capture` took for the duration of a run."""
     if not host:
         yield
         return
     from mas.ctl.workspace.config import bind_infra_refs
-    from mas.library.standard.lib import llm_scheduler
-    from mas.library.standard.lib.llm.cache import bind_paths
-    from mas.runtime import hostenv
+    from mas.library.standard.lib.llm.cache import bind_default_path
+    from mas.runtime import settings
 
-    previous = llm_scheduler.explicit_overrides()
-    cache = dict(host.get("llm_cache") or {})
     with ExitStack() as stack:
-        stack.enter_context(hostenv.overlay(dict(host.get("overlay") or {})))
-        llm_scheduler.install_overrides(dict(host.get("scheduler") or {}))
-        stack.callback(llm_scheduler.install_overrides, previous)
+        stack.enter_context(settings.using(host.get("settings") or {}))
         stack.enter_context(bind_infra_refs(host.get("workspace_infra_refs")))
-        stack.enter_context(bind_paths(cli=cache.get("cli"), default=cache.get("default")))
+        stack.enter_context(bind_default_path(host.get("llm_cache_path")))
         yield

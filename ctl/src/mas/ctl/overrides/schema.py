@@ -20,9 +20,7 @@ _OPEN_MAP: dict[str, Any] = {"additionalProperties": True}
 
 def load_target_schema(target_kind: str) -> dict[str, Any] | None:
     """Return the schema for *target_kind*, or ``None`` when the document is unconstrained."""
-    if target_kind.lower() == "workspace":
-        return None
-    return load_schema(target_kind)
+    return load_schema("config" if target_kind.lower() == "workspace" else target_kind)
 
 
 def path_is_declared(schema: dict[str, Any], path: OverridePath, instance: Any | None = None) -> bool:
@@ -40,7 +38,8 @@ def assert_path_declared(
         return
     if path_is_declared(schema, path, instance):
         return
-    message = f"override path {path.text!r} is not in the schema"
+    shown = "." + path.text.removeprefix(".workspace.") if path.root == "workspace" else path.text  # root = the file
+    message = f"override path {shown!r} is not in the schema"
     if path.root == "experiment" and path.segments and path.segments[0].name != "experiment" and not path.parent:
         rest = path.text.removeprefix(".experiment").lstrip(".")
         message += (

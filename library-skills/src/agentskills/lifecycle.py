@@ -15,8 +15,8 @@ class ActivatedSkill:
     """Record of a skill that has been loaded during the current session."""
 
     name: str
-    turn: int = 0         # conversation turn index when activated (informational)
-    notices: int = 0      # how many times re-activation was attempted (for telemetry)
+    turn: int = 0  # conversation turn index when activated (informational)
+    notices: int = 0  # how many times re-activation was attempted (for telemetry)
 
 
 class SkillSessionState:

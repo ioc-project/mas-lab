@@ -84,19 +84,22 @@ MATCH (n {sessionId: "abc-123"}) RETURN n
 
 ---
 
-## Environment variables
+## Connection settings
 
 The core functions in `mas.library.kg.neo4j` take explicit connection parameters (defaults
 are in their signatures) and never read the environment. The step functions
 (`run_neo4j_push`, `run_neo4j_dump`), the `mas-lab kg push` / `dump` commands and the
 pipeline steps resolve each connection field in this order: explicit value, `--infra`
-manifest, then host values for URI/user/database. The password is a SecretRef.
+manifest, the `neo4j` row of the bound `kind: Datastore` infra, the user connections file, the `NEO4J_URI` /
+`NEO4J_USER` / `NEO4J_DB_AGENT` variables you exported (the command line reads them once; they are the last
+fallback, as before), then the default. The library code never reads the environment itself.
+The password is a SecretRef.
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `NEO4J_URI` | `bolt://localhost:7687` | Bolt or `neo4j+s` connection URI |
-| `NEO4J_USER` | `neo4j` | Database username |
-| `NEO4J_DB_AGENT` | `neo4j` | Target database name |
+| Field | Default | Description |
+|-------|---------|-------------|
+| `uri` | `bolt://localhost:7687` | Bolt or `neo4j+s` connection URI |
+| `user` (`username` in a `Neo4j` target) | `neo4j` | Database username |
+| `database` | `neo4j` | Target database name |
 
 The password is `{secret: neo4j}` (`echo PASS | mas-ctl secrets set neo4j`).
 
@@ -507,9 +510,9 @@ spec:
 ```
 
 Pass it with `--infra` (CLI and the `neo4j_push` / `neo4j_dump` pipeline steps). Each
-connection field resolves as explicit flag, then manifest, then host (`NEO4J_URI`,
-`NEO4J_USER`, `NEO4J_DB_AGENT`). The password is `{secret: neo4j}`. Setting `NEO4J_URI`
-alone is a shortcut for the shipped manifest. The Python helpers are
+connection field resolves as explicit flag, then manifest, then the `neo4j` row of a bound
+`kind: Datastore` infra, then the user connections file, then the default. The password is
+`{secret: neo4j}`. The Python helpers are
 `mas.library.kg.infra.neo4j_target` and `resolve_neo4j`. For a shared Neo4j instance,
 copy the file and change `uri`, `database` and `password`.
 

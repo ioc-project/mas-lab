@@ -31,8 +31,8 @@ several runs counts the largest. Where the OS reports nothing (Windows), the lim
 goes on.
 
 `tool_max_cpu_s` and `tool_max_memory_mb` go to the skill script sandbox (`setrlimit` before the script starts).
-They can lower its fixed limits (60 s of CPU, 512 MB of address space), never raise them, and they apply to the whole
-process. Memory is enforced where the OS enforces address-space limits (Linux); macOS accepts the call and does not
+They can lower its fixed limits (60 s of CPU, 512 MB of address space), never raise them, and they bind only the
+session whose spec holds them. Memory is enforced where the OS enforces address-space limits (Linux); macOS accepts the call and does not
 enforce it.
 
 ```yaml

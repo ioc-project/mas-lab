@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Mapping
 from pathlib import Path
 
 from mas.runtime import hostenv
@@ -69,6 +68,7 @@ def pid_path() -> Path:
 def ensure_mas_dirs() -> None:
     mas_dir().mkdir(parents=True, exist_ok=True)
     controller_dir().mkdir(parents=True, exist_ok=True)
+    os.chmod(controller_dir(), 0o700)  # the socket and the pid file live here: owner only
 
 
 def code_fingerprint() -> str:
@@ -93,14 +93,3 @@ def code_fingerprint() -> str:
                 st = os.stat(path)
                 digest.update(f"{path}:{st.st_size}:{st.st_mtime_ns}\n".encode("utf-8"))
     return digest.hexdigest()[:16]
-
-
-def env_fingerprint(environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The declared non-secret scheduler keys a run depends on (``MAS_LLM_*``), as plain values.
-
-    The daemon and its client compare them. A secret, or anything from the secret store, is
-    never part of it: credentials are read from the store at the moment of use by both.
-    """
-    from mas.ctl.session.llm_scheduler_env import scheduler_fingerprint
-
-    return scheduler_fingerprint(environ)

@@ -70,6 +70,17 @@ class ClassifiedFailure(RuntimeError):
         return again
 
 
+def failure_class_of(error: BaseException | None) -> str:
+    """The :class:`FailureClass` value an exception (or the one that caused it) carries, or ``""``."""
+    seen: set[int] = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, ClassifiedFailure):
+            return error.failure_class.value
+        error = error.__cause__ or error.__context__
+    return ""
+
+
 class CircuitOpenError(ClassifiedFailure):
     """Circuit breaker is open — fail fast, do not hit the peer."""
 

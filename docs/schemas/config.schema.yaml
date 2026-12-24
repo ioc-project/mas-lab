@@ -13,6 +13,33 @@ description: >
 type: object
 additionalProperties: false
 properties:
+  apiVersion:
+    type: string
+    description: User file header (`mas.config/v1`). Read by nothing.
+  kind:
+    type: string
+    description: User file header (`UserConfig`). Read by nothing.
+  default_infra:
+    type: string
+    description: User file. Infra bundle used when no --infra-ref and no workspace infra_refs is set.
+  default_runtime:
+    type: string
+    description: User file. RuntimeEngine used when no --runtime-ref and no workspace runtime_refs is set.
+  default_pipeline:
+    description: User file. Middleware refs used when the workspace lists no middleware.
+    oneOf:
+      - type: string
+      - type: array
+        items: {type: string}
+  cache_dir:
+    type: string
+    description: User file. Alias of paths.cache_dir.
+  runs_dir:
+    type: string
+    description: User file. Alias of paths.runs_dir.
+  labs_dir:
+    type: string
+    description: User file. Alias of paths.labs_dir.
   mas_ctl:
     type: object
     additionalProperties: false
@@ -22,14 +49,14 @@ properties:
         type: string
         default: local
         description: >-
-          Flavour name (library-standard bundle, e.g. local). Resolved to
-          flavours/<name>.yaml under the workspace or installed library.
+          Flavour a mas-ctl session runs when --flavour is not given (a bundled name, e.g. local, or a
+          Flavour YAML path). --flavour wins. Omitted: local.
       env:
         type: string
         default: .env
         description: >
-          Gitignored dotenv file relative to workspace root. Overlay for non-secret
-          scheduler keys (MAS_LLM_*). Secrets are `mas-ctl secrets set`, not this file.
+          Gitignored dotenv file relative to workspace root, read before the default .env lookup.
+          Overlay for non-secret scheduler keys (MAS_LLM_*). Secrets are `mas-ctl secrets set`, not this file.
       deployment:
         type: string
         description: Optional deployment manifest path (relative to workspace).
@@ -136,12 +163,11 @@ properties:
     additionalProperties: false
     description: Defaults for mas-lab benchmark and demo commands.
     properties:
-      flavour:
-        type: string
-        default: local
       benchmark_flavour:
         type: string
-        description: Flavour used when running benchmark experiments.
+        description: >-
+          Flavour a benchmark run uses when neither --flavour nor the experiment's
+          default_flavour names one. Omitted: local.
       benchmark:
         type: object
         additionalProperties: false
@@ -241,6 +267,23 @@ properties:
       standard:runtime-default or a workspace-relative path under runtime/).
       Omit entirely to use package defaults only. Override with env var
       MAS_RUNTIME_REFS (comma- or space-separated).
+
+  runtime:
+    description: >-
+      A RuntimeEngine written inline: the same body as the `spec` of a RuntimeEngine manifest. It is merged after the
+      `runtime_refs` files, so it wins over them; `--runtime-ref` layers come after it. Override one value with
+      `--override workspace:runtime.isolation=process`.
+    $ref: "./runtime/fragments/runtime-engine.schema.yaml"
+
+  infra:
+    description: >-
+      Infra rows written inline: the same properties as the `spec` of an infra bundle (`providers`, `endpoints`,
+      `tool_servers`, `stores`, `identities`, `policies`, `hooks`, `pipeline`, `models`, `model_access`, `protocol`).
+      It is merged after the `infra_refs` files, so it wins over them; a CLI `--infra-ref` replaces the file refs and
+      this block still applies, under the CLI refs. `includes`, `entries`, `proxy`, `server` and `runtime_engine` are
+      not accepted here (use `infra_refs`, `providers` and `runtime:`). Secrets are `{secret: NAME}`. Override one
+      value with `--override workspace:infra.stores.neo4j.uri=bolt://host:7687`.
+    $ref: "./runtime/infra.schema.yaml#/properties/spec"
 
   middleware:
     oneOf:

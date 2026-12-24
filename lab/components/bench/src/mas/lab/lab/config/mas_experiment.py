@@ -74,7 +74,7 @@ class MASExperimentConfig(MASRunBase):
     mapping during the dual-read window). Prefer the named fields above.
     """
 
-    default_flavour: Optional[str] = "local"
+    default_flavour: Optional[str] = None
     """Default flavour name (library-standard)."""
 
     default_infra: Optional[str] = None
@@ -222,7 +222,7 @@ class MASExperimentConfig(MASRunBase):
             n_runs=n_runs,
         )
 
-        default_flavour = exp_data.get("default_flavour") or "local"
+        default_flavour = exp_data.get("default_flavour") or None
         default_infra = exp_data.get("default_infra") or None
         checkpoints_explicit = "checkpoints" in exp_data
         checkpoints = _parse_checkpoint_axis(exp_data.get("checkpoints"), base_dir)

@@ -98,9 +98,9 @@ class ControllerClient:
     ) -> None:
         """Connect to the daemon, starting it if needed.
 
-        A daemon started from other ``mas.*`` sources or another environment
-        than this process is reported. With *restart_stale* an idle one is
-        restarted so new work runs with the caller's code and environment.
+        A daemon started from other ``mas.*`` sources than this process is reported. With *restart_stale* an
+        idle one is restarted so new work runs with the caller's code. The environment needs no restart: every job
+        runs in its own child process with the caller's environment.
         """
         if self.is_running():
             drift = self.drift()
@@ -130,12 +130,6 @@ class ControllerClient:
         issues: list[str] = []
         if info.get("code") != cfg.code_fingerprint():
             issues.append("it runs another mas-lab installation or older sources")
-        theirs = info.get("env")
-        if isinstance(theirs, dict):
-            ours = cfg.env_fingerprint()
-            changed = sorted(k for k in set(theirs) | set(ours) if theirs.get(k) != ours.get(k))
-            if changed:
-                issues.append("its environment differs for " + ", ".join(changed))
         return issues
 
     def _stop_stale(self, drift: list[str]) -> None:
@@ -185,8 +179,10 @@ def start_daemon(*, port: int = DEFAULT_HTTP_PORT, detach: bool = True, foregrou
 
     cmd += (settings := process_settings()) and settings.args() or []
 
-    # The scheduler keys travel too: the daemon's fingerprint then matches this shell's.
-    env = child_env({"MAS_CONTROLLER_PORT": str(port)}, lab=True)
+    # The daemon's own environment is what a job from a client that sends none (the UI) gets.
+    from mas.runtime import settings as run_settings
+
+    env = child_env({**run_settings.snapshot(), "MAS_CONTROLLER_PORT": str(port)}, lab=True)
     if foreground:
         subprocess.run(cmd, check=False, env=env)
         return

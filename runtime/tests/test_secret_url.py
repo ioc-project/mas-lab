@@ -90,5 +90,3 @@ def test_unsafe_chars_and_credential_names() -> None:
     assert all(hostenv.is_credential_name(n) for n in ("OPENAI_API_KEY", "MAS_SECRET_OPENAI", "PIP_INDEX_URL"))
     assert not any(hostenv.is_credential_name(n) for n in ("PATH", "MAS_HOME", "HTTPS_PROXY"))
     assert not [name for name in envkeys.DECLARED_KEYS if hostenv.is_credential_name(name)]
-    with pytest.raises(hostenv.OverlayRefused, match="OPENAI_API_KEY"):
-        hostenv.set_overlay({"OPENAI_API_KEY": "plain"})

@@ -140,8 +140,20 @@ def test_overwrite_true_always_rescores(harness):
 
 
 def test_offline_stub_results_are_not_reused_as_real(harness, monkeypatch):
-    monkeypatch.setenv("MAS_MCE_OFFLINE", "1")
-    harness.run_step()
-    monkeypatch.delenv("MAS_MCE_OFFLINE")
+    from mas.runtime import settings
+
+    with settings.using({"MAS_MCE_OFFLINE": "1"}):
+        harness.run_step()
     harness.run_step()
     assert harness.calls["judge"] == 2
+
+
+def test_offline_step_param_is_the_stable_form_and_the_setting_overrides_it(harness):
+    from mas.runtime import settings
+
+    harness.run_step(offline=True)  # the spec stubs the judge
+    harness.run_step()  # a real run does not reuse the stub scores
+    assert harness.calls["judge"] == 2
+    with settings.using({"MAS_MCE_OFFLINE": "0"}):
+        harness.run_step(offline=True, overwrite=True)  # the override wins: the judge is called
+    assert harness.calls["judge"] == 3

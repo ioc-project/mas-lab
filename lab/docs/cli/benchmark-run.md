@@ -49,6 +49,7 @@ Execute an experiment YAML.
 | `-x`, `--experiment-overlay` | Apply an experiment overlay before running. Overlays deep-merge into experiment.yaml (RFC 7386 merge patch): mappings merge, but lists (run.post, experiment.post, …) are REPLACED, so an overlay that sets a hook list must carry the full desired list. Multiple -x flags are applied in order. Paths are resolved relative to experiment.yaml's directory. |
 | `-b`, `--background` | Submit via controller daemon and return immediately (print worker id). |
 | `--clean-stale` | Remove benchmark output for scenarios no longer in the experiment YAML (and unreferenced trace-cache entries when enabled in config). |
+| `--isolation thread\|process` | Where the controller runs the job, for this command only. `thread`: in a thread of the daemon; two jobs with different settings run side by side. `process`: in a child process of its own (own module state; `cancel` kills the whole process group). A job with its own working directory always runs in a process. Without the flag the order is: `--override workspace:runtime.isolation=...`, then the `runtime:` block of `config.yaml`, then the `isolation` of the RuntimeEngine files in `runtime_refs` (or `MAS_RUNTIME_REFS`), then `thread`. Example: `runtime: {isolation: process}` in `config.yaml`. |
 
 ## SEE ALSO
 

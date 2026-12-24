@@ -158,7 +158,7 @@ The path is `UserConfig.cache_dir / "llm_cache.json"`. An explicit `cache_path` 
 
 At infra load time, relative `cache_path` and `path` strings become absolute paths. They resolve against the directory that contains the middleware YAML file. Infra file refs themselves resolve from the MAS or agent **anchor**, or from the workspace root. They never resolve from the process working directory. See [infra.md](../manifests/infra.md).
 
-The `MAS_LLM_CACHE` env var sets the path of an `llm_cache` step that `build_engine` inserts for the flags above. It does not change the `cache_path` of a step you wrote in the infra.
+The stable way to choose the path is `cache_path` on the LLMProxy row (or on the `llm_cache` step you wrote). `MAS_LLM_CACHE` is a last-minute fallback: the command line reads it once, and it sets the path for the step that `build_engine` inserts for the flags above when the row has no `cache_path`. It does not change the `cache_path` of a step you wrote in the infra. In the same way `MAS_LLM_CACHE_READ` / `MAS_LLM_CACHE_WRITE` apply when `spec.cache.read` / `write` of the `RuntimeEngine` is not set. The order is: command-line flag, spec, environment setting, default.
 
 ---
 
@@ -267,7 +267,7 @@ Keys are SHA-256 hex strings. Values are either:
 | Next to infra YAML | `.cache/tutorial.llm-cache.json` | Resolved relative to the middleware manifest directory |
 | Repo example | `cache/demo.llm-cache.json` in infra YAML | Resolves to `library-samples/infra/cache/demo.llm-cache.json` |
 | XDG default | `null` or omit | `standard:llm-cache-*` refs |
-| Env `MAS_LLM_CACHE` | n/a | Only for a step inserted by the cache flags |
+| Env `MAS_LLM_CACHE` | n/a | Fallback when the row has no `cache_path`, only for a step inserted by the cache flags |
 
 Delete the JSON file to invalidate all entries, or use `write_mode: replace` on the recording manifest. The format is `{ "<sha256-hex>": "<text>" | {…}, ... }`. See [Cache entry format](#cache-entry-format).
 

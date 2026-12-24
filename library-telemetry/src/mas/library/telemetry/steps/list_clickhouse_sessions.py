@@ -4,7 +4,7 @@
 
 Queries the ``sessions_mapping`` table filtered by ``dataset_id`` and returns
 the distinct ``session_id`` values.  The connection (host, port, user, database)
-comes from the user connections or the ``CLICKHOUSE_*`` host values, and the
+comes from the bound ``clickhouse`` Datastore row or the user connections, and the
 password from the secret store when the query is sent through
 :func:`mas.library.telemetry.clickhouse_http.query`, like the other mas-lab
 ClickHouse commands.

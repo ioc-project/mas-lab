@@ -92,12 +92,18 @@ def resolve_session_flavour(
     event_sinks: Sequence[str] = (),
     search_dirs: Sequence[Path | str] = (),
 ) -> dict[str, Any]:
-    """The Flavour a CLI session runs: the one named, or ``local``, with the command line added to it.
+    """The Flavour a CLI session runs, with the command line added to it.
+
+    The one named, else ``mas_ctl.flavour`` of ``config.yaml``, else ``local``.
 
     ``--control REF[@SELECTOR]`` adds a Control the way a ``spec.control`` row does, and ``--events-sink ROW``
     adds an Application row to ``bind.events``. Flags are another way to write the Flavour, not another mechanism:
     everything downstream reads the one Flavour.
     """
+    if not (name or "").strip():
+        from mas.ctl.workspace.config import WorkspaceConfig
+
+        name = WorkspaceConfig.load(Path(search_dirs[0]) if search_dirs else None).flavour
     spec = resolve_flavour((name or "").strip() or DEFAULT_FLAVOUR, overrides=overrides)
     if controls:
         from mas.ctl.session.flavour_control import ControlError, attach_cli_controls

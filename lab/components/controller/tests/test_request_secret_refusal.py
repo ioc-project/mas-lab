@@ -148,8 +148,7 @@ def test_unreadable_yaml_is_refused_by_position(client, demo_lab: Path, jobs_db:
 def test_job_worker_and_chat_errors_name_a_yaml_error_by_position(tmp_path: Path, capsys) -> None:
     import yaml
     from mas.lab.controller.agent_chat import run_agent_turn
-    from mas.lab.controller.jobs import job_error_text
-    from mas.lab.controller.workers import _print_failure
+    from mas.lab.controller.jobs import job_error_text, print_failure
 
     try:
         yaml.safe_load(f"api_key: {CANARY} : [\n")
@@ -158,7 +157,7 @@ def test_job_worker_and_chat_errors_name_a_yaml_error_by_position(tmp_path: Path
             raise RuntimeError(f"benchmark failed: {exc}") from exc
         except RuntimeError as wrapped:
             text = job_error_text(wrapped)
-        _print_failure()
+        print_failure()
     err = capsys.readouterr().err
     assert text.startswith("RuntimeError: ") and "line 1" in text and "line 1" in err
     result = run_agent_turn(f"api_key: {CANARY} : [\n", "hi", base_dir=tmp_path)

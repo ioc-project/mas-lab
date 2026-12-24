@@ -178,11 +178,7 @@ def load_experiment(
 
     trace_cache_dir = trace_cache_dir or getattr(exp, "trace_cache_dir", None)
 
-    if not flavour_name and exp.default_flavour:
-        flavour_name = exp.default_flavour
-        logger.info(f"Using default flavour from experiment: {flavour_name}")
-    if not flavour_name:
-        flavour_name = "local"
+    flavour_name = resolve_flavour_name(flavour_name, exp.default_flavour, experiment_yaml.parent)
 
     _flavour = None
     if flavour_name:
@@ -426,6 +422,18 @@ def _load_dataset_items(exp: Any) -> list:
         raise ValueError(f"experiment dataset has no items: {exp.dataset}")
     logger.info("Dataset: %s (%d items)", recorded_path(exp.dataset), len(dataset_items))
     return dataset_items
+
+
+def resolve_flavour_name(cli: Optional[str], experiment_default: Optional[str], start: Path) -> str:
+    """``--flavour`` > the experiment ``default_flavour`` > ``mas_lab.benchmark_flavour`` > ``local``."""
+    if cli:
+        return cli
+    if experiment_default:
+        logger.info(f"Using default flavour from experiment: {experiment_default}")
+        return experiment_default
+    from mas.ctl.workspace.config import WorkspaceConfig
+
+    return WorkspaceConfig.load(start).benchmark_flavour or "local"
 
 
 def print_dry_run(loaded: LoadedExperiment, *, scheduler: str | None = None) -> bool:

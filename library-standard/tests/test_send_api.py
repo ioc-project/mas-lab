@@ -209,17 +209,25 @@ async def test_reply_to_an_agent_outside_the_view_is_the_run_user_not_user_colon
 
 
 async def test_a_send_to_the_user_that_tells_of_a_failed_turn_is_marked_failed() -> None:
-    from mas.library.standard.lib.comm.turn_end import BOUND_HEADER, TURN_ERROR_HEADER
+    from mas.library.standard.lib.comm.turn_end import BOUND_HEADER, FAILURE_CLASS_HEADER, TURN_ERROR_HEADER
 
     said: list[tuple[str, bool]] = []
+    classes: list[str] = []
     comm = LocalAgentComm(lambda *_a, **_k: "ok")
     tool = SendTool(comm=comm, routes={}, allowed_peers=[], apis=[Send({})])
-    tool.answers = lambda to, sender, text, failed=False: said.append((text, failed))
+    tool.answers = lambda to, sender, text, failed=False, failure_class="": (
+        said.append((text, failed)),
+        classes.append(failure_class),
+    )
     await tool.acall_delegate_tool("send", {"to": "user", "message": "fine"})
     await tool.acall_delegate_tool("send", {"to": "user", "message": "a failed"}, headers={TURN_ERROR_HEADER: "a"})
     bound = {TURN_ERROR_HEADER: "a", BOUND_HEADER: "a"}  # a ring that reached its bound ends: it did not fail
     await tool.acall_delegate_tool("send", {"to": "user", "message": "a at its bound"}, headers=bound)
     assert said == [("fine", False), ("a failed", True), ("a at its bound", False)]
+    await tool.acall_delegate_tool(
+        "send", {"to": "user", "message": "fatal"}, headers={TURN_ERROR_HEADER: "a", FAILURE_CLASS_HEADER: "fatal"}
+    )
+    assert classes[-1] == "fatal" and classes[:3] == ["", "", ""]  # the class the turn's error had reaches the mailbox
 
 
 async def test_reply_with_to_user_answers_the_run_user_even_when_a_peer_started_the_turn() -> None:

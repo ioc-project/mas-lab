@@ -32,24 +32,21 @@ __all__ = ["Neo4jKGCodec"]
 
 
 def _conn(store: Any) -> dict:
-    """Resolve Neo4j connection kwargs from a DatastoreSpec (password from env).
+    """Neo4j connection kwargs from a DatastoreSpec, else the bound row, connections, defaults."""
+    from mas.lab.connections import declared_password, resolve_neo4j_conn
 
-    Delegates to ``Neo4jTarget``'s own env-var-fallback resolution (shared with
-    the ``--infra`` manifest path elsewhere in this package) rather than
-    reimplementing the same ``NEO4J_URI``/``NEO4J_USER``/``NEO4J_DB_AGENT``/
-    ``NEO4J_PASSWORD`` fallback names and defaults by hand.
-    """
-    target = Neo4jTarget(
-        uri=str(getattr(store, "uri", None) or ""),
-        username=str(getattr(store, "user", None) or ""),
-        database=str(getattr(store, "database", None) or ""),
-        password=getattr(store, "password", None) or None,
+    lab = resolve_neo4j_conn(
+        uri=str(getattr(store, "uri", None) or "") or None,
+        user=str(getattr(store, "user", None) or "") or None,
+        database=str(getattr(store, "database", None) or "") or None,
     )
+    raw = getattr(store, "password", None) or declared_password("neo4j")
+    target = Neo4jTarget(password=raw or None)
     return {
-        "uri": target.resolved_uri(),
-        "username": target.resolved_username(),
+        "uri": lab["uri"],
+        "username": lab["user"],
         "password": target.password_value(),
-        "database": target.resolved_database(),
+        "database": lab["database"],
     }
 
 
