@@ -179,7 +179,7 @@ jobs:
       - name: Lint, test, and changed-line coverage
         env:
           GITHUB_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: task verify-library LIB=${{ matrix.dir }} COV=${{ matrix.cov }} FAIL_UNDER=${{ matrix.fail_under }}
+        run: task verify-library LIB=${{ matrix.dir }} COV=${{ matrix.cov }} FAIL_UNDER=${{ matrix.fail_under }} INSTALL="${{ matrix.install }}"
 
   demo-ui:
     name: Demo UI

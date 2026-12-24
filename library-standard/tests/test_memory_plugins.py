@@ -169,6 +169,42 @@ def test_two_memories_coexist_and_a_call_goes_to_the_named_one(tmp_path: Path) -
     assert plugin.call("notes", {"query": "ticket"}, state=state, context=ctx)["count"] == 1
 
 
+def test_forget_deletes_one_fact_by_the_key_a_search_returned(tmp_path: Path) -> None:
+    plugin, state = _plugin(
+        tmp_path, facts={"tools": {"search": "recall", "store": "remember", "forget": "forget_fact"}}
+    )
+    ctx = CallContext()
+    by_name = {d.name: d for d in plugin.tools()}
+    assert by_name["forget_fact"].semantics == {"concept": "memory", "op": "delete", "subject_arg": "key"}
+    assert by_name["forget_fact"].is_destructive and not by_name["forget_fact"].is_read_only
+    plugin.call("remember", {"content": "Alex lives in Celestia"}, state=state, context=ctx)
+    plugin.call("remember", {"content": "Alex likes Verdantia"}, state=state, context=ctx)
+    key = plugin.call("recall", {"query": "Celestia"}, state=state, context=ctx)["items"][0]["key"]
+    assert plugin.call("forget_fact", {"key": key}, state=state, context=ctx) == {
+        "status": "ok",
+        "key": key,
+        "deleted": True,
+    }
+    assert plugin.call("recall", {"query": "Celestia"}, state=state, context=ctx)["count"] == 0
+    assert plugin.call("recall", {"query": "Verdantia"}, state=state, context=ctx)["count"] == 1
+    assert plugin.call("forget_fact", {"key": key}, state=state, context=ctx)["deleted"] is False
+    assert plugin.call("forget_fact", {"key": " "}, state=state, context=ctx)["status"] == "error"
+    assert plugin.call("forget_fact", {}, state=state, context=ctx)["status"] == "error"
+
+
+def test_a_memory_whose_backend_cannot_delete_says_so(tmp_path: Path) -> None:
+    host = MemoryHost(parse_memory(_spec(tmp_path, facts={}), "a1"))
+    host.write("facts", {"key": "k", "content": "x"})  # opens the session store
+
+    def no_delete(memory_type: str, key: str) -> Any:
+        raise NotImplementedError
+
+    host._open["facts"].delete_memory = no_delete  # type: ignore[method-assign]
+    answer = host.delete("facts", "k")
+    assert answer["status"] == "error" and "cannot delete" in answer["error"]
+    host.close()
+
+
 def test_a_call_is_checked(tmp_path: Path) -> None:
     plugin, state = _plugin(tmp_path, facts={"tools": {"search": "recall", "store": "remember"}})
     ctx = CallContext()

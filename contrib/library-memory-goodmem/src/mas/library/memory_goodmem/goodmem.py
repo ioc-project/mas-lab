@@ -23,6 +23,7 @@ import json
 import ssl
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from itertools import groupby
 from time import monotonic, sleep
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -65,6 +66,47 @@ _SCHEMES = {"goodmem": "http", "goodmems": "https", "http": "http", "https": "ht
 
 #: The most chunks one search asks the service for when other agents' chunks have to be skipped.
 _MAX_CHUNKS = 1000
+
+#: The metadata field that holds the memory's metadata as JSON text. GoodMem keeps every number as a double (1 comes
+#: back as 1.0, and so would a version), so the exact values are kept here and read back from here. The same values
+#: are also stored as plain metadata fields, for what GoodMem itself can show or filter on.
+_TYPED = "mas_metadata"
+
+
+def _decoded(stored: dict[str, Any] | None) -> dict[str, Any]:
+    """A memory's metadata with the types it was written with (a memory written without ``_TYPED`` is read as is)."""
+    stored = dict(stored or {})
+    text = stored.pop(_TYPED, None)
+    if isinstance(text, str):
+        try:
+            exact = json.loads(text)
+        except ValueError:
+            return stored
+        if isinstance(exact, dict):
+            return exact
+    return stored
+
+
+def _encoded(metadata: dict[str, Any]) -> dict[str, Any]:
+    """What GoodMem is given for ``metadata``: the fields themselves and, beside them, the same fields as JSON text."""
+    return {**metadata, _TYPED: json.dumps(metadata, sort_keys=True)}
+
+
+def _tie_ordered(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The service's order, with items of equal score put in the order of their keys.
+
+    The service breaks a tie by memory id, which differs from one space to another, so the same memories would be
+    returned in another order each time they are written again. The same content gives the same answer in the same
+    order, so the same prompt and the same cache key."""
+    ordered: list[dict[str, Any]] = []
+    for _, tied in groupby(items, key=lambda item: item["metadata"]["relevance_score"]):
+        ordered.extend(sorted(tied, key=lambda item: (item["key"], item["content"])))
+    return ordered
+
+
+def _query_text(search: Any) -> str:
+    """The text of a search without the control characters GoodMem refuses; empty when nothing searchable is left."""
+    return "".join(ch for ch in str(search) if ch >= " " or ch in "\t\n").strip()
 
 
 class GoodMemMemoryProvider(MemoryProviderPlugin):
@@ -214,7 +256,7 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
             raise ValueError("a memory needs `content`")
         if payload.get("key") is not None and not isinstance(payload["key"], str):
             raise ValueError(f"a memory key is text, got {payload['key']!r}")
-        reserved = {"mas_version", "mas_agent", "mas_memory"} & set(payload.get("metadata") or {})
+        reserved = {"mas_version", "mas_agent", "mas_memory", _TYPED} & set(payload.get("metadata") or {})
         if reserved:
             raise ValueError(f"the metadata field(s) {sorted(reserved)} are kept by the memory")
         content = payload["content"]
@@ -234,7 +276,7 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
         if memory is None:
             try:
                 return client.memories.create(
-                    space_id=str(self.space_id), memory_id=memory_id, original_content=text, metadata=metadata
+                    space_id=str(self.space_id), memory_id=memory_id, original_content=text, metadata=_encoded(metadata)
                 )
             except ConflictError:
                 # A replay or concurrent writer can reach this ID first. Verify the
@@ -242,7 +284,7 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
                 if memory_id is None:
                     raise
                 memory = client.memories.get(id=memory_id, include_content=True)
-        stored_metadata = memory.metadata or {}
+        stored_metadata = _decoded(memory.metadata)
         # Earlier writes could persist an explicit null or empty source.
         if "source" in stored_metadata and stored_metadata["source"] in (None, ""):
             stored_metadata = {**stored_metadata, "source": "manual"}
@@ -251,6 +293,8 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
         if key and source in (None, "") and stored_metadata.get("source") == key:
             metadata["source"] = key
         version = stored_metadata.get("mas_version", 1)
+        if isinstance(version, float) and version.is_integer():
+            version = int(version)  # a memory written without exact types: GoodMem keeps every number as a double
         if not isinstance(version, int) or isinstance(version, bool):
             version = 1  # set by something else: it counts as the first
         stored_metadata = {k: v for k, v in stored_metadata.items() if k != "mas_version"}
@@ -277,7 +321,7 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
         client.memories.delete(id=memory_id)
         try:
             created = client.memories.create(
-                space_id=str(self.space_id), memory_id=memory_id, original_content=text, metadata=metadata
+                space_id=str(self.space_id), memory_id=memory_id, original_content=text, metadata=_encoded(metadata)
             )
             return self._wait_indexed(client, created)
         except Exception as exc:
@@ -351,7 +395,8 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
                 existing = self._existing_seeds(client, group)
                 for payload in group:
                     memory = self._store(client, payload, existing, replace=replace)
-                    keys.append((payload.get("key") or memory.memory_id, (memory.metadata or {}).get("mas_version", 1)))
+                    version = _decoded(memory.metadata).get("mas_version", 1)
+                    keys.append((payload.get("key") or memory.memory_id, version))
                     if not self._indexed(memory.memory_id, memory.processing_status):
                         pending.add(memory.memory_id)
 
@@ -403,6 +448,42 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
         ((key, version),) = self._write([payload], replace=True)
         return {"status": "ok", "key": key, "version": version}
 
+    def delete_memory(self, memory_type: str, key: str) -> dict[str, Any]:
+        """Delete one memory of this agent's named memory, by the key a search returned for it.
+
+        The key is the `mas_key` the write gave, or the memory's UUID for a write without a key. A memory of another
+        agent or another named memory in the same space is never deleted: it answers `deleted: false`, as a key that
+        does not exist.
+
+        Returns:
+            `{"status": "ok", "key": key, "deleted": bool}`.
+        """
+        from goodmem.errors import NotFoundError
+
+        if memory_type != "semantic":
+            raise ValueError("GoodMem supports semantic memory")
+        if not isinstance(key, str) or not key:
+            raise ValueError("a memory key is non-empty text")
+        candidates = [self._memory_id(key)]
+        try:
+            candidates.append(str(UUID(key)))  # a write without a key is known by the UUID GoodMem gave it
+        except ValueError:
+            pass
+        with self._client() as client:
+            for memory_id in dict.fromkeys(candidates):
+                try:
+                    memory = client.memories.get(id=memory_id)
+                except NotFoundError:
+                    continue
+                stored = memory.metadata or {}
+                if str(memory.space_id) != str(self.space_id):  # a memory of another space is not ours
+                    continue
+                if any(stored.get(name) != value for name, value in self._scope.items()):
+                    continue
+                client.memories.delete(id=memory_id)
+                return {"status": "ok", "key": key, "deleted": True}
+        return {"status": "ok", "key": key, "deleted": False}
+
     def read_memory(self, memory_type: str, query: dict[str, Any]) -> dict[str, Any]:
         """Search for relevant chunks in this provider's space.
 
@@ -426,7 +507,7 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
         """
         if memory_type != "semantic":
             raise ValueError("GoodMem supports semantic memory")
-        search = query.get("search", "")
+        search = _query_text(query.get("search", ""))
         try:
             limit = int(6 if query.get("limit") is None else query["limit"])
         except (TypeError, ValueError):
@@ -457,7 +538,7 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
         # A chunk can arrive before its parent memory definition. Collect the
         # definitions first so every hit can recover its seed key and provenance.
         metadata_by_id = {
-            memory.memory_id: memory.metadata or {} for event in events if (memory := event.memory_definition)
+            memory.memory_id: _decoded(memory.metadata) for event in events if (memory := event.memory_definition)
         }
         items: list[dict[str, Any]] = []
         raw = 0
@@ -482,8 +563,8 @@ class GoodMemMemoryProvider(MemoryProviderPlugin):
                 items.append(
                     {
                         "key": metadata.get("mas_key", hit.chunk.memory_id),
-                        "content": hit.chunk.chunk_text,
+                        "content": hit.chunk.chunk_text.removesuffix("\n"),  # the chunker ends every chunk with one
                         "metadata": {**metadata, "relevance_score": hit.relevance_score},
                     }
                 )
-        return items, raw
+        return _tie_ordered(items), raw

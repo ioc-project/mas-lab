@@ -24,6 +24,13 @@ ID = str(uuid5(UUID(SPACE), json.dumps(["", "", "f004"])))
 AUDIT = {"createdAt": 1, "updatedAt": 1, "createdById": ID, "updatedById": ID}
 
 
+def plain(metadata: dict) -> dict:
+    """The metadata a write sends, without ``mas_metadata``: that field is the rest as JSON text, and says so here."""
+    rest = {k: v for k, v in metadata.items() if k != "mas_metadata"}
+    assert json.loads(metadata["mas_metadata"]) == rest
+    return rest
+
+
 def memory(status="COMPLETED"):
     return {
         **AUDIT,
@@ -81,7 +88,7 @@ def test_write_waits_for_index_and_verifies_replayed_seed(monkeypatch):
         if request.url.path == "/v1/memories":
             posts += 1
             body = json.loads(request.content)
-            assert body["memoryId"] == ID and body["metadata"] == {"mas_key": "f004", "source": "profile"}
+            assert body["memoryId"] == ID and plain(body["metadata"]) == {"mas_key": "f004", "source": "profile"}
             if posts == 1:
                 return httpx.Response(201, json=memory("PENDING"))
             return httpx.Response(409, json={"error": "exists"})
@@ -105,7 +112,7 @@ def test_write_serializes_objects_in_key_order_and_defaults_source(monkeypatch, 
     def serve(request):
         body = json.loads(request.content)
         assert body["originalContent"] == '{"a": {"1": 1, "y": 2}, "b": 3}'
-        assert body["metadata"] == {"mas_key": "f004", "source": "manual"}
+        assert plain(body["metadata"]) == {"mas_key": "f004", "source": "manual"}
         return httpx.Response(201, json=memory())
 
     backend = mock_server(monkeypatch, serve)
@@ -192,7 +199,7 @@ def test_explicit_space_and_secret_reference():
 def test_unnamed_write_uses_server_id(monkeypatch):
     def serve(request):
         body = json.loads(request.content)
-        assert "memoryId" not in body and body["metadata"] == {"source": "manual"}
+        assert "memoryId" not in body and plain(body["metadata"]) == {"source": "manual"}
         assert body["originalContent"] == "An unkeyed note"
         return httpx.Response(201, json=memory())
 
@@ -327,7 +334,7 @@ def test_a_rewrite_replaces_the_memory_and_moves_the_version_on(monkeypatch):
         if request.method == "POST":
             if any(m == "DELETE" for m, _ in calls):
                 body = json.loads(request.content)
-                assert body["metadata"] == {"mas_key": "f004", "source": "profile", "mas_version": 2}
+                assert plain(body["metadata"]) == {"mas_key": "f004", "source": "profile", "mas_version": 2}
                 return httpx.Response(201, json={**memory(), "metadata": {**memory()["metadata"], "mas_version": 2}})
             return httpx.Response(409, json={"error": "exists"})
         if request.method == "DELETE":
@@ -417,3 +424,56 @@ def test_only_an_https_address_takes_a_ca_file_and_other_schemes_are_refused():
         goodmem.GoodMemMemoryProvider.from_binding(binding("http://gm.example.com", params={"ca_file": "/x/ca.pem"}))
     with pytest.raises(ValueError, match="http"):
         goodmem.GoodMemMemoryProvider.from_binding(binding("ftp://gm.example.com"))
+
+
+def test_delete_removes_the_memory_of_this_agent_and_name(monkeypatch):
+    calls = []
+    mine = {"mas_key": "f004", "source": "profile", "mas_agent": "a1", "mas_memory": "facts"}
+    memory_id = str(uuid5(UUID(SPACE), json.dumps(["a1", "facts", "f004"])))
+
+    def serve(request):
+        calls.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(200, json={**memory(), "memoryId": memory_id, "metadata": mine})
+        return httpx.Response(204)
+
+    set_process_resolver(SecretResolver(MemorySecretStore({"goodmem": {"value": "test-key"}})))
+    monkeypatch.setattr(goodmem, "httpx_client_kwargs_for", lambda url: {"transport": httpx.MockTransport(serve)})
+    backend = goodmem.GoodMemMemoryProvider(**PARAMS, agent_id="a1", name="facts")
+    assert backend.delete_memory("semantic", "f004") == {"status": "ok", "key": "f004", "deleted": True}
+    assert ("DELETE", f"/v1/memories/{memory_id}") in calls
+
+
+def test_delete_of_a_missing_key_is_not_an_error(monkeypatch):
+    def serve(request):
+        return httpx.Response(404, json={"error": "not found"})
+
+    backend = mock_server(monkeypatch, serve)
+    assert backend.delete_memory("semantic", "nope") == {"status": "ok", "key": "nope", "deleted": False}
+
+
+def test_delete_never_removes_a_memory_of_another_agent_found_by_its_uuid(monkeypatch):
+    calls = []
+    theirs = {"mas_agent": "someone-else", "mas_memory": "facts"}
+
+    def serve(request):
+        calls.append(request.method)
+        return httpx.Response(200, json={**memory(), "metadata": theirs})
+
+    set_process_resolver(SecretResolver(MemorySecretStore({"goodmem": {"value": "test-key"}})))
+    monkeypatch.setattr(goodmem, "httpx_client_kwargs_for", lambda url: {"transport": httpx.MockTransport(serve)})
+    backend = goodmem.GoodMemMemoryProvider(**PARAMS, agent_id="a1", name="facts")
+    assert backend.delete_memory("semantic", ID)["deleted"] is False
+    assert "DELETE" not in calls
+
+
+def test_delete_never_removes_a_memory_of_another_space(monkeypatch):
+    calls = []
+
+    def serve(request):
+        calls.append(request.method)
+        return httpx.Response(200, json={**memory(), "spaceId": "11111111-1111-1111-1111-111111111111"})
+
+    backend = mock_server(monkeypatch, serve)
+    assert backend.delete_memory("semantic", "f004")["deleted"] is False
+    assert "DELETE" not in calls

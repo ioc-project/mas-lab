@@ -89,6 +89,13 @@ def test_the_matrix_runs_every_fast_job_on_every_version_and_the_slow_ones_on_th
     assert matrices["newest"] == versions[-1]
 
 
+def test_the_version_matrix_installs_the_packages_the_normal_matrix_installs(ci_python, support) -> None:
+    wanted = {row["dir"]: row.get("install", "") for row in _load("ci_paths").LIBRARY_ROWS}
+    rows = ci_python.build_matrices(support)["library_matrix"]["include"]
+    assert {row["dir"]: row["install"] for row in rows} == wanted
+    assert any(wanted.values()), "no contrib row installs its package"
+
+
 def test_every_matrix_row_names_a_task_that_exists(ci_python, support) -> None:
     taskfile = (REPO_ROOT / "Taskfile.yml").read_text()
     matrices = ci_python.build_matrices(support)

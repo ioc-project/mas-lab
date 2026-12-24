@@ -195,12 +195,31 @@ def preload_scenario_configs(
     return _scenario_configs, _scenario_overlay_stacks, list(scenario_ids)
 
 
+def scenario_flavour_path(name: str, experiment_yaml: Path) -> Path | None:
+    """The file a scenario's ``flavour:`` names, or None when nothing matches.
+
+    A value ending in ``.yaml`` or ``.yml`` is a path, relative to the experiment file. A bare name is a file
+    ``flavours/<name>.yaml`` beside the experiment, else a flavour bundled with ``mas.library.standard``."""
+    from mas.lab.flavour.resolve import bundled_flavour_path
+
+    raw = Path(name).expanduser()
+    if raw.suffix in (".yaml", ".yml"):
+        path = raw if raw.is_absolute() else experiment_yaml.parent / raw
+        return path if path.is_file() else None
+    local = experiment_yaml.parent / "flavours" / f"{name}.yaml"
+    return local if local.is_file() else bundled_flavour_path(name)
+
+
 def resolve_scenario_flavours(
     loaded: LoadedExperiment,
     loaded_ids: list[str],
     flavour_name: str,
 ) -> dict:
-    """Resolve per-scenario flavour overrides."""
+    """Resolve per-scenario flavour overrides.
+
+    A scenario that names a flavour nothing resolves is an error: running it on the default flavour instead would
+    compare the wrong things without a word.
+    """
     exp = loaded.exp
     experiment_yaml = loaded.experiment_yaml
     _scenario_flavours: dict = {}
@@ -208,21 +227,17 @@ def resolve_scenario_flavours(
         _sc_spec_fl = exp.get_scenario(_sid)
         _sc_flavour_name = getattr(_sc_spec_fl, "flavour", None) if _sc_spec_fl else None
         if _sc_flavour_name and _sc_flavour_name != flavour_name:
-            try:
-                from mas.lab.flavour.load import load_flavour as _load_flavour
+            from mas.lab.flavour.load import load_flavour as _load_flavour
 
-                _fl_filename = f"{_sc_flavour_name}.yaml"
-                _fl_candidates = [
-                    experiment_yaml.parent / "flavours" / _fl_filename,
-                ]
-                _fl_path = next((p for p in _fl_candidates if p.exists()), None)
-                if _fl_path:
-                    _scenario_flavours[_sid] = _load_flavour(_fl_path, warn_deprecated=True)
-                    logger.info(f"Scenario '{_sid}' using flavour: {_sc_flavour_name} ({_fl_path})")
-                else:
-                    logger.warning(f"Scenario '{_sid}' flavour '{_sc_flavour_name}' not found")
-            except Exception as _fe:
-                logger.warning(f"Failed to load scenario flavour '{_sc_flavour_name}': {_fe}")
+            _fl_path = scenario_flavour_path(str(_sc_flavour_name), experiment_yaml)
+            if _fl_path is None:
+                raise FileNotFoundError(
+                    f"scenario {_sid!r}: flavour {_sc_flavour_name!r} not found. Write a path ending in .yaml "
+                    f"(relative to the experiment file), a name of a file in {experiment_yaml.parent / 'flavours'}, "
+                    "or a flavour bundled with mas.library.standard"
+                )
+            _scenario_flavours[_sid] = _load_flavour(_fl_path, warn_deprecated=True)
+            logger.info(f"Scenario '{_sid}' using flavour: {_sc_flavour_name} ({_fl_path})")
     return _scenario_flavours
 
 

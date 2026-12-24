@@ -55,7 +55,7 @@ def build_matrices(support: dict) -> dict[str, object]:
         {"python": v, "name": f"{row['name']} {v}", "task": row["task"]} for v in versions for row in ci_paths.UNIT_ROWS
     ]
     library = [
-        {"python": v, "name": f"{row['name']} {v}", "dir": row["dir"]}
+        {"python": v, "name": f"{row['name']} {v}", "dir": row["dir"], "install": row.get("install", "")}
         for v in versions
         for row in ci_paths.LIBRARY_ROWS
     ]

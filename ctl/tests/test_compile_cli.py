@@ -94,6 +94,26 @@ def test_compile_agent_root_can_patch_envelope() -> None:
     assert yaml.safe_load(result.output)["metadata"]["name"] == "renamed"
 
 
+def test_compile_flavour_path_is_relative_to_the_shell_directory(tmp_path: Path, monkeypatch) -> None:
+    """A relative ``--flavour`` names a file next to where the command is typed, not next to the manifest."""
+    (tmp_path / "mine.yaml").write_text(
+        "apiVersion: mas/v1\nkind: Flavour\nmetadata:\n  name: mine\n"
+        "spec:\n  tools:\n    remote_tools_enabled: false\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(
+        compile_cmd,
+        [str(TUTORIAL_1 / "agent.yaml"), "--flavour", "./mine.yaml", "--no-header"],
+    )
+    assert result.exit_code == 0, result.output
+    missing = CliRunner().invoke(
+        compile_cmd,
+        [str(TUTORIAL_1 / "agent.yaml"), "--flavour", "./nosuch.yaml", "--no-header"],
+    )
+    assert missing.exit_code != 0
+
+
 def test_compile_rejects_generic_manifest_root() -> None:
     result = CliRunner().invoke(
         compile_cmd,

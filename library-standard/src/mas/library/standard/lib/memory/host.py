@@ -75,6 +75,15 @@ class MemoryHost:
     def write(self, name: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         return self._run(name, lambda backend: backend.write_memory(MEMORY_TYPE, dict(payload)))
 
+    def delete(self, name: str, key: str) -> dict[str, Any]:
+        def run(backend: MemoryContract) -> dict[str, Any]:
+            try:
+                return backend.delete_memory(MEMORY_TYPE, key)
+            except NotImplementedError:
+                return _error(f"memory {name!r} cannot delete: its backend has no delete_memory()")
+
+        return self._run(name, run)
+
     def write_many(self, name: str, payloads: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
         """Write a batch (seeds). A backend with ``write_many`` takes it whole; any other gets one write each. The first
         refusal stops the batch and is returned."""

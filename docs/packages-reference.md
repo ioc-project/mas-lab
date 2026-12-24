@@ -63,8 +63,8 @@ for the complete walkthrough including LLM endpoint wiring and verification.
 
 ### Lab-specific backends
 
-Third-party backends used by a single lab (e.g. `letta` in
-`labs/extensions.lab`) are **not** extras of any package here — some of
+Third-party backends used by a single lab (e.g. `letta`, from
+`contrib/library-memory-letta`, in `labs/extensions.lab`) are **not** extras of any package here — some of
 them conflict with core workspace dependencies.  They are declared in
 `<lab>/requirements.txt` and installed into a dedicated venv:
 

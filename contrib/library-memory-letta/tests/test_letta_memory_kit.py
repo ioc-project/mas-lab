@@ -1,18 +1,15 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
-"""The Letta core memory of extensions.lab passes the memory conformance kit (with stand-ins for Letta's classes)."""
+"""The Letta core memory passes the memory conformance kit (with stand-ins for Letta's classes)."""
 
 from __future__ import annotations
 
 import sys
 import types
-from pathlib import Path
 from typing import Any
 
 import pytest
 from mas.testkit.contracts.memory import MemoryConformance, MemorySubject
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "labs/extensions.lab"))
 
 
 class _Block:
@@ -51,7 +48,7 @@ def _wrapper() -> Any:
     saved = {name: sys.modules.get(name) for name in fakes}
     sys.modules.update(fakes)
     try:
-        from extensions_lab.memory import letta_wrapper
+        from mas.library.memory_letta import letta_wrapper
 
         letta_wrapper._letta_block_cls = letta_wrapper._letta_memory_cls = None
         letta_wrapper._ensure_letta()
@@ -101,3 +98,13 @@ def test_a_read_only_block_and_a_value_over_the_limit_are_refused() -> None:
 def test_recall_is_checked() -> None:
     with pytest.raises(ValueError, match="recall"):
         wrapper.LettaCoreMemory(recall="everything")
+
+
+def test_delete_removes_a_block_and_refuses_a_read_only_one() -> None:
+    memory = wrapper.LettaCoreMemory(
+        blocks=[{"label": "a", "value": "one"}, {"label": "ro", "value": "fixed", "read_only": True}]
+    )
+    assert memory.delete_memory("semantic", "a") == {"status": "ok", "key": "a", "deleted": True}
+    assert [i["key"] for i in memory.read_memory("semantic", {"search": "fixed"})["items"]] == ["ro"]
+    assert memory.delete_memory("semantic", "a")["deleted"] is False
+    assert memory.delete_memory("semantic", "ro")["status"] == "error"

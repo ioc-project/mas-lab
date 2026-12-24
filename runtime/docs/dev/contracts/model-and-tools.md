@@ -62,6 +62,7 @@ state and shared coordination state. Supported memory types: `episodic`, `semant
 | --- | --- | --- |
 | `read_memory(memory_type, query)` | memory type, query dict | Query memory backend |
 | `write_memory(memory_type, payload)` | memory type, payload dict | Persist memory item |
+| `delete_memory(memory_type, key)` | memory type, key | Delete one item (optional; `deleted` is false when absent) |
 
 Implement `MemoryContract` for a backend. There is no shipped dummy store class.
 

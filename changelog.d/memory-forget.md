@@ -1,0 +1,5 @@
+<!--
+  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+  SPDX-License-Identifier: Apache-2.0
+-->
+- A memory can forget. The memory contract has an optional `delete_memory(memory_type, key)`; an entry's `tools` may name a `forget` tool, which deletes one fact by the key a search returned (`semantics: {concept: memory, op: delete}`, marked destructive). SQLite, GoodMem and Letta implement it. The memory kit has six more invariants, asked only of a backend that can do what they check: ME-28 to ME-30 (a delete removes exactly one item, deleting what is not there is not an error, a deleted key can be written again), ME-31 (a delete is seen by every plugin on the store, one opened afterwards included) and ME-32 and ME-33 (agents on one store keep the same key apart, and an agent forgets only its own). The kit now judges a search by what it returns, so a backend that ranks by similarity and answers every query with its nearest items is held to the same rules as one that matches words.

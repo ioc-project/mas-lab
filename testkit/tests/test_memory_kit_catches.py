@@ -46,6 +46,13 @@ class Good(Stateful):
     def failing(secret: str) -> "Good":
         return Failing(secret)
 
+    @staticmethod
+    def other_agent(plugin: "Good") -> "Good":
+        """Another agent of this plugin: a plugin of its own, with its own store."""
+        other = type(plugin)()
+        other.agent_id = "agent-two"
+        return other
+
     def write_memory(self, memory_type: str, payload: dict[str, Any]) -> dict[str, Any]:
         with _FILE_LOCK:  # two plugins on one file take turns: read what is there, add, replace
             self._found("")  # take what other plugins on the same file wrote since, so that this write keeps it
@@ -66,15 +73,29 @@ class Good(Stateful):
     def close(self) -> None:
         """Nothing is held open."""
 
+    def delete_memory(self, memory_type: str, key: str) -> dict[str, Any]:
+        with _FILE_LOCK:
+            self._found("")  # take what other plugins on the same file wrote, so a delete keeps it
+            found = self.state.docs.pop(key, None) is not None
+            self._meta.pop(key, None)
+            self.state.versions.pop(key, None)
+            f = self._file()
+            if f and found:
+                import json
+
+                f.write_text(json.dumps([self.state.docs, self._meta]))
+            return {"status": "ok", "key": key, "deleted": found}
+
     def _found(self, search: str) -> list[tuple[str, str]]:
         f = self._file()
         if f and f.exists():
             import json
 
             stored = json.loads(f.read_text())
+            self.state.docs.clear()  # the file is the store: what another plugin deleted is gone here too
             self.state.docs.update(stored[0])
-            for k, m in stored[1].items():
-                self._meta.setdefault(k, m)
+            self._meta.clear()
+            self._meta.update(stored[1])
         needle = search.strip().casefold()
         return [(k, v) for k, v in self.state.docs.items() if needle and needle in v.casefold()]
 
@@ -185,6 +206,14 @@ class IgnoresLimit(Good):
 class Unversioned(Good):
     def write_memory(self, memory_type, payload):
         return {**super().write_memory(memory_type, payload), "version": 1}
+
+
+class StuckVersion(Good):
+    """The version moves on once and stays there: it reads the stored version back as a first one."""
+
+    def write_memory(self, memory_type, payload):
+        out = super().write_memory(memory_type, payload)
+        return {**out, "version": min(out["version"], 2)}
 
 
 class Shared(Good):
@@ -458,11 +487,131 @@ class CloseTwiceRaises(Good):
         self._closed = True
 
 
+class Undeleted(Good):
+    """A delete says it deleted, and takes nothing away."""
+
+    def delete_memory(self, memory_type, key):
+        return {"status": "ok", "key": key, "deleted": True}
+
+
+class DeleteMissingErrors(Good):
+    """Deleting a key that is not there is answered as a failure."""
+
+    def delete_memory(self, memory_type, key):
+        if key not in self.state.docs:
+            return {"status": "error", "error": f"no item {key!r}"}
+        return super().delete_memory(memory_type, key)
+
+
+class NoRewriteAfterDelete(Good):
+    """A deleted key is gone for good: a later write to it is acknowledged and not kept."""
+
+    def delete_memory(self, memory_type, key):
+        self._gone = {*getattr(self, "_gone", set()), key}
+        return super().delete_memory(memory_type, key)
+
+    def write_memory(self, memory_type, payload):
+        key = str(payload.get("key") or "")
+        if key in getattr(self, "_gone", set()):
+            return {"status": "ok", "key": key, "version": 1}
+        return super().write_memory(memory_type, payload)
+
+
+class DeletesOnlyHere(Good):
+    """A delete takes the item out of this plugin and not out of the store: the others still hold it."""
+
+    def delete_memory(self, memory_type, key):
+        found = self.state.docs.pop(key, None) is not None
+        return {"status": "ok", "key": key, "deleted": found}
+
+
+class Tenant:
+    """Agents on one store: a dict that every plugin made from it shares, where a key belongs to one agent."""
+
+    plugin_id = "kit-tenant-memory"
+
+    def __init__(self, store: dict | None = None, agent_id: str = "agent-one") -> None:
+        self.store = {} if store is None else store
+        self.agent_id = agent_id
+
+    @staticmethod
+    def sibling(plugin: "Tenant") -> "Tenant":
+        return type(plugin)(plugin.store, plugin.agent_id)
+
+    @staticmethod
+    def other_agent(plugin: "Tenant") -> "Tenant":
+        return type(plugin)(plugin.store, "agent-two")
+
+    def _slot(self, key: str) -> tuple[str, str]:
+        return (self.agent_id, key)
+
+    def _mine(self, slot: tuple[str, str]) -> bool:
+        return slot[0] == self.agent_id
+
+    def _version(self, key: str) -> int:
+        return self.store[self._slot(key)][1] + 1 if self._slot(key) in self.store else 1
+
+    def write_memory(self, memory_type, payload):
+        key = str(payload.get("key") or f"auto-{len(self.store)}")
+        version = self._version(key)
+        self.store[self._slot(key)] = (str(payload.get("content", "")), version)
+        return {"status": "ok", "key": key, "version": version}
+
+    def delete_memory(self, memory_type, key):
+        return {"status": "ok", "key": key, "deleted": self.store.pop(self._slot(key), None) is not None}
+
+    def read_memory(self, memory_type, *, search="", limit=None, **kw):
+        needle = search.strip().casefold()
+        hits = [(slot[1], v[0]) for slot, v in self.store.items() if self._mine(slot) and needle in v[0].casefold()]
+        items = [{"key": k, "content": text, "metadata": {}} for k, text in hits if needle]
+        return {"status": "ok", "items": items, "count": len(items), "has_more": False}
+
+
+class TenantReadsOthers(Tenant):
+    """A read returns the items of every agent on the store."""
+
+    def _mine(self, slot):
+        return True
+
+
+class TenantSharesKeys(Tenant):
+    """The agent is not part of the slot: two agents that write one key write one item."""
+
+    def _slot(self, key):
+        return ("*", key)
+
+    def _mine(self, slot):
+        return True
+
+
+class TenantSharesVersions(Tenant):
+    """The version of a key counts the writes of every agent."""
+
+    def _version(self, key):
+        return 1 + max((v[1] for (_, k), v in self.store.items() if k == key), default=0)
+
+
+class TenantDeletesForAll(Tenant):
+    """A delete removes the key for every agent."""
+
+    def delete_memory(self, memory_type, key):
+        slots = [slot for slot in self.store if slot[1] == key]
+        for slot in slots:
+            del self.store[slot]
+        return {"status": "ok", "key": key, "deleted": any(slot[0] == self.agent_id for slot in slots)}
+
+
 def verdict(cls: type, inv_id: str) -> str:
     if cls is Shared:
         Shared.shared = {}
-    row = one_row(run_invariants(MemorySubject(cls, cls.__name__, failing=getattr(cls, "failing", None)), [inv_id]))
-    return row[2]
+    subject = MemorySubject(
+        cls,
+        cls.__name__,
+        failing=getattr(cls, "failing", None),
+        sibling=getattr(cls, "sibling", None),
+        other_agent=getattr(cls, "other_agent", None),
+    )
+    return one_row(run_invariants(subject, [inv_id]))[2]
 
 
 MUTANTS = [
@@ -474,6 +623,7 @@ MUTANTS = [
     (Raises, "ME-06"),
     (IgnoresLimit, "ME-07"),
     (Unversioned, "ME-08"),
+    (StuckVersion, "ME-08"),
     (Shared, "ME-09"),
     (MutatesPayload, "ME-10"),
     (Hidden, "ME-11"),
@@ -496,22 +646,37 @@ MUTANTS = [
     (LogsOnAQuietLogger, "ME-19"),
     (LogsATraceback, "ME-19"),
     (CloseTwiceRaises, "ME-27"),
+    (Undeleted, "ME-28"),
+    (DeleteMissingErrors, "ME-29"),
+    (NoRewriteAfterDelete, "ME-30"),
+    (DeletesOnlyHere, "ME-31"),
+]
+#: Memories that share one store between agents, for the checks that need another agent (ME-32, ME-33).
+TENANT_MUTANTS = [
+    (TenantReadsOthers, "ME-32"),
+    (TenantSharesKeys, "ME-32"),
+    (TenantSharesVersions, "ME-32"),
+    (TenantDeletesForAll, "ME-33"),
 ]
 # a mutant that breaks one rule can also break the rule next to it
 COLLATERAL = {
     "BadShape": {"ME-07"},
     "Forgets": {"ME-20"},
-    "Aliases": {"ME-26"},
+    "Aliases": {"ME-26", "ME-28", "ME-29"},
     "IgnoresLimit": {"ME-26"},
-    "Duplicates": {"ME-13", "ME-14", "ME-16", "ME-21", "ME-23", "ME-24"},
+    "Duplicates": {"ME-13", "ME-14", "ME-16", "ME-21", "ME-23", "ME-24", "ME-28", "ME-29", "ME-31", "ME-33"},
     "DropsProvenance": {"ME-23"},
     "StringifiesMetadata": {"ME-14"},
-    "WritesOnClose": {"ME-13", "ME-21"},
-    "LosesOthers": {"ME-13", "ME-16"},
-    "Hidden": {"ME-12", "ME-08", "ME-14", "ME-23"},
-    "Unreverted": {"ME-11"},
-    "Shared": {"ME-02", "ME-03", "ME-24"},
+    "WritesOnClose": {"ME-13", "ME-21", "ME-31"},
+    "LosesOthers": {"ME-13", "ME-16", "ME-31"},
+    "Hidden": {"ME-12", "ME-08", "ME-14", "ME-23", "ME-28", "ME-29", "ME-32", "ME-33"},
+    "Unreverted": {"ME-11", "ME-28", "ME-29", "ME-33"},
+    "Shared": {"ME-02", "ME-03", "ME-24", "ME-32", "ME-33"},
+    "Undeleted": {"ME-29", "ME-30", "ME-31", "ME-33"},
+    "DeleteMissingErrors": {"ME-31", "ME-33"},
+    "Unversioned": {"ME-32"},
 }
+TENANT_COLLATERAL = {"TenantSharesKeys": {"ME-33"}}
 
 
 def test_good_is_correct() -> None:
@@ -527,7 +692,21 @@ def test_mutant_turns_only_its_invariant_red(cls: type, inv_id: str) -> None:
 
 def test_every_invariant_has_a_mutant() -> None:
     # ME-15 is the kernel's chokepoint; ME-17 (the state gate) is mutated in the api_gate delegation/inbox/state file
-    assert {i for _, i in MUTANTS} | {"ME-15", "ME-17"} == set(INVARIANTS)
+    assert {i for _, i in MUTANTS} | {i for _, i in TENANT_MUTANTS} | {"ME-15", "ME-17"} == set(INVARIANTS)
+
+
+def test_tenant_is_correct() -> None:
+    """The reference for agents that share a store passes every check that needs a sibling or another agent."""
+    assert {i: verdict(Tenant, i) for i in ("ME-21", "ME-31", "ME-32", "ME-33")} == dict.fromkeys(
+        ("ME-21", "ME-31", "ME-32", "ME-33"), "ok"
+    )
+
+
+@pytest.mark.parametrize(("cls", "inv_id"), TENANT_MUTANTS, ids=[f"{c.__name__}-{i}" for c, i in TENANT_MUTANTS])
+def test_a_store_shared_by_agents_that_mixes_them_up_is_caught(cls: type, inv_id: str) -> None:
+    red = {i for i in ("ME-21", "ME-31", "ME-32", "ME-33") if verdict(cls, i) in ("fail", "error")}
+    assert inv_id in red
+    assert red <= {inv_id} | TENANT_COLLATERAL.get(cls.__name__, set()), f"{cls.__name__} also turns {sorted(red)} red"
 
 
 def test_a_kernel_that_lets_a_blocked_write_through_is_caught(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -567,7 +746,7 @@ class Bare:
 
 def test_a_memory_that_declares_no_state_map_and_no_store_path_is_not_held_to_them() -> None:
     # kills: the checkpoint and shared-path invariants run on, or listed as skipped for, a memory that declares neither
-    for inv_id in ("ME-11", "ME-12", "ME-13", "ME-16", "ME-18", "ME-19", "ME-21", "ME-27"):
+    for inv_id in ("ME-11", "ME-12", "ME-13", "ME-16", "ME-18", "ME-19", "ME-21", "ME-27", "ME-31", "ME-32", "ME-33"):
         assert verdict(Bare, inv_id) == "outside", inv_id
 
 

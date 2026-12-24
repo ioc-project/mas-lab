@@ -67,8 +67,8 @@ tasks:
     desc: "Install a lab's optional deps into a dedicated venv: task install-lab LAB=labs/extensions.lab"
     summary: |
       Labs may need third-party backends that cannot coexist with the core
-      workspace (extensions.lab needs letta, which pins opentelemetry-sdk==1.30.0
-      and is incompatible with google-adk from library-skills[all]).
+      workspace (extensions.lab needs contrib/library-memory-letta, whose letta pins
+      opentelemetry-sdk==1.30.0 and is incompatible with google-adk from library-skills[all]).
       Those deps live in <lab>/requirements.txt and are installed into
       <lab>/.venv together with the editable MAS packages, leaving the repo
       .venv untouched. Run the lab with <lab>/.venv/bin/mas-lab.
@@ -297,7 +297,9 @@ tasks:
       LIB: "{{.LIB}}"
       COV: "{{.COV}}"
       FAIL_UNDER: '{{.FAIL_UNDER | default "90"}}'
+      INSTALL: "{{.INSTALL}}"
     cmds:
+      - test -z "{{.INSTALL}}" || uv pip install {{.INSTALL}}
       - python3 scripts/ruff_changed.py check --root {{.LIB}}
       - python3 scripts/ruff_changed.py format-check --root {{.LIB}}
       - |
@@ -314,7 +316,9 @@ tasks:
     deps: [install-dev]
     vars:
       LIB: "{{.LIB}}"
+      INSTALL: "{{.INSTALL}}"
     cmds:
+      - test -z "{{.INSTALL}}" || uv pip install {{.INSTALL}}
       - "{{.VENV}}/pytest {{.LIB}}/tests {{.XDIST}} -q --tb=line"
 
   install-free-threaded:
@@ -355,6 +359,8 @@ tasks:
       - task verify-library LIB=library-skill-catalog COV=mas.library.skill_catalog FAIL_UNDER=80
       - task verify-library LIB=library-samples COV=mas.library.samples
       - task verify-library LIB=library-lab COV=mas.library.lab
+      - task verify-library LIB=contrib/library-memory-goodmem COV=mas.library.memory_goodmem INSTALL="-e contrib/library-memory-goodmem"
+      - task verify-library LIB=contrib/library-memory-letta COV=mas.library.memory_letta INSTALL="-e contrib/library-memory-letta --no-deps"
 
   verify-hitl:
     desc: "Chat-smoke validate plus scripted HITL gate"

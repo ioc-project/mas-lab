@@ -144,7 +144,7 @@ spec:
       level: mas
       statement: "An agent reads only its own memory: two agents, and two memories of one agent, do not read each other, whatever keys they use."
       needs:
-        - {kind: memory, invariants: [ME-09, ME-13], assumes: memory_default_is_per_agent}
+        - {kind: memory, invariants: [ME-09, ME-13, ME-32], assumes: memory_default_is_per_agent}
     acknowledged_write_is_kept:
       level: mas
       statement: "What a memory acknowledged it keeps whole: not cut, not lost at a crash, not lost to another writer, and a retry adds nothing."
@@ -154,7 +154,7 @@ spec:
       level: mas
       statement: "Runs of an experiment that work at the same time, in one process or several, neither read nor lose each other's memory."
       needs:
-        - {kind: memory, invariants: [ME-09, ME-13, ME-21], assumes: memory_default_is_per_agent}
+        - {kind: memory, invariants: [ME-09, ME-13, ME-21, ME-32], assumes: memory_default_is_per_agent}
     recall_is_reproducible:
       level: mas
       statement: "The same memory content gives the same recall in the same order, so the same prompt and the same cache key: reading changes nothing, the exact match comes first, and the limit says whether it cut."
@@ -165,6 +165,11 @@ spec:
       statement: "Changing the memory backend in the Flavour changes where the memory lives and nothing in how it behaves: every backend answers in one shape, keeps keys, metadata and rewrites the same way, and honours the limit."
       needs:
         - {kind: memory, invariants: [ME-01, ME-03, ME-07, ME-08, ME-22, ME-23, ME-26], assumes: memory_host_relays_the_backend}
+    forget_is_exact:
+      level: mas
+      statement: "A fact an agent forgets is gone from every later read and nothing else goes with it; forgetting what is not there is harmless, and the key can be used again."
+      needs:
+        - {kind: memory, invariants: [ME-28, ME-29, ME-30, ME-31, ME-33], assumes: memory_host_relays_the_backend}
     sender_is_authenticated:
       level: mas
       statement: "A message is attributed to the sender the transport authenticated, and an identity that does not verify is refused."

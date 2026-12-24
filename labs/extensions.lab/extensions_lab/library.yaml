@@ -10,13 +10,12 @@ kind: Library
 
 name: extensions-lib
 description: >
-  Lab-local pipeline steps and the Letta core memory backend for extensions.lab.
-  Not a shipped package; listed from lab-config.yaml as extensions_lab/.
+  Lab-local pipeline steps for extensions.lab. Not a shipped package; listed from lab-config.yaml as
+  extensions_lab/. The Letta memory backend of its scenarios is `contrib/library-memory-letta`.
 version: "0.1.0"
 
 types:
   - step
-  - memory
 
 plugins:
   - type: step
@@ -68,11 +67,3 @@ plugins:
     attributes:
       worker_safe: true
       uses: []
-  - type: memory
-    name: letta
-    urn: mas.mem.letta
-    module: extensions_lab.memory.letta_wrapper
-    class: LettaCoreMemory
-    attributes:
-      url_schemes: {letta: file}
-      connect_as: memory_store

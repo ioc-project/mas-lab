@@ -29,7 +29,7 @@ from mas.runtime.contracts.memory_contract import MemoryBinding
 NAME = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 TOOL_NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 #: The operations a memory can offer the model, and how traces read each.
-OPS = ("search", "store")
+OPS = ("search", "store", "forget")
 LIFETIMES = ("session", "call")
 DEFAULT_TOP_K = 3
 MAX_TOP_K = 50

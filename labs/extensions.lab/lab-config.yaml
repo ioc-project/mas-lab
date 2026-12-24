@@ -4,8 +4,8 @@ lab:
   name: extensions
   description: "Lab 3 — Context Source Extensions"
 
-  # Optional Python deps for Letta scenarios (with-letta-memory, with-letta-factrecall)
-  # live in requirements.txt and install into a dedicated venv:
+  # The Letta scenarios (with-letta-memory, with-letta-factrecall) use the memory plugin of
+  # contrib/library-memory-letta. requirements.txt installs it into a dedicated venv:
   #   task install-lab LAB=labs/extensions.lab
 
   # Local library (extensions_lab/library.yaml). Scheme name is the listed

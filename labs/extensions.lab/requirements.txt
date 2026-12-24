@@ -1,10 +1,12 @@
 #  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
 #  SPDX-License-Identifier: Apache-2.0
 #
-# Optional backends for the Letta scenarios (with-letta-memory,
-# with-letta-factrecall). Not part of any mas-lab package: letta pins
-# opentelemetry-sdk==1.30.0, which is incompatible with google-adk
-# (mas-lab-library-skills[all]). Install into a dedicated venv:
+# Optional backend for the Letta scenarios (with-letta-memory,
+# with-letta-factrecall): the Letta memory plugin of
+# contrib/library-memory-letta, which pulls in `letta`. Not part of any
+# mas-lab package: letta pins opentelemetry-sdk==1.30.0, which is
+# incompatible with google-adk (mas-lab-library-skills[all]). Install
+# into a dedicated venv, from the repository root:
 #
 #   task install-lab LAB=labs/extensions.lab
-letta==0.16.8
+-e contrib/library-memory-letta

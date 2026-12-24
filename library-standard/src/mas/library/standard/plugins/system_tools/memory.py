@@ -2,11 +2,11 @@
 #  SPDX-License-Identifier: Apache-2.0
 """System plugin ``memory``: the model's tools over the memories ``spec.memory`` lists.
 
-Each memory entry names the operations it offers (``tools: {search: memory-search, store: remember}``) and the tool
-name for each. The tools are the same for every backend: the plugin routes a call to the named memory through the
-``memory`` contract, so traces read ``concept: memory, op: read|write`` whatever store answers. A memory whose entry
-lists no tools is invisible to the model. The plugin is implied by ``spec.memory`` (``mas-ctl compile`` writes it into
-``spec.system_plugins``), the way ``activate_skill`` is implied by ``spec.skills``.
+Each memory entry names the operations it offers (``tools: {search: memory-search, store: remember, forget: forget}``)
+and the tool name for each. The tools are the same for every backend: the plugin routes a call to the named memory
+through the ``memory`` contract, so traces read ``concept: memory, op: read|write|delete`` whatever store answers. A
+memory whose entry lists no tools is invisible to the model. The plugin is implied by ``spec.memory`` (``mas-ctl
+compile`` writes it into ``spec.system_plugins``), the way ``activate_skill`` is implied by ``spec.skills``.
 """
 
 from __future__ import annotations
@@ -28,6 +28,7 @@ from mas.runtime.system_plugins import (
 
 MAX_QUERY = 2000
 MAX_CONTENT = 20000
+MAX_KEY = 512
 
 
 def _schema(properties: Mapping[str, Any], required: Sequence[str]) -> dict[str, Any]:
@@ -77,6 +78,19 @@ def _definition(entry: MemoryEntry, op: str, tool: str) -> ToolDefinition:
             is_read_only=True,
             is_idempotent=True,
             semantics={"concept": "memory", "op": "read", "subject_arg": "query"},
+        )
+    if op == "forget":
+        return ToolDefinition(
+            name=tool,
+            description=f"Forget one fact of the {entry.name} memory, by the key a search returned for it.",
+            parameters=_schema(
+                {"key": {"type": "string", "minLength": 1, "maxLength": MAX_KEY, "description": "The fact's key."}},
+                ["key"],
+            ),
+            is_read_only=False,
+            is_destructive=True,
+            is_idempotent=True,
+            semantics={"concept": "memory", "op": "delete", "subject_arg": "key"},
         )
     return ToolDefinition(
         name=tool,
@@ -155,6 +169,11 @@ class MemorySystemPlugin(SystemPluginBase):
                     "message": f"no matches for {query!r}",
                 }
             )
+        if op == "forget":
+            key = str(args.get("key") or "")
+            if not key.strip():
+                return {"status": "error", "error": "empty key"}
+            return host.delete(name, key)
         content = str(args.get("content") or "").strip()
         if not content:
             return {"status": "error", "error": "empty content"}
