@@ -23,6 +23,7 @@ types:
   - skill_impl
   - system_plugin
   - governance
+  - artifact_format
 
 plugins:
   - type: skill_catalog
@@ -91,6 +92,18 @@ plugins:
     requires: [google.adk.skills]
     extra: adk
 
+  - type: artifact_format
+    name: agent-skill
+    urn: mas.artifact_format.agent_skill
+    module: mas.library.skills.plugins.format_agent_skill
+    class: AgentSkillFormat
+    shortcuts: [agent-skill]
+  - type: artifact_format
+    name: prompt
+    urn: mas.artifact_format.prompt
+    module: mas.library.skills.plugins.format_prompt
+    class: PromptFormat
+    shortcuts: [prompt]
   - type: skill_impl
     name: langchain
     urn: mas.skill_impl.langchain

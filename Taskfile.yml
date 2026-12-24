@@ -40,7 +40,7 @@ tasks:
       new dependencies. For all libraries + extras use: task install-all
     cmds:
       - test -d .venv || uv venv .venv
-      - uv pip install -e testkit -e runtime -e ctl -e library-standard -e library-ioa -e library-skills -e library-eval -e library-lab -e library-telemetry -e library-kg -e lab/components/core -e lab/components/bench -e lab/components/controller -e .
+      - uv pip install -e testkit -e runtime -e ctl -e library-standard -e library-ioa -e library-skills -e library-skill-catalog -e library-eval -e library-lab -e library-telemetry -e library-kg -e lab/components/core -e lab/components/bench -e lab/components/controller -e .
       - .venv/bin/python -c "import mas.lab.controller; print('lab controller OK')"
 
   install-dev:
@@ -352,6 +352,7 @@ tasks:
       - task verify-library LIB=library-telemetry COV=mas.library.telemetry
       - task verify-library LIB=library-kg COV=mas.library.kg FAIL_UNDER=80
       - task verify-library LIB=library-skills COV=mas.library.skills,sandbox,agentskills
+      - task verify-library LIB=library-skill-catalog COV=mas.library.skill_catalog FAIL_UNDER=80
       - task verify-library LIB=library-samples COV=mas.library.samples
       - task verify-library LIB=library-lab COV=mas.library.lab
 

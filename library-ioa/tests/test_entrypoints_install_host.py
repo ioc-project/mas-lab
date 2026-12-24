@@ -43,6 +43,8 @@ _ENTRY_POINTS = [
     ("mas-mcp", "library_ioa.plugins.mcp.server", "main", ["--help"]),
     ("mas-slim", "library_ioa.plugins.slim.cli", "main", ["--help"]),
     ("mas-a2a", "library_ioa.plugins.a2a.cli", "main", ["--help"]),
+    ("mas-github", "library_ioa.plugins.github.cli", "main", ["--help"]),
+    ("mas-http-index", "library_ioa.plugins.http_index.cli", "main", ["--help"]),
     ("mas-runtime", "mas.runtime.cli.main", "main", None),
 ]
 

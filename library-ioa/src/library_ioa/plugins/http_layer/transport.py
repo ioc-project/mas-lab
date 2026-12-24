@@ -142,7 +142,7 @@ class HttpCallTransport(AuthorizableTransport):
 
     needs_lower: ClassVar[bool] = False
     per = "destination"
-    call_kinds = ("llm", "tool")
+    call_kinds = ("llm", "tool", "catalog")
     priority = 0
 
     def __init__(
@@ -155,11 +155,19 @@ class HttpCallTransport(AuthorizableTransport):
         verify_ssl: bool | None = None,
         ca_bundle: str | None = None,
         follow_redirects: bool = False,
+        pin: bool = False,
+        local: bool = False,
     ) -> None:
         super().__init__()
         self.url = str(url or "").strip()
         self.follow_redirects = bool(follow_redirects)
+        self._pin = bool(pin)
+        self._local = bool(local)
         _call_url(self.url)
+        if self._pin and self.url:
+            from library_ioa.plugins.http_layer.pin import pin_http_url
+
+            pin_http_url(self.url, local=self._local)
         from mas.runtime.secrets.ref import check_http_header_secrets
 
         self._header_refs = dict(headers or {})
@@ -225,6 +233,8 @@ class HttpCallTransport(AuthorizableTransport):
             verify_ssl=raw.get("verify_ssl"),
             ca_bundle=raw.get("ca_bundle"),
             follow_redirects=bool(raw.get("follow_redirects")),
+            pin=bool(raw.get("pin")),
+            local=bool(raw.get("local")),
         )
 
     def _same_origin(self, request: httpx.Request) -> None:
@@ -264,6 +274,12 @@ class HttpCallTransport(AuthorizableTransport):
             "event_hooks": hooks,
             **httpx_client_kwargs_for(self.url),
         }
+        if self._pin:
+            from library_ioa.plugins.http_layer.pin import pinned_transport
+
+            bypass_proxy = self._local or is_loopback_host(origin(self.url)[1] if self.url else "")
+            extra = {"proxy": None} if bypass_proxy else {}
+            options["transport"] = pinned_transport(local=self._local, sync=sync, **extra)
         if self._auth is not None:
             # the row's headers go on before the auth layer signs, so a signature covers them
             options["auth"] = _StaticFirst(hook, self._auth)
@@ -424,7 +440,7 @@ class HttpLayer(Layer):
     ) -> Any:
         """Send transport, or an llm/tool POST client when ``for`` includes those kinds."""
         kinds = {str(kind) for kind in (call_kinds or ())}
-        if kinds & {"llm", "tool"}:
+        if kinds & {"llm", "tool", "catalog"}:
             if isinstance(inner, HttpCallTransport):
                 return inner
             return HttpCallTransport.from_params(params)

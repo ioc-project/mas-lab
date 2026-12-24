@@ -25,6 +25,7 @@ LIBRARIES = {
     "lib_telemetry": "library-telemetry/",
     "lib_kg": "library-kg/",
     "lib_skills": "library-skills/",
+    "lib_skill_catalog": "library-skill-catalog/",
     "lib_samples": "library-samples/",
     "lib_lab": "library-lab/",
 }
@@ -98,6 +99,13 @@ LIBRARY_ROWS = (
         "dir": "library-skills",
         "cov": "mas.library.skills,sandbox,agentskills",
         "fail_under": "90",
+    },
+    {
+        "flag": "lib_skill_catalog",
+        "name": "skill-catalog",
+        "dir": "library-skill-catalog",
+        "cov": "mas.library.skill_catalog",
+        "fail_under": "80",
     },
     {
         "flag": "lib_samples",

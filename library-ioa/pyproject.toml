@@ -39,6 +39,8 @@ a2a-grpc = ["a2a-sdk[grpc]>=1.1.5"]
 [project.scripts]
 mas-mcp = "library_ioa.plugins.mcp.server:main"
 mas-slim = "library_ioa.plugins.slim.cli:main"
+mas-github = "library_ioa.plugins.github.cli:main"
+mas-http-index = "library_ioa.plugins.http_index.cli:main"
 
 [project.entry-points."mas.runtime.manifest_libraries"]
 ioa = "library_ioa"

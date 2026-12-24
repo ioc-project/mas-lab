@@ -6,6 +6,8 @@
 # ``python -m mas.testkit.machines.determinism --write``; the reasons are written by hand.
 allowed:
   aio.py: [await, proc]
+  catalog/extract.py: [fs]
+  catalog/paths.py: [fs]
   contracts/context_assembly.py: [await]
   contracts/context_contract.py: [rand, time]
   contracts/control.py: [time]

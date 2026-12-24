@@ -50,6 +50,15 @@ class Finding:
         return Version(self.latest).major != Version(self.locked).major
 
 
+@dataclass(frozen=True)
+class StandardFinding:
+    name: str
+    kind: str
+    pinned: str
+    latest: str
+    status: str = "behind"
+
+
 def _requirements(document: dict[str, Any]) -> list[str]:
     project = document.get("project", {})
     found = list(project.get("dependencies", []))
@@ -106,6 +115,56 @@ def pypi_latest(name: str) -> str | None:
 def _release(version: str) -> tuple[int, int]:
     parsed = Version(version)
     return parsed.major, parsed.minor
+
+
+def load_pin_rows(root: Path) -> list[dict[str, Any]]:
+    path = root / "compliance" / "pins.yaml"
+    if not path.is_file():
+        return []
+    import yaml
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    rows = data.get("pins") if isinstance(data, dict) else None
+    return [row for row in rows or [] if isinstance(row, dict)]
+
+
+def standard_findings(
+    root: Path,
+    *,
+    npm_latest: Callable[[str], str | None] | None = None,
+    git_head: Callable[[str], str | None] | None = None,
+    spec_latest: Callable[[str], str | None] | None = None,
+) -> list[StandardFinding]:
+    """Compare compliance/pins.yaml to fake or live registries. No network unless the caller fetches."""
+    out: list[StandardFinding] = []
+    for row in load_pin_rows(root):
+        name = str(row.get("name") or "")
+        kind = str(row.get("kind") or "")
+        pinned = str(row.get("pinned") or "")
+        source = str(row.get("source") or "")
+        latest: str | None = None
+        if kind == "npm" and npm_latest is not None:
+            latest = npm_latest(source)
+            if latest is None or latest == pinned:
+                continue
+            try:
+                if _release(latest) == _release(pinned):
+                    continue
+            except InvalidVersion:
+                pass
+        elif kind == "git" and git_head is not None:
+            latest = git_head(source)
+            if latest is None or latest == pinned:
+                continue
+        elif kind == "spec" and spec_latest is not None:
+            latest = spec_latest(source)
+            revisions = [str(item) for item in (row.get("revisions") or [])]
+            if latest is None or latest == pinned or latest in revisions:
+                continue
+        else:
+            continue
+        out.append(StandardFinding(name, kind, pinned, latest or "", "behind"))
+    return out
 
 
 def findings(root: Path, latest_of: Callable[[str], str | None] = pypi_latest) -> list[Finding]:
@@ -167,6 +226,40 @@ def _title(name: str) -> str:
     return f"Dependency: {name}"
 
 
+def _standard_title(name: str) -> str:
+    return f"Standard: {name}"
+
+
+def sync_standards(items: list[StandardFinding], run: Callable[..., str] = _gh) -> list[str]:
+    done: list[str] = []
+    opened: dict[str, dict[str, Any]] = {}
+    for issue in sorted(_issues("open", run), key=lambda i: i["number"], reverse=True):
+        opened[issue["title"]] = issue
+    closed = {(issue["title"], _seen(issue)) for issue in _issues("closed", run)}
+    for finding in items:
+        title = _standard_title(finding.name)
+        body_text = (
+            f"`{finding.name}` ({finding.kind}) {finding.latest} is out. The pin is {finding.pinned}.\n\n"
+            f"{marker(finding.name, finding.latest)}"
+        )
+        issue = opened.get(title)
+        if issue is not None:
+            number, seen = issue["number"], _seen(issue)
+            if seen != finding.latest:
+                run("issue", "edit", str(number), "--body", body_text, "--add-label", LABEL)
+                done.append(f"updated #{number} {finding.name} {seen or '?'} -> {finding.latest}")
+        elif (title, finding.latest) not in closed:
+            run("issue", "create", "--title", title, "--body", body_text, "--label", LABEL)
+            done.append(f"opened standard {finding.name} {finding.latest}")
+    current = {_standard_title(finding.name) for finding in items}
+    for title, issue in opened.items():
+        if title not in current and _ours(issue) and title.startswith("Standard: "):
+            name = title.removeprefix("Standard: ")
+            run("issue", "close", str(issue["number"]), "--comment", f"The pin for `{name}` has caught up.")
+            done.append(f"closed #{issue['number']} {name}")
+    return done
+
+
 def _seen(issue: dict[str, Any]) -> str:
     """The release the issue was last written for, or "" when its body has lost the marker."""
     for line in (issue.get("body") or "").splitlines():
@@ -224,10 +317,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{item.name:30} locked {item.locked:12} latest {item.latest:12} {item.status}{flag}")
     if not items:
         print("every direct dependency is on its newest release")
+    standards = standard_findings(REPO_ROOT)
+    for item in standards:
+        print(f"standard {item.name:22} pinned {item.pinned:20} latest {item.latest:20} {item.status}")
     if args.issues:
         description = "A dependency has a newer release"
         _gh("label", "create", LABEL, "--color", "0e8a16", "--description", description, "--force")
         for line in sync(items):
+            print(line)
+        for line in sync_standards(standards):
             print(line)
     return 0
 

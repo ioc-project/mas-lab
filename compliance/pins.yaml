@@ -1,0 +1,31 @@
+# Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+# SPDX-License-Identifier: Apache-2.0
+#
+# Single source of truth for external suites and spec revisions.
+# scripts/dependency_watch.py reads this file. A command-line override still wins.
+pins:
+  - name: mcp-conformance
+    kind: npm
+    pinned: "0.2.0-alpha.11"
+    source: "@modelcontextprotocol/conformance"
+  - name: mcp-spec
+    kind: spec
+    pinned: "2025-11-25"
+    source: https://modelcontextprotocol.io
+    revisions: ["2025-11-25", "2026-07-28"]
+  - name: a2a-tck
+    kind: git
+    pinned: "70f6f73c30208e80c889141907e094899e6e9f05"
+    source: https://github.com/a2aproject/a2a-tck
+  - name: a2a-spec
+    kind: spec
+    pinned: "0.3.0"
+    source: https://a2a-protocol.org
+  - name: mcp-skills-extension
+    kind: spec
+    pinned: "SEP-2640"
+    source: https://github.com/modelcontextprotocol/ext-skills
+  - name: agent-skills
+    kind: spec
+    pinned: "agentskills.io"
+    source: https://agentskills.io

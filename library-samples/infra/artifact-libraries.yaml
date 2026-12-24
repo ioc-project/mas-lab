@@ -1,0 +1,33 @@
+# Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+# SPDX-License-Identifier: Apache-2.0
+apiVersion: infra/v1
+kind: ArtifactLibraryRegistry
+metadata:
+  name: skill-libraries
+spec:
+  libraries:
+    - id: team-skills
+      protocol: http-index
+      kinds: [skill, prompt]
+      url: http://127.0.0.1:8765/
+      discovery: true
+      entries: ["*"]
+      refresh:
+        mode: ttl
+        ttl: 1h
+      trust:
+        allow_scripts: false
+        require_digest: true
+        local: true
+    - id: github-skills
+      protocol: github
+      kinds: [skill]
+      url: https://github.com/example/agent-skills
+      path: skills
+      ref: main
+      refresh:
+        mode: ttl
+        ttl: 6h
+      trust:
+        allow_scripts: false
+        require_digest: true

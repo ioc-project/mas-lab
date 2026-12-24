@@ -24,7 +24,7 @@ from library_ioa.utils import mcp_error_text, translate_mcp_error
 logger = logging.getLogger(__name__)
 
 
-def _http_inner(binding: MCPProviderSpec) -> Any:
+def _http_inner(binding: MCPProviderSpec, spec: dict[str, Any] | None = None) -> Any:
     """The http transport under an MCP layer, for a streamable-http server. SSE and stdio carry their own."""
     if not binding.url or binding.transport not in {"streamable-http", "http"}:
         return None
@@ -33,6 +33,10 @@ def _http_inner(binding: MCPProviderSpec) -> Any:
     except ImportError:
         return None
     params = http_params(binding.url, binding.headers, binding.timeout)
+    raw = dict(spec or {})
+    if raw.get("pin"):
+        params["pin"] = True
+        params["local"] = bool(raw.get("local"))
     try:
         transport = apply_layer(None, {"layer": "http", "for": ["tool"], "params": params})
     except LayerLoadError:
@@ -71,18 +75,9 @@ def _under_protocol(inner: Any, spec: dict[str, Any]) -> Any:
     A layer that belongs below the MCP layer (authorizing the requests, taking part in session setup) is named in
     the tool-server row's ``pipeline``. Lowest priority goes first, so each wraps what is below it.
     """
-    # only a step that declares itself a protocol-role layer is applied here, and ``apply_layer`` raises when one
-    # does not load; any other step is left as on a row without it
-    steps = _protocol_steps(spec)
-    if not steps:
-        return inner
-    from mas.runtime.layers.compose import apply_layer, order_steps
+    from mas.runtime.layers.compose import apply_protocol_pipeline
 
-    for step in reversed(order_steps(steps)):
-        # a tool-server row carries tool calls only: a layer that also declares ``llm`` must not take this transport
-        # for an LLM one (the identity layer picks its protocol, and the session hook of MCP, from the first kind)
-        inner = apply_layer(inner, {**step, "for": ["tool"]})
-    return inner
+    return apply_protocol_pipeline(inner, spec, kind="tool", skip=frozenset({"mcp", "http"}))
 
 
 _HTTP_TRANSPORTS = {"streamable-http", "http"}
@@ -173,7 +168,7 @@ class MCPToolProvider(ToolProvider):
         from library_ioa.plugins.mcp.layer import McpLayer
 
         binding = MCPProviderSpec.from_dict(spec)
-        inner = _slim_inner(binding) if binding.transport == "slim" else _http_inner(binding)
+        inner = _slim_inner(binding) if binding.transport == "slim" else _http_inner(binding, spec)
         if inner is None or binding.transport == "slim":
             carried = _protocol_steps(spec)
             if carried:  # a row that names a layer its transport cannot carry is refused, never run without it

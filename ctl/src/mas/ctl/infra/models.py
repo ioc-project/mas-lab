@@ -141,6 +141,7 @@ class InfraManifest:
     pipeline: list[dict[str, Any]] = field(default_factory=list)
     runtime_engine: dict[str, Any] = field(default_factory=dict)
     tool_servers: list[dict[str, Any]] = field(default_factory=list)
+    artifact_libraries: list[dict[str, Any]] = field(default_factory=list)
     raw: dict[str, Any] = field(default_factory=dict)
     applications: dict[str, dict[str, Any]] = field(default_factory=dict)
     providers: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -222,6 +223,7 @@ class InfraManifest:
             model_access=dict(spec.get("model_access") or {}),
             protocol=str(spec.get("protocol") or "").strip(),
             tool_servers=[dict(item) for item in (spec.get("tool_servers") or []) if isinstance(item, dict)],
+            artifact_libraries=[dict(item) for item in (spec.get("libraries") or []) if isinstance(item, dict)],
             pipeline=pipeline,
             runtime_engine=dict(spec.get("runtime_engine") or {}),
             raw=data,
@@ -269,6 +271,7 @@ class InfraManifest:
             "models": models,
             "model_access": dict(self.model_access),
             "tool_servers": list(self.tool_servers),
+            "libraries": list(self.artifact_libraries),
             "endpoints": {str(name): dict(endpoint) for name, endpoint in self.applications.items()},
             "pipeline": self._document_pipeline(),
             "runtime_engine": dict(self.runtime_engine),

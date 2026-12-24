@@ -14,9 +14,15 @@ if [[ ! -x "${PYTHON}" ]]; then
 	exit 1
 fi
 
+export PYTHONPATH="${ROOT_DIR}${PYTHONPATH:+:${PYTHONPATH}}"
+if [[ -z "${MCP_CONFORMANCE_VERSION:-}" ]]; then
+	MCP_CONFORMANCE_VERSION="$("${PYTHON}" -c "from compliance.pins import pin_named; print(pin_named('mcp-conformance').pinned)")"
+fi
+
 exec env \
 	MCP_CONFORMANCE_HOST="${MCP_CONFORMANCE_HOST:-127.0.0.1}" \
 	MCP_CONFORMANCE_PORT="${MCP_CONFORMANCE_PORT:-9002}" \
-	MCP_CONFORMANCE_VERSION="${MCP_CONFORMANCE_VERSION:-0.2.0-alpha.11}" \
+	MCP_CONFORMANCE_VERSION="${MCP_CONFORMANCE_VERSION}" \
 	MCP_CONFORMANCE_RESULTS="${RESULTS_DIR}" \
+	PYTHONPATH="${ROOT_DIR}${PYTHONPATH:+:${PYTHONPATH}}" \
 	"${PYTHON}" library-ioa/compliance/mcp/fixtures/mcp_conformance_server.py --run-conformance

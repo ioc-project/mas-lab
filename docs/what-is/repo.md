@@ -21,7 +21,8 @@ mas-lab/
 ├── library-telemetry/     trace conversion and OpenTelemetry export
 ├── library-kg/            knowledge-graph pipelines
 ├── library-skills/        skill catalogue
-├── library-ioa/           MCP bridge
+├── library-skill-catalog/ known public skill sources
+├── library-ioa/           MCP bridge, GitHub and HTTP-index catalog sources
 ├── labs/                  paper labs (*.lab/)
 ├── docs/                  this documentation site
 ├── ui/                    web UI (Yarn / Vite)

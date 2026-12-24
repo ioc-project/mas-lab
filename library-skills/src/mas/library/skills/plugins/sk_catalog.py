@@ -54,10 +54,12 @@ class SkillCatalogPlugin(ContextContract):
         *,
         impl: str = "native",
         allow_unload: bool = False,
+        pulled: list[Any] | None = None,
     ) -> None:
         super().__init__()
         self.impl = coerce_skill_impl(impl)
         self.allow_unload = allow_unload
+        self._pulled = list(pulled or [])
         self._registry = SkillRegistry()
         self._backend_plugin: Any | None = None
         self._catalog_text: str = ""
@@ -85,14 +87,21 @@ class SkillCatalogPlugin(ContextContract):
         refs = skill_refs_from_manifest(manifest)
         if not refs:
             return
-        _raise_for_missing_skill_refs(refs, base_dir)
+        _raise_for_missing_skill_refs(refs, base_dir, has_libraries=bool(self._pulled))
+
+        local_refs = [ref for ref in refs if not str(ref).strip().startswith("@")]
+        remote_refs = [str(ref).strip() for ref in refs if str(ref).strip().startswith("@")]
 
         if self.impl != "native":
-            self._build_from_selected_impl(refs=refs, base_dir=base_dir)
+            self._build_from_selected_impl(refs=local_refs, base_dir=base_dir)
+            self._register_remote(remote_refs)
+            registered_records = self._registry.all()
+            if registered_records:
+                self._catalog_text = _format_catalog(registered_records, allow_unload=self.allow_unload)
             return
 
         discovery = Discovery(
-            manifest_skills=refs,
+            manifest_skills=local_refs,
             base_dir=base_dir,
             client_name="mas-lab",
         )
@@ -101,6 +110,8 @@ class SkillCatalogPlugin(ContextContract):
         records = discovered_registry.all()
         for record in records:
             self._registry.register(record)
+
+        self._register_remote(remote_refs)
 
         registered_records = self._registry.all()
         if not registered_records:
@@ -112,6 +123,15 @@ class SkillCatalogPlugin(ContextContract):
             len(registered_records),
             [r.name for r in registered_records],
         )
+
+    def _register_remote(self, remote_refs: list[str]) -> None:
+        if not remote_refs:
+            return
+        from mas.library.skills.lib.remote import register_pulled_records
+
+        if not self._pulled:
+            raise ValueError("Declared skill(s) need an ArtifactLibraryRegistry: " + ", ".join(remote_refs))
+        register_pulled_records(self._registry, self._pulled)
 
     def _build_from_selected_impl(self, refs: list[str], base_dir: Path) -> None:
         """Build catalog through selected SkillPlugin backend.
@@ -206,6 +226,7 @@ def attach_skill_catalog_plugin(
     auto_load: bool = False,
     pin_activated: bool = True,
     allow_unload: bool = False,
+    pulled: list[Any] | None = None,
 ) -> SkillCatalogPlugin | None:
     """Build and attach SkillCatalogPlugin to ctx."""
     if not manifest or not base_dir:
@@ -213,7 +234,13 @@ def attach_skill_catalog_plugin(
     if not skill_refs_from_manifest(manifest):
         return None
 
-    plugin = SkillCatalogPlugin(manifest=manifest, base_dir=base_dir, impl=impl, allow_unload=allow_unload)
+    plugin = SkillCatalogPlugin(
+        manifest=manifest,
+        base_dir=base_dir,
+        impl=impl,
+        allow_unload=allow_unload,
+        pulled=pulled,
+    )
     if not plugin.registry:
         return None
 
@@ -261,7 +288,7 @@ def _format_catalog(records: list[SkillRecord], *, allow_unload: bool = False) -
         intro,
         "",
     ]
-    for rec in records:
+    for rec in sorted(records, key=lambda item: item.name):
         # One line per skill: a line break in the description would start another entry.
         lines.append(f"- **{rec.name}**: {_bounded_description(rec.description)}")
     return "\n".join(lines)
@@ -292,7 +319,7 @@ def _matches_declared_name(name: str, selected: set[str]) -> bool:
     return name in selected or name.replace("-", "_") in selected or name.replace("_", "-") in selected
 
 
-def _raise_for_missing_skill_refs(refs: list[str], base_dir: Path) -> None:
+def _raise_for_missing_skill_refs(refs: list[str], base_dir: Path, *, has_libraries: bool = False) -> None:
     """Reject manifest skill references that have no local SKILL.md file."""
     missing = [
         str(ref)
@@ -300,6 +327,7 @@ def _raise_for_missing_skill_refs(refs: list[str], base_dir: Path) -> None:
         if str(ref).strip()
         and not str(ref).strip().startswith("@")
         and resolve_skill_path(str(ref), base_dir=base_dir) is None
+        and not has_libraries
     ]
     if missing:
         raise ValueError("Declared skill(s) not found on disk: " + ", ".join(missing))

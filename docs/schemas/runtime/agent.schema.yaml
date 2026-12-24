@@ -589,22 +589,17 @@ properties:
       skills:
         type: array
         description: >
-          Skills to activate for this agent.  Each entry is a string with two forms:
+          Skills to activate for this agent. Each entry is
+          `[@source/]name[@selector]`:
 
-            # Name only — resolved from the default locator chain:
             skills:
               - triage-protocol
-              - memory-protocol
+              - pdf-tools@1.2.0
+              - "@team-skills/pdf-tools@sha256:ab12…"
 
-            # @library/name — explicit library source:
-            skills:
-              - "@web-skills/search-protocol"
-              - "@mas.library.samples/web-search-skill"
-
-          No file paths, no directory references.  Resolution order:
-          1. App-local skills/ directory (if present).
-          2. Libraries declared under 'libraries:' in config.yaml.
-          3. Installed Python packages.
+          No file paths. Local roots resolve first (today's order). A leading
+          `@source/` names an ArtifactLibraryRegistry id. Selector is `latest`
+          (default), a version, `^1.2` / `~1.2`, a tag, or `sha256:<hex>`.
         x-merge:
           strategy: list_ops
           identity: value
@@ -612,8 +607,21 @@ properties:
         items:
           type: string
           description: >
-            Skill name (resolved from default locator chain) or
-            @library/name (explicit library source).
+            Skill name, name@selector, or @source/name@selector.
+
+      prompts:
+        type: array
+        description: >
+          Named prompt trees from a remote library, same selector grammar as
+          skills (`[@source/]name[@selector]`). The digest is of the template,
+          never a rendered argument fill.
+        x-merge:
+          strategy: list_ops
+          identity: value
+        default: []
+        items:
+          type: string
+          description: Prompt name, name@selector, or @source/name@selector.
 
       system_plugins:
         type: array

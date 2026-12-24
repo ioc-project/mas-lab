@@ -68,6 +68,29 @@ def test_a_release_outside_the_declared_range_is_blocked_and_names_the_file(tmp_
     assert got["loose"].status == "behind"
 
 
+def test_a_new_spec_revision_is_a_standard_finding(tmp_path: Path) -> None:
+    (tmp_path / "compliance").mkdir()
+    (tmp_path / "compliance" / "pins.yaml").write_text(
+        "pins:\n"
+        "  - {name: mcp-conformance, kind: npm, pinned: 0.2.0-alpha.11, source: '@modelcontextprotocol/conformance'}\n"
+        "  - {name: mcp-spec, kind: spec, pinned: '2025-11-25', source: https://spec, revisions: ['2025-11-25']}\n"
+        "  - {name: a2a-tck, kind: git, pinned: abc, source: https://git}\n",
+        encoding="utf-8",
+    )
+    found = {
+        f.name: f
+        for f in watch.standard_findings(
+            tmp_path,
+            npm_latest=lambda n: "0.2.0-alpha.11",
+            git_head=lambda n: "abc",
+            spec_latest=lambda n: "2026-11-25",
+        )
+    }
+    assert "mcp-spec" in found
+    assert "mcp-conformance" not in found
+    assert "a2a-tck" not in found
+
+
 def test_the_workspace_members_and_unlocked_names_are_not_looked_up(tmp_path: Path) -> None:
     asked: list[str] = []
 

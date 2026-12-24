@@ -33,6 +33,8 @@ def _infra_rows(spec: dict[str, Any]) -> dict[str, Any]:
         rows.update({f"{group}.{name}": row for name, row in (spec.get(group) or {}).items()})
     servers = [row for row in spec.get("tool_servers") or [] if isinstance(row, dict)]
     rows.update({f"tool_servers[{row.get('id')}]": row for row in servers})
+    libraries = [row for row in spec.get("libraries") or [] if isinstance(row, dict)]
+    rows.update({f"libraries[{row.get('id')}]": row for row in libraries})
     return rows
 
 
@@ -80,6 +82,7 @@ _LEAF_KINDS = {
     "LLMLocal",
     "InfraMiddleware",
     "ToolServerRegistry",
+    "ArtifactLibraryRegistry",
     "PersonalSecrets",
     "Application",
     "ToolRegistry",
@@ -245,6 +248,19 @@ def resolve_infra_refs(
     tool_server_registry = {
         str(item["id"]): dict(item) for item in merged.tool_servers if isinstance(item, dict) and item.get("id")
     }
+    artifact_libraries = {
+        str(item["id"]): dict(item) for item in merged.artifact_libraries if isinstance(item, dict) and item.get("id")
+    }
+    for row in tool_server_registry.values():
+        if row.get("skills") is not None or row.get("prompts") is not None:
+            raise ValueError(
+                f"tool server {row.get('id')!r} cannot declare skills or prompts; "
+                "point an ArtifactLibraryRegistry library at this id"
+            )
+    for row in artifact_libraries.values():
+        server_id = str(row.get("tool_server") or "").strip()
+        if server_id and server_id not in tool_server_registry:
+            raise ValueError(f"artifact library {row.get('id')!r} points at unknown tool_server {server_id!r}")
 
     leaves = dict(merged.providers or {})
     if not leaves and llm.get("api_base"):
@@ -268,6 +284,7 @@ def resolve_infra_refs(
         llm_proxy=llm,
         llm_proxies=leaves,
         tool_server_registry=tool_server_registry,
+        artifact_libraries=artifact_libraries,
         tool_pipeline=tool_common,
         send_pipeline=send_steps,
         observability={},
@@ -616,6 +633,8 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
     runtime_engine: dict[str, Any] = {}
     tool_servers_by_id: dict[str, dict[str, Any]] = {}
     tool_server_order: list[str] = []
+    artifact_libraries_by_id: dict[str, dict[str, Any]] = {}
+    artifact_library_order: list[str] = []
     providers: dict[str, dict[str, Any]] = {}
     stacks: dict[str, list[dict[str, Any]]] = {}
     identities: dict[str, dict[str, Any]] = {}
@@ -645,6 +664,14 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
             previous = tool_servers_by_id.get(sid) or {}
             tool_servers_by_id[sid] = {**previous, **server}
             refuse_retarget(previous, tool_servers_by_id[sid], server, where=f"tool server {sid!r}")
+        for library in m.artifact_libraries:
+            lid = str(library.get("id") or "").strip()
+            if not lid:
+                continue
+            if lid not in artifact_libraries_by_id:
+                artifact_library_order.append(lid)
+            previous_lib = artifact_libraries_by_id.get(lid) or {}
+            artifact_libraries_by_id[lid] = {**previous_lib, **library}
         applications.update(m.applications)
         identities.update(m.identities)
         sandboxes.update(m.sandboxes)
@@ -748,6 +775,7 @@ def _merge_many(parts: list[InfraManifest]) -> InfraManifest:
         pipeline=pipeline,
         runtime_engine=runtime_engine,
         tool_servers=[tool_servers_by_id[sid] for sid in tool_server_order],
+        artifact_libraries=[artifact_libraries_by_id[lid] for lid in artifact_library_order],
         applications=applications,
         providers=providers,
         stacks=stacks,

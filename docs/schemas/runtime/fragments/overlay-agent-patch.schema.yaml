@@ -68,6 +68,8 @@ properties:
     $ref: "./overlay-collection-ops-system-plugins.schema.yaml"
   skills:
     $ref: "./overlay-collection-ops-string.schema.yaml"
+  prompts:
+    $ref: "./overlay-collection-ops-string.schema.yaml"
   design_pattern:
     # Object form is tighter than the base schema (design-pattern-config fragment).
     # String shorthand (plugin name) is the same as agent spec.

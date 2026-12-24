@@ -1,0 +1,24 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+apiVersion: mas/v1
+kind: Library
+
+name: skill-catalog
+description: >
+  Catalog of known public skill sources. Protocols (github, http-index, mcp)
+  live in library-ioa. This package records how those sources are reached
+  and ships the site adapter for skills-library.com JSON.
+version: "0.1.0"
+
+module_base: mas.library.skill_catalog
+
+types:
+  - catalog_source
+
+plugins:
+  - type: catalog_source
+    name: skills-library
+    urn: mas.catalog_source.skills_library
+    module: mas.library.skill_catalog.plugins.skills_library
+    class: SkillsLibrarySource
+    shortcuts: [skills-library]

@@ -16,6 +16,26 @@ from mas.runtime.layers.defaults import merge_default_steps
 _REPO = Path(__file__).resolve().parents[1]
 
 
+def test_artifact_pins_enter_the_run_hash_and_empty_does_not(tmp_path: Path) -> None:
+    resolved = ResolvedInfra(refs=["local"])
+    empty = infra_cache_identity(resolved)
+    assert "artifact_pins" not in empty
+    lock = tmp_path / "mas.lock.yaml"
+    digest = "sha256:" + "ab" * 32
+    lock.write_text(
+        "apiVersion: mas/v1\nkind: ArtifactLock\nartifacts:\n"
+        f"  - {{source: team, kind: skill, name: pdf, selector: latest, version: '1.2.0', digest: {digest}}}\n",
+        encoding="utf-8",
+    )
+    with_pins = infra_cache_identity(resolved, workspace_root=tmp_path)
+    assert with_pins["artifact_pins"][0]["digest"] == digest
+    config = {"agents": [{"id": "a", "llm_model": "m"}]}
+    run_input = {"inputs": {"user": "hello"}}
+    a = compute_run_hash(config, run_input, "i", 0, {}, infra_info=empty)
+    b = compute_run_hash(config, run_input, "i", 0, {}, infra_info=with_pins)
+    assert a != b
+
+
 def test_default_retry_is_not_in_infra_cache_identity() -> None:
     resolved = ResolvedInfra(refs=["standard:openai"], llm_proxy={"api_base": "http://x", "pipeline": []})
     ident = infra_cache_identity(resolved)

@@ -117,6 +117,7 @@ jobs:
               ("mas-lab-library-standard", "library-standard"),
               ("mas-lab-library-samples", "library-samples"),
               ("mas-lab-library-ioa", "library-ioa"),
+              ("mas-lab-library-skill-catalog", "library-skill-catalog"),
               ("mas-lab-library-telemetry", "library-telemetry"),
               ("mas-lab-library-kg", "library-kg"),
               ("mas-lab-ctl", "ctl"),

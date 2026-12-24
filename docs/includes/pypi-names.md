@@ -40,6 +40,10 @@ mas-lab-library-standard
 mas-lab-library-skills
 --8<-- [end:library-skills-name]
 
+--8<-- [start:library-skill-catalog-name]
+mas-lab-library-skill-catalog
+--8<-- [end:library-skill-catalog-name]
+
 --8<-- [start:library-eval-name]
 mas-lab-library-eval
 --8<-- [end:library-eval-name]

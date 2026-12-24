@@ -78,7 +78,8 @@ def scenario_infra_identity(
             WorkspaceConfig.load(experiment_yaml.parent),
             anchor=experiment_yaml.parent,
             cli_refs=_infra_refs_for_scenario(scenario_id, prepared),
-        )
+        ),
+        workspace_root=experiment_yaml.parent,
     )
     return with_infra_overrides(info, run_overrides)
 

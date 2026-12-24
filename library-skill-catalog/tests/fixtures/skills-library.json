@@ -1,0 +1,16 @@
+{
+  "skills": [
+    {
+      "name": "pdf-tools",
+      "description": "Work with PDF files",
+      "version": "1.2.0",
+      "publisher": "acme",
+      "files": [
+        {
+          "path": "SKILL.md",
+          "url": "trees/pdf-tools/SKILL.md"
+        }
+      ]
+    }
+  ]
+}

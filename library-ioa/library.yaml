@@ -29,6 +29,9 @@ types:
   - service
   - lifecycle_hook
   - agent_directory
+  - catalog_source
+  - bundle_codec
+  - artifact_verifier
 
 plugins:
   - type: tool_provider
@@ -149,7 +152,7 @@ plugins:
       - http
     attributes:
       role: transport
-      call_kinds: [send, llm, tool]
+      call_kinds: [send, llm, tool, catalog]
   - type: layer
     name: remote-call
     urn: mas.layer.remote-call
@@ -165,6 +168,7 @@ plugins:
       call_kinds: [remote_call]
       priority: 0
       protocol_layer: true
+      call_kinds: [send, llm, tool, catalog]
   - type: webserver
     name: uvicorn
     urn: mas.webserver.uvicorn
@@ -265,3 +269,39 @@ plugins:
     module: library_ioa.plugins.slim.channels
     class: SlimChannelsHook
     shortcuts: [slim-channels]
+  - type: catalog_source
+    name: github
+    urn: mas.catalog_source.github
+    module: library_ioa.plugins.github.source
+    class: GitHubCatalogSource
+    shortcuts: [github]
+  - type: catalog_source
+    name: http-index
+    urn: mas.catalog_source.http_index
+    module: library_ioa.plugins.http_index.source
+    class: HttpIndexCatalogSource
+    shortcuts: [http-index]
+  - type: bundle_codec
+    name: tree
+    urn: mas.bundle_codec.tree
+    module: library_ioa.plugins.codecs
+    class: TreeCodec
+    shortcuts: [tree]
+  - type: bundle_codec
+    name: tar-gz
+    urn: mas.bundle_codec.tar_gz
+    module: library_ioa.plugins.codecs
+    class: TarGzCodec
+    shortcuts: [tar-gz, tgz]
+  - type: bundle_codec
+    name: zip
+    urn: mas.bundle_codec.zip
+    module: library_ioa.plugins.codecs
+    class: ZipCodec
+    shortcuts: [zip]
+  - type: artifact_verifier
+    name: digest
+    urn: mas.artifact_verifier.digest
+    module: library_ioa.plugins.digest_verifier
+    class: DigestVerifier
+    shortcuts: [digest]

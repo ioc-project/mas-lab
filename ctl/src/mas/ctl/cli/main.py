@@ -74,6 +74,11 @@ LAZY_COMMANDS: dict[str, tuple[str, str, str]] = {
         "identity_group",
         "The identities a session would use: check them, list them, describe one.",
     ),
+    "library": (
+        "library",
+        "library_group",
+        "Download, pin, and report remote skills and prompts.",
+    ),
     "validate": (
         "validate",
         "validate_cmd",

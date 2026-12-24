@@ -177,6 +177,7 @@ How steps land there:
 | `LLMProxy` | LLM endpoint (`protocol: openai` / `anthropic` / `gemini` / `azure` / `bedrock` / `vertex` / `openresponses` / `groq` / …), model allow-list, mappings, defaults | `protocol`, `proxy`, `models` |
 | `LLMLocal` | Local inference (e.g. Ollama); `server` and `models.available` are aliases of `proxy` / `models.allowed` | `server`, `models` |
 | `ToolServerRegistry` | MCP endpoint to consume or deploy, or local tool/skill paths (`protocol: local`) | `tool_servers[]` |
+| `ArtifactLibraryRegistry` | Remote skill and prompt libraries (GitHub, static HTTP index, later MCP) | `libraries[]` |
 | `Application` | Named service and A2A agent endpoints | `endpoints` |
 | `Datastore` | Named data-store connections (read by `mas-lab` pipeline steps) | `stores` |
 | `ServiceBundle` | Processes or compose stacks started by `service_start` / `service_stop` | `services` |
@@ -1002,12 +1003,44 @@ Rename the type in the row, derive the class from `LayerBase`, and write
 `layer:` in the manifests that name it. A row registered under an old type (`infra_middleware`,
 `circuit_breaker`) is not found as a layer.
 
+## ArtifactLibraryRegistry
+
+An `ArtifactLibraryRegistry` names remote skill and prompt libraries. Connection
+details live here; the agent spec only holds selectors. Tokens are `SecretRef`
+values, never literals. A workspace with none of these rows does not import
+catalog code and makes no network call.
+
+Full field reference: [artifact source](../references/artifact-source.md).
+Schema fragment: [`infra-artifact-library.schema.yaml`](../schemas/runtime/fragments/infra-artifact-library.schema.yaml).
+
+```yaml
+apiVersion: infra/v1
+kind: ArtifactLibraryRegistry
+metadata:
+  name: skill-libraries
+spec:
+  libraries:
+    - id: team-skills
+      protocol: http-index
+      kinds: [skill, prompt]
+      url: http://127.0.0.1:8765/
+      trust:
+        allow_scripts: false
+        require_digest: true
+        local: true
+```
+
+`mas-ctl library ls|pull|update|outdated|show` uses these rows. Pin a digest
+with `@team-skills/pdf-tools@sha256:<hex>`. Scripts from a remote skill do not
+run unless `trust.allow_scripts` is true.
+
 ## See also
 
 - [LLM cache](llm-cache.md): `llm_cache` middleware guide
 - [LLM scheduler](llm-scheduler.md): live-call in-flight and RPM caps
 - [LLM cache reference](../references/llm-cache.md): parameters, pipeline model, implementation
 - [ToolServerRegistry reference](../references/tool-server-registry.md)
+- [Artifact source](../references/artifact-source.md)
 - [Flavour manifest](flavour.md)
 - [user-config.md](../user-config.md): workspace and `infra_refs`
 - [Runtime engine manifests](runtime-engine.md): `RuntimeEngine` and `runtime_refs`

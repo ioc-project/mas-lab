@@ -20,6 +20,12 @@ The default engine is a bundled `agentskills` parser and sandbox
 Deep Agents / LangChain; they are opt-in because those frameworks pin their
 own OpenTelemetry versions.
 
+Remote libraries (GitHub directories, a static HTTP index) are extra. The
+[Agent Skills](https://agentskills.io/) format has no version or digest rule;
+MAS Lab adds selectors, a bundle digest, and `mas.lock.yaml` as a convention
+on top of that format. See [artifact source](../references/artifact-source.md).
+Pins are listed in `compliance/pins.yaml` and tracked by the dependency watch.
+
 You attach a skill with an overlay. The agent manifest does not copy the
 instructions:
 

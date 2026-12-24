@@ -11,9 +11,15 @@ failed send. HTTP+JSON error responses use ``application/a2a+json``.
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
-PIN = "70f6f73c30208e80c889141907e094899e6e9f05"
+_ROOT = Path(__file__).resolve().parents[3]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+from compliance.pins import pin_named  # noqa: E402
+
+PIN = pin_named("a2a-tck").pinned
 TCK_DIR = Path(__file__).resolve().parent / "vendor" / "a2a-tck"
 
 

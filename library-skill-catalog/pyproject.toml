@@ -1,0 +1,30 @@
+#  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+#  SPDX-License-Identifier: Apache-2.0
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mas-lab-library-skill-catalog"
+version = "0.2.0"
+description = "Catalog of known public skill sources for MAS Lab. Protocols live in library-ioa."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "mas-lab-runtime",
+    "pyyaml>=6.0,<7.0",
+]
+
+[project.entry-points."mas.runtime.manifest_libraries"]
+skill-catalog = "mas.library.skill_catalog"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mas"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"library.yaml" = "mas/library/skill_catalog/library.yaml"
+"src/mas/library/skill_catalog/sources.yaml" = "mas/library/skill_catalog/sources.yaml"
+
+[tool.uv.sources]
+mas-lab-runtime = { workspace = true }

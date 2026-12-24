@@ -27,6 +27,9 @@ from mas.runtime.spec.yaml_errors import YamlLoadError, safe_yaml_load
     help="Check referenced files exist on disk (default on)",
 )
 @click.option("-o", "--overlay", "overlays", multiple=True, type=click.STRING)
+@click.option("--check-updates", is_flag=True, help="Ask remote libraries whether a locked skill moved.")
+@click.option("--offline", is_flag=True, help="Do not contact remote libraries; use the cache and lock.")
+@click.option("--infra-ref", "infra_refs", multiple=True, help="Infrastructure bundle ref (repeatable).")
 def validate_cmd(
     paths: tuple[str, ...],
     kind: str | None,
@@ -34,6 +37,9 @@ def validate_cmd(
     no_validate: bool,
     resolve_refs: bool,
     overlays: tuple[str, ...],
+    check_updates: bool,
+    offline: bool,
+    infra_refs: tuple[str, ...],
 ) -> None:
     """Validate YAML manifests against docs/schemas (v1 + v2 kinds)."""
     if no_validate or not validation_enabled():
@@ -105,7 +111,62 @@ def validate_cmd(
         failed += 1
     if _members_unresolved(paths):
         failed += 1
+    if _library_failed(paths, check_updates=check_updates, offline=offline, strict=strict, infra_refs=infra_refs):
+        failed += 1
     raise SystemExit(1 if failed else 0)
+
+
+def _library_failed(
+    paths: tuple[str, ...],
+    *,
+    check_updates: bool,
+    offline: bool,
+    strict: bool,
+    infra_refs: tuple[str, ...],
+) -> bool:
+    from mas.ctl.library.validate import is_error, report_states, skill_texts
+    from mas.ctl.workspace.config import WorkspaceConfig
+
+    refs: list[str] = []
+    for raw in paths:
+        path = Path(raw)
+        files = [path] if path.is_file() else sorted([*path.rglob("*.yaml"), *path.rglob("*.yml")])
+        for file in files:
+            try:
+                loaded = safe_yaml_load(file.read_text(encoding="utf-8"))
+            except (OSError, YamlLoadError):
+                continue
+            if isinstance(loaded, dict):
+                refs.extend(skill_texts(loaded))
+    if not refs:
+        return False
+    from mas.ctl.infra.resolve import InfraResolveError, resolve_infra_refs
+    from mas.ctl.library.service import configs_from_infra, lock_workspace_root
+
+    workspace = WorkspaceConfig.load()
+    try:
+        resolved = resolve_infra_refs(
+            list(infra_refs) or list(workspace.effective_infra_refs),
+            workspace=workspace,
+        )
+        configs = configs_from_infra(resolved.artifact_libraries, offline=offline)
+    except (InfraResolveError, Exception):
+        configs = []
+    states = report_states(
+        refs=refs,
+        configs=configs,
+        workspace=lock_workspace_root(workspace),
+        check_updates=check_updates,
+        offline=offline,
+        strict=strict,
+    )
+    bad = False
+    for state in states:
+        level = "error" if is_error(state, strict=strict) else "warning"
+        click.echo(f"  [{level}] library {state.ref}: {state.state} {state.detail}".rstrip())
+        if level == "error":
+            bad = True
+    return bad
 
 
 def _hooks_unfit(paths: tuple[str, ...]) -> bool:

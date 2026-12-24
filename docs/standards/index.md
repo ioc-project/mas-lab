@@ -20,7 +20,7 @@ and where the tutorials live.
 | [Open Responses](openresponses.md) | Model calls | `standard:openresponses` |
 | [MCP](mcp.md) | Remote tools | `library-ioa/`, `mas-mcp` |
 | [A2A](a2a.md) | Remote agents | `library-ioa/`, `mas-ctl serve` |
-| [Agent Skills](agent-skills.md) | Reusable instruction packs | `library-skills/`, [agentskills.io](https://agentskills.io/) |
+| [Agent Skills](agent-skills.md) | Reusable instruction packs; remote libraries add versions and digests | `library-skills/`, `library-skill-catalog/`, [agentskills.io](https://agentskills.io/) |
 | [OpenTelemetry](opentelemetry.md) | Traces | `library-telemetry/` and AGNTCY's `ioa-observe-sdk` |
 
 Protocols sit in infra, not in agent logic. You can develop with local tools

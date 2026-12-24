@@ -1,0 +1,25 @@
+# Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+# SPDX-License-Identifier: Apache-2.0
+#
+# Documented interfaces only. No live calls. Tests use recorded fixtures.
+sources:
+  - id: github-skills-layout
+    protocol: github
+    layouts: [skills, .agents/skills, .claude/skills]
+    notes: One folder per skill with SKILL.md. Token via SecretRef.
+  - id: static-http-index
+    protocol: http-index
+    notes: index.json of name, version, url, digest, size. Any static host.
+  - id: mcp-skills-extension
+    protocol: mcp
+    notes: SEP-2640 skills/list and skills/get.
+  - id: skills-library
+    protocol: skills-library
+    index: /api/skills.json
+    notes: Site JSON index. catalog_source adapter in this package; tests use a recorded fixture.
+  - id: mcpmarket-skills
+    protocol: http-index
+    notes: HTML and markdown pages only. No adapter. Host a static index.json if you need one.
+  - id: openskills
+    protocol: mcp
+    notes: Search-first MCP tools. Reach it as protocol mcp, not a site adapter.

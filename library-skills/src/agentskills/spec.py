@@ -23,5 +23,21 @@ def skill_refs_from_manifest(manifest: dict | None) -> list[str]:
     if not skills:
         return []
     if isinstance(skills, list):
-        return [str(s) for s in skills if s]
+        return [text for item in skills if (text := _ref_text(item))]
     return []
+
+
+def prompt_refs_from_manifest(manifest: dict | None) -> list[str]:
+    """Return ``spec.prompts`` refs (same selector grammar as skills)."""
+    if not manifest:
+        return []
+    prompts = (manifest.get("spec") or {}).get("prompts")
+    if isinstance(prompts, list):
+        return [text for item in prompts if (text := _ref_text(item))]
+    return []
+
+
+def _ref_text(item: object) -> str:
+    if isinstance(item, dict):
+        return str(item.get("ref") or item.get("name") or "").strip()
+    return str(item or "").strip()
