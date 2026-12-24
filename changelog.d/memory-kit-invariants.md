@@ -1,0 +1,5 @@
+<!--
+  Copyright (c) 2026 Cisco Systems, Inc. and its affiliates
+  SPDX-License-Identifier: Apache-2.0
+-->
+- The memory conformance kit has ten more invariants (ME-18 to ME-27): a store that fails is a failure and not an empty memory, no part of the credential in what a failure raises or logs, long content refused or kept whole, two plugins on one store lose nothing, keys kept apart, metadata types kept, a retry adds nothing, the exact match first, `has_more` honest, `close()` safe. Two need hooks a backend test supplies (`MemoryConformance.failing` and `.sibling`). Six new MAS-wide properties rest on them (store failure is visible, memory is private, an acknowledged write is kept, parallel runs do not interfere, recall is reproducible, a backend is swappable). The SQLite memory now says `has_more` when its limit cut the answer. The Letta core memory of `extensions.lab` is now a keyed, searchable memory (`recall: search`, or `recall: all` for the always-in-context behaviour the lab uses) and joins checkpoints, and passes the kit.

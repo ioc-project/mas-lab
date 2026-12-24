@@ -196,9 +196,14 @@ tracing, the lifetime and the isolation checks.
 
 4. **Keep the class declarations true.** `implements` lists every contract the class inherits. `USES` lists the APIs it
    asks of the host.
-5. **Pass the kit.** `mas-ctl verify --plugin memory <name>` runs the memory kit (read-your-writes, rewrite replaces,
-   hostile queries answered, a limit honoured, agents isolated, a write found after a restart). Put a fake server in your
-   tests; the kit must pass without a network.
+5. **Pass the kit.** `mas-ctl verify --plugin memory <name>` runs the memory kit, 27 invariants (ME-01 to ME-27). They ask
+   that a write is found by a search, that a rewrite replaces and moves the version, that hostile queries are
+   answered and a limit is honoured (and `has_more` says when it cut), that keys, metadata types and long contents are
+   kept whole, that a retry adds nothing, that two plugins on one store lose nothing, that agents are isolated, that a
+   write is found after a crash, and that a store which is down is a failure and never an empty memory, with no part
+   of its credential in what it raises or logs. Two invariants need a store you can break and a second plugin on the
+   same store; a test in your package supplies them (`MemoryConformance.failing` and `.sibling`, see
+   `library-standard/tests/test_memory_kit.py`). Put a fake server in your tests; the kit must pass without a network.
 6. **Document it** in the class docstring (it feeds the plugins reference): the URL form, the row's fields, what the
    service guarantees that the contract does not.
 

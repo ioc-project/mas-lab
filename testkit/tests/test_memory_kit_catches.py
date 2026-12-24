@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import os
+import threading
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,6 +15,8 @@ from kit_rows import one_row
 from mas.runtime.registry import get_registry
 from mas.runtime.state.fields import PluginState, Stateful, state_field
 from mas.testkit.contracts.memory import INVARIANTS, MemoryConformance, MemorySubject, run_invariants
+
+_FILE_LOCK = threading.Lock()
 
 
 @dataclass
@@ -39,39 +42,66 @@ class Good(Stateful):
 
         return Path(self._tpl.replace("{agent_id}", self.agent_id)) if self._tpl else None
 
-    def write_memory(self, memory_type: str, payload: dict[str, Any]) -> dict[str, Any]:
-        key = str(payload.get("key") or f"auto-{len(self.state.docs)}")
-        self.state.docs[key] = str(payload.get("content", ""))
-        self._meta[key] = copy.deepcopy(payload.get("metadata") or {})
-        self.state.versions[key] = self.state.versions.get(key, 0) + 1
-        f = self._file()
-        if f:
-            import json
+    @staticmethod
+    def failing(secret: str) -> "Good":
+        return Failing(secret)
 
-            f.parent.mkdir(parents=True, exist_ok=True)
-            tmp = f.with_suffix(".tmp")
-            tmp.write_text(json.dumps([self.state.docs, self._meta]))
-            os.replace(tmp, f)  # a process killed in the middle leaves the old file or the new one, whole
-        return {"status": "ok", "key": key, "version": self.state.versions[key]}
+    def write_memory(self, memory_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+        with _FILE_LOCK:  # two plugins on one file take turns: read what is there, add, replace
+            self._found("")  # take what other plugins on the same file wrote since, so that this write keeps it
+            key = str(payload.get("key") or f"auto-{len(self.state.docs)}")
+            self.state.docs[key] = str(payload.get("content", ""))
+            self._meta[key] = copy.deepcopy(payload.get("metadata") or {})
+            self.state.versions[key] = self.state.versions.get(key, 0) + 1
+            f = self._file()
+            if f:
+                import json
+
+                f.parent.mkdir(parents=True, exist_ok=True)
+                tmp = f.with_suffix(f".{threading.get_ident()}.tmp")
+                tmp.write_text(json.dumps([self.state.docs, self._meta]))
+                os.replace(tmp, f)  # a process killed in the middle leaves the old file or the new one, whole
+            return {"status": "ok", "key": key, "version": self.state.versions[key]}
+
+    def close(self) -> None:
+        """Nothing is held open."""
 
     def _found(self, search: str) -> list[tuple[str, str]]:
         f = self._file()
         if f and f.exists():
             import json
 
-            self.state.docs.update(json.loads(f.read_text())[0])
+            stored = json.loads(f.read_text())
+            self.state.docs.update(stored[0])
+            for k, m in stored[1].items():
+                self._meta.setdefault(k, m)
         needle = search.strip().casefold()
         return [(k, v) for k, v in self.state.docs.items() if needle and needle in v.casefold()]
 
     def read_memory(self, memory_type: str, *, search: str = "", limit: int | None = None, **kw: Any) -> dict[str, Any]:
         hits = self._found(search)
+        more = limit is not None and len(hits) > max(limit, 0)
         if limit is not None:
             hits = hits[: max(limit, 0)]
         items = [
             {"key": k, "content": v, "metadata": {"score": 1.0, **copy.deepcopy(self._meta.get(k, {}))}}
             for k, v in hits
         ]
-        return {"status": "ok", "items": items, "count": len(items), "has_more": False}
+        return {"status": "ok", "items": items, "count": len(items), "has_more": more}
+
+
+class Failing(Good):
+    """A store that is down: every call raises, and says nothing of the credential it holds."""
+
+    def __init__(self, secret: str = "") -> None:
+        super().__init__()
+        self._secret = secret
+
+    def read_memory(self, memory_type, **kw):
+        raise ConnectionError("the memory service is unreachable")
+
+    def write_memory(self, memory_type, payload):
+        raise ConnectionError("the memory service is unreachable")
 
 
 class BadShape(Good):
@@ -224,10 +254,214 @@ class WritesOnClose(Good):
             f.write_text(json.dumps([self.state.docs, self._meta]))
 
 
+class SilentEmpty(Good):
+    """A store that is down reads as an empty memory and takes writes it drops."""
+
+    @staticmethod
+    def failing(secret: str) -> "Good":
+        class Down(Good):
+            def read_memory(self, memory_type, **kw):
+                return {"status": "ok", "items": [], "count": 0, "has_more": False}
+
+            def write_memory(self, memory_type, payload):
+                return {"status": "ok", "key": str(payload.get("key", "k")), "version": 1}
+
+        return Down()
+
+
+class Leaks(Good):
+    """A failure that carries the credential, in the error and in the log."""
+
+    @staticmethod
+    def failing(secret: str) -> "Good":
+        import logging
+
+        class Down(Good):
+            def read_memory(self, memory_type, **kw):
+                logging.getLogger("kit.memory").warning("calling with key %s", secret)
+                raise ConnectionError(f"401 for key {secret}")
+
+            def write_memory(self, memory_type, payload):
+                raise ConnectionError(f"401 for key {secret}")
+
+        return Down()
+
+
+class Truncates(Good):
+    def write_memory(self, memory_type, payload):
+        return super().write_memory(memory_type, {**payload, "content": str(payload.get("content", ""))[:100_000]})
+
+
+class LosesOthers(Good):
+    """Writes its own documents to the file and forgets what another plugin on the file wrote."""
+
+    def write_memory(self, memory_type, payload):
+        out = Good.write_memory(self, memory_type, payload)
+        f = self._file()
+        if f:
+            import json
+
+            f.write_text(json.dumps([{k: v for k, v in self.state.docs.items() if k in self._mine}, self._meta]))
+        return out
+
+    @property
+    def _mine(self):
+        return self.__dict__.setdefault("_mine_keys", set()) | set(self.state.docs)
+
+    def _found(self, search):
+        return [
+            (k, v) for k, v in self.state.docs.items() if search.strip() and search.strip().casefold() in v.casefold()
+        ]
+
+
+class FoldsKeys(Good):
+    """Keys are folded to lower case: UPPER and upper are one."""
+
+    def write_memory(self, memory_type, payload):
+        key = payload.get("key")
+        return super().write_memory(memory_type, {**payload, "key": str(key).lower()} if key else payload)
+
+
+class StringifiesMetadata(Good):
+    def read_memory(self, memory_type, **kw):
+        out = super().read_memory(memory_type, **kw)
+        for item in out["items"]:
+            item["metadata"] = {k: (v if k == "score" else str(v)) for k, v in item["metadata"].items()}
+        return out
+
+
+class AppendsRetries(Good):
+    """A write of the same text again adds a second item under the key."""
+
+    def write_memory(self, memory_type, payload):
+        key = payload.get("key")
+        if key and self.state.docs.get(str(key)) == str(payload.get("content", "")):
+            self.state.docs[f"{key}\x00again"] = str(payload.get("content", ""))
+            return {"status": "ok", "key": str(key), "version": self.state.versions[str(key)]}
+        return super().write_memory(memory_type, payload)
+
+    def _found(self, search):
+        return [(k.split("\x00")[0], v) for k, v in super()._found(search)]
+
+
+class BestLast(Good):
+    def read_memory(self, memory_type, **kw):
+        out = super().read_memory(memory_type, **kw)
+        out["items"].reverse()
+        return out
+
+
+class NoHasMore(Good):
+    def read_memory(self, memory_type, **kw):
+        return {**super().read_memory(memory_type, **kw), "has_more": False}
+
+
+class MoreAtTheLimit(Good):
+    """Says there is more when the limit equals the number of matches."""
+
+    def read_memory(self, memory_type, **kw):
+        out = super().read_memory(memory_type, **kw)
+        limit = kw.get("limit")
+        if limit is not None and out["count"] == limit:
+            out["has_more"] = True
+        return out
+
+
+class NestedFloats(Good):
+    """Turns the integers nested in metadata into floats, as a JSON round trip in another language can."""
+
+    def read_memory(self, memory_type, **kw):
+        out = super().read_memory(memory_type, **kw)
+
+        def fix(v):
+            if isinstance(v, list):
+                return [fix(x) for x in v]
+            if isinstance(v, dict):
+                return {k: fix(x) for k, x in v.items()}
+            return float(v) if type(v) is int else v
+
+        for item in out["items"]:
+            item["metadata"] = {
+                k: (v if k == "score" or not isinstance(v, (list, dict)) else fix(v))
+                for k, v in item["metadata"].items()
+            }
+        return out
+
+
+class PrintsTheKey(Good):
+    """A failure that prints the credential to stderr and logs it on a logger that does not propagate."""
+
+    @staticmethod
+    def failing(secret: str) -> "Good":
+        import logging
+        import sys
+
+        class Down(Good):
+            def read_memory(self, memory_type, **kw):
+                lg = logging.getLogger("kit.memory.quiet")
+                lg.propagate = False
+                lg.warning("key %s", secret)
+                print(f"key {secret}", file=sys.stderr)
+                raise ConnectionError("401")
+
+            def write_memory(self, memory_type, payload):
+                raise ConnectionError("401")
+
+        return Down()
+
+
+class LogsOnAQuietLogger(Good):
+    """Logs the credential, at debug, on a logger made during the call that does not propagate. Prints nothing."""
+
+    @staticmethod
+    def failing(secret: str) -> "Good":
+        import logging
+
+        class Down(Good):
+            def read_memory(self, memory_type, **kw):
+                lg = logging.getLogger("kit.memory.fresh")
+                lg.propagate = False
+                lg.debug("key %s", secret)
+                raise ConnectionError("401")
+
+            def write_memory(self, memory_type, payload):
+                raise ConnectionError("401")
+
+        return Down()
+
+
+class LogsATraceback(Good):
+    """Logs the credential only inside a traceback and an `extra` field, while the app has its own log handler."""
+
+    @staticmethod
+    def failing(secret: str) -> "Good":
+        import logging
+
+        class Down(Good):
+            def read_memory(self, memory_type, **kw):
+                try:
+                    raise ValueError("bad " + secret)
+                except ValueError:
+                    logging.getLogger("kit.memory.tb").error("failed", exc_info=True)
+                raise ConnectionError("401")
+
+            def write_memory(self, memory_type, payload):
+                raise ConnectionError("401")
+
+        return Down()
+
+
+class CloseTwiceRaises(Good):
+    def close(self) -> None:
+        if getattr(self, "_closed", False):
+            raise RuntimeError("already closed")
+        self._closed = True
+
+
 def verdict(cls: type, inv_id: str) -> str:
     if cls is Shared:
         Shared.shared = {}
-    row = one_row(run_invariants(MemorySubject(cls, cls.__name__), [inv_id]))
+    row = one_row(run_invariants(MemorySubject(cls, cls.__name__, failing=getattr(cls, "failing", None)), [inv_id]))
     return row[2]
 
 
@@ -247,15 +481,36 @@ MUTANTS = [
     (SharedFile, "ME-13"),
     (DropsProvenance, "ME-14"),
     (WritesOnClose, "ME-16"),
+    (SilentEmpty, "ME-18"),
+    (Leaks, "ME-19"),
+    (Truncates, "ME-20"),
+    (LosesOthers, "ME-21"),
+    (FoldsKeys, "ME-22"),
+    (StringifiesMetadata, "ME-23"),
+    (AppendsRetries, "ME-24"),
+    (BestLast, "ME-25"),
+    (NoHasMore, "ME-26"),
+    (MoreAtTheLimit, "ME-26"),
+    (NestedFloats, "ME-23"),
+    (PrintsTheKey, "ME-19"),
+    (LogsOnAQuietLogger, "ME-19"),
+    (LogsATraceback, "ME-19"),
+    (CloseTwiceRaises, "ME-27"),
 ]
 # a mutant that breaks one rule can also break the rule next to it
 COLLATERAL = {
     "BadShape": {"ME-07"},
-    "Duplicates": {"ME-13", "ME-14", "ME-16"},
-    "WritesOnClose": {"ME-13"},
-    "Hidden": {"ME-12", "ME-08", "ME-14"},
+    "Forgets": {"ME-20"},
+    "Aliases": {"ME-26"},
+    "IgnoresLimit": {"ME-26"},
+    "Duplicates": {"ME-13", "ME-14", "ME-16", "ME-21", "ME-23", "ME-24"},
+    "DropsProvenance": {"ME-23"},
+    "StringifiesMetadata": {"ME-14"},
+    "WritesOnClose": {"ME-13", "ME-21"},
+    "LosesOthers": {"ME-13", "ME-16"},
+    "Hidden": {"ME-12", "ME-08", "ME-14", "ME-23"},
     "Unreverted": {"ME-11"},
-    "Shared": {"ME-02", "ME-03"},
+    "Shared": {"ME-02", "ME-03", "ME-24"},
 }
 
 
@@ -312,7 +567,7 @@ class Bare:
 
 def test_a_memory_that_declares_no_state_map_and_no_store_path_is_not_held_to_them() -> None:
     # kills: the checkpoint and shared-path invariants run on, or listed as skipped for, a memory that declares neither
-    for inv_id in ("ME-11", "ME-12", "ME-13", "ME-16"):
+    for inv_id in ("ME-11", "ME-12", "ME-13", "ME-16", "ME-18", "ME-19", "ME-21", "ME-27"):
         assert verdict(Bare, inv_id) == "outside", inv_id
 
 
@@ -332,7 +587,58 @@ def test_a_memory_that_declares_a_state_map_and_has_none_is_red() -> None:
 
 class TestGoodConformance(MemoryConformance):
     plugin_class = Good
+    failing = staticmethod(Good.failing)
 
 
 def _registered() -> list[str]:
     return sorted(e["urn"].rsplit(".", 1)[-1] for e in get_registry().list() if e["category"] == "memory")
+
+
+def test_a_hook_written_as_a_plain_function_is_not_bound_to_the_test_class() -> None:
+    from mas.testkit.contracts.memory import MemoryConformance
+
+    def down(secret: str):
+        return Leaks.failing(secret)
+
+    class T(MemoryConformance):
+        plugin_class = Good
+        failing = down
+
+    assert T._hook("failing") is down
+    assert T._hook("sibling") is None
+    assert T()._subject().failing("s") is not None
+
+
+def test_a_hook_written_as_a_classmethod_is_callable() -> None:
+    from mas.testkit.contracts.memory import MemoryConformance
+
+    class T(MemoryConformance):
+        plugin_class = Good
+
+        @classmethod
+        def failing(cls, secret: str):
+            return Leaks.failing(secret)
+
+    assert callable(T._hook("failing")) and T._hook("failing")("s") is not None
+
+
+def test_metadata_objects_of_a_subclass_are_the_same_as_plain_ones() -> None:
+    from collections import OrderedDict
+
+    from mas.testkit.contracts.memory import _same
+
+    assert _same(OrderedDict(a=[1, {"b": 2}]), {"a": [1, {"b": 2}]})
+    assert not _same({"a": [1]}, {"a": [1.0]}) and not _same({"a": True}, {"a": 1})
+
+
+def test_a_credential_in_a_traceback_is_caught_even_when_the_app_has_a_log_handler() -> None:
+    import io
+    import logging
+
+    sink = logging.StreamHandler(io.StringIO())
+    root = logging.getLogger()
+    root.addHandler(sink)
+    try:
+        assert verdict(LogsATraceback, "ME-19") in ("fail", "error")
+    finally:
+        root.removeHandler(sink)

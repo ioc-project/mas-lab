@@ -532,11 +532,10 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
         if not search_text:
             return {"status": "ok", "items": [], "count": 0, "has_more": False}
 
-        results = self.search(
-            query=search_text,
-            max_results=limit if limit is not None else self._max_results,
-            sources=kwargs.get("sources"),
-        )
+        asked = max(limit, 0) if limit is not None else self._max_results
+        # one more than asked, to know whether the limit cut the answer
+        found = self.search(query=search_text, max_results=asked + 1, sources=kwargs.get("sources"))
+        results, more = found[:asked], len(found) > asked
         return {
             "status": "ok",
             "items": [
@@ -561,7 +560,7 @@ class SemanticMemoryPlugin(MemoryProviderPlugin, ContextContract, Stateful):
                 for r in results
             ],
             "count": len(results),
-            "has_more": False,
+            "has_more": more,
         }
 
     def write_memory(self, memory_type: str, payload: Dict[str, Any]) -> Dict[str, Any]:

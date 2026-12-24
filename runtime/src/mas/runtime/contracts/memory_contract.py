@@ -154,6 +154,9 @@ class MemoryContract(CapabilityContract):
                 "has_more": bool
             }
 
+            ``has_more`` is true when ``limit`` cut the answer. A store that fails answers with a status that is not
+            ``ok`` (or raises); it never answers ``ok`` with no items, which reads as an empty memory.
+
         Raises:
             NotImplementedError: Must be implemented by subclass
         """
@@ -183,6 +186,10 @@ class MemoryContract(CapabilityContract):
                 "key": str (memory identifier),
                 "version": int (version number after write)
             }
+
+            Writing a key that exists replaces it and moves the version on. A write is acknowledged (``ok``) only
+            when the content can be read by a search, even if the store indexes in the background: a read after a
+            write finds it. A content the store cannot keep whole is refused with an error status, never cut.
 
         Raises:
             NotImplementedError: Must be implemented by subclass

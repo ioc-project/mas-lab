@@ -19,16 +19,33 @@ checkpoint) and a store path (a ``db_path`` setting: agents can share one file).
 
 ``read`` and ``write`` adapt the kit to the plugin's own signatures; the defaults are those of the shipped plugin
 (``read_memory(type, search=..., limit=...)`` and ``write_memory(type, payload)``).
+
+Two more hooks let the kit break things the plugin cannot break by itself: ``failing(secret)`` builds a plugin whose
+store fails every call (the service is down, the key is refused) and whose credential, if it has one, is ``secret``;
+``sibling(plugin)`` builds a second plugin on the store the first one uses (the same file, the same space). A subject
+that gives a hook declares the feature, and the invariant that needs it is asked (ME-18 and ME-19 need ``failing``,
+ME-21 a sibling); a subject that gives none is not held to them, and ``mas-ctl verify`` lists them as outside its
+contract. A memory kept in a file gets its sibling for free.
+
+Not asked of a memory: being safe to call from several threads of one instance. The memory host serializes the calls of
+one memory; two instances on one store (two workers of a lab) do not wait for each other, and ME-21 holds them to it.
 """
 
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
-from mas.testkit.contracts.base import Kit, PluginConformance, make_registry, probe_undeclared
+from mas.testkit.contracts.base import (
+    Kit,
+    PluginConformance,
+    make_registry,
+    probe_undeclared,
+)
 
 INVARIANTS, invariant = make_registry()
 
@@ -73,23 +90,31 @@ class MemorySubject:
     name: str
     read: Callable[..., dict[str, Any]] = _read
     write: Callable[[Any, dict[str, Any]], dict[str, Any]] = _write
+    failing: Callable[[str], Any] | None = None
+    sibling: Callable[[Any], Any] | None = None
 
     def plugin(self) -> Any:
         return self.make()
 
 
 def declared(subject: MemorySubject) -> set[str]:
-    """The optional features the plugin class declares: ``Stateful`` (a state map) and a ``db_path`` setting."""
+    """The optional features the plugin class declares: ``Stateful``, a ``db_path`` setting and ``close()``."""
     import inspect
 
     from mas.runtime.state.fields import Stateful
 
     cls = type(subject.plugin())
     features = set()
+    if subject.failing is not None:
+        features.add("failing_store")
     if issubclass(cls, Stateful):
         features.add("state_map")
     if "db_path" in inspect.signature(cls).parameters:
         features.add("store_path")
+    if callable(getattr(cls, "close", None)):
+        features.add("close")
+    if subject.sibling is not None or "store_path" in features:
+        features.add("shared_store")
     return features
 
 
@@ -511,6 +536,259 @@ def _undeclared_state_api_refused(s: MemorySubject) -> None:
         assert encode_state(p.state) == before, f"the refusal of {refused} moved the plugin's state"
 
 
+def _refused(call: Callable[[], dict[str, Any]]) -> bool:
+    """True when the call raised or answered with a status that is not ``ok``: a way to say it did not happen."""
+    try:
+        got = call()
+    except Exception:  # noqa: BLE001
+        return True
+    return got.get("status") != "ok"
+
+
+@invariant(
+    "ME-18",
+    "A store that fails is a failure, not an empty memory: a read and a write on a store that is down raise or answer "
+    "with a status that is not ok.",
+)
+def _failure_is_not_emptiness(s: MemorySubject) -> None:
+    assert s.failing is not None
+    p = s.failing("kit-canary-secret")
+    assert _refused(lambda: s.read(p, _word(150))), (
+        "a read on a store that fails answered ok: it looks like no memories"
+    )
+    assert _refused(lambda: s.write(p, {"key": "down", "content": f"{_word(150)} down"})), (
+        "a write on a store that fails answered ok: the agent believes it remembered"
+    )
+
+
+_STANDARD_RECORD_FIELDS = frozenset(logging.makeLogRecord({}).__dict__) | {"message", "asctime", "taskName"}
+
+
+@invariant(
+    "ME-19",
+    "A credential does not leak: what a failing store raises, answers, logs, prints, and the plugin's repr, hold the "
+    "secret as given (not encoded).",
+)
+def _secret_does_not_leak(s: MemorySubject) -> None:
+    import logging
+    import traceback
+
+    assert s.failing is not None
+    canary = "kit-canary-9f3a7c1e"
+    seen: list[str] = []
+
+    import contextlib
+    import io
+
+    # every record made during the calls, whatever logger made it (one created during the call, or set not to
+    # propagate, included): the factory sees them before any handler
+    make = logging.getLogRecordFactory()
+
+    def factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
+        record = make(*args, **kwargs)
+        try:
+            seen.append(record.getMessage())
+        except Exception:  # noqa: BLE001
+            seen.append(str(record.msg) + " " + str(record.args))
+        if record.exc_info and record.exc_info[0] is not None:
+            seen.append("".join(traceback.format_exception(*record.exc_info)))
+        if record.stack_info:
+            seen.append(str(record.stack_info))
+        # whatever the caller put in `extra=`: the fields every record has are not it
+        seen.extend(str(v) for k, v in record.__dict__.items() if k not in _STANDARD_RECORD_FIELDS)
+        return record
+
+    out, err = io.StringIO(), io.StringIO()
+    root = logging.getLogger()
+    before = root.level
+    root.setLevel(logging.DEBUG)  # a debug line with the key counts
+    logging.setLogRecordFactory(factory)
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            p = s.failing(canary)
+            seen.append(repr(p))
+            for call in (lambda: s.read(p, _word(151)), lambda: s.write(p, {"key": "k", "content": f"{_word(151)} x"})):
+                try:
+                    seen.append(repr(call()))
+                except Exception as exc:  # noqa: BLE001
+                    seen.append("".join(traceback.format_exception(exc)))
+    finally:
+        logging.setLogRecordFactory(make)
+        root.setLevel(before)
+        seen.extend([out.getvalue(), err.getvalue()])
+    leaked = [text[:120] for text in seen if canary in text]
+    assert not leaked, f"the credential is in what the plugin raised, answered, logged or shows: {leaked}"
+
+
+@invariant(
+    "ME-20",
+    "Nothing is silently cut: a very long content is refused, or it is stored whole, so that its end is found.",
+)
+def _long_content(s: MemorySubject) -> None:
+    p = s.plugin()
+    text = f"{_word(160)} " + "y" * 2_000_000 + f" {_word(161)}"
+    if _refused(lambda: s.write(p, {"key": "long", "content": text})):
+        return  # a store may refuse a content too big for it, as long as it says so
+    assert "long" in _keys(s.read(p, _word(160))), "a long content was acknowledged and its start is not found"
+    assert "long" in _keys(s.read(p, _word(161))), "a long content was acknowledged and its end was cut off"
+
+
+@contextmanager
+def _two_on_one_store(s: MemorySubject) -> Iterator[tuple[Any, Any, Callable[[], Any]]]:
+    """Two plugins on one store and a way to open a third: the subject's ``sibling``, or one file for a path plugin."""
+    if s.sibling is not None:
+        first = s.plugin()
+        yield first, s.sibling(first), lambda: s.sibling(first)
+        return
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        template = str(Path(tmp) / "{agent_id}" / "memory.db")
+
+        def open_one() -> Any:
+            p = _at_path(s, template)
+            p.agent_id = "agent-shared"
+            return p
+
+        yield open_one(), open_one(), open_one
+
+
+@invariant(
+    "ME-21",
+    "Two plugins on one store lose nothing: what each writes at the same time is found by both and by a third.",
+)
+def _two_writers(s: MemorySubject) -> None:
+    import threading
+
+    with _two_on_one_store(s) as (a, b, third):
+        errors: list[BaseException] = []
+
+        def work(p: Any, base: int) -> None:
+            try:
+                for i in range(8):
+                    s.write(p, {"key": f"w{base + i}", "content": f"{_word(300 + base + i)} written at once"})
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=work, args=(a, 0)), threading.Thread(target=work, args=(b, 8))]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(60)
+        assert not any(t.is_alive() for t in threads), (
+            "a writer is still running after 60 s: the writers wait on each other"
+        )
+        assert not errors, f"a writer failed while another wrote to the same store: {errors[0]!r}"
+        for reader in (a, b, third()):
+            for i in range(16):
+                assert f"w{i}" in _keys(s.read(reader, _word(300 + i))), f"w{i} was written and is lost or not seen"
+
+
+_KEYS = ("f1", "f10", "a/b", "a:b", "..", "UPPER", "upper", "k" * 400, "ключ-键-鍵", "with space", "dot.dot")
+
+
+@invariant(
+    "ME-22",
+    "A key is kept as it was given and never mixed with another: keys that look alike (f1 and f10, UPPER and upper, "
+    "paths, unicode) each find their own content, and two writes without a key get two keys.",
+)
+def _keys_are_distinct(s: MemorySubject) -> None:
+    p = s.plugin()
+    kept: dict[str, int] = {}
+    for i, key in enumerate(_KEYS):
+        if _refused(lambda i=i, key=key: s.write(p, {"key": key, "content": f"{_word(170 + i)} body of key {i}"})):
+            continue  # a key the store cannot take is refused, which is allowed
+        kept[key] = i
+    assert len(kept) >= 6, f"the store refused most of the keys a caller can give: only {sorted(kept)} were taken"
+    for key, i in kept.items():
+        got = s.read(p, _word(170 + i))
+        assert _keys(got) == [key], f"the key {key[:20]!r} came back as {_keys(got)!r}"
+    first = s.write(p, {"content": f"{_word(190)} no key one"})["key"]
+    second = s.write(p, {"content": f"{_word(191)} no key two"})["key"]
+    assert first != second, f"two writes without a key got the same key {first!r}"
+    assert first in _keys(s.read(p, _word(190))) and second in _keys(s.read(p, _word(191))), (
+        "a write without a key is not found under the key it was given"
+    )
+
+
+def _same(a: Any, b: Any) -> bool:
+    """Equal and of the same type, all the way down: 1 is not 1.0 and not True, in a list or an object too."""
+    if isinstance(a, dict) and isinstance(b, dict):  # a subclass (OrderedDict) is still an object
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b, strict=True))
+    return type(a) is type(b) and a == b
+
+
+@invariant(
+    "ME-23",
+    "Metadata keeps its types: numbers, booleans, null, text that looks like a number, lists and nested objects come "
+    "back equal.",
+)
+def _metadata_types(s: MemorySubject) -> None:
+    p = s.plugin()
+    meta = {"i": 1, "f": 1.5, "t": True, "off": False, "n": None, "s": "1", "l": [1, "a", None], "d": {"x": {"y": [2]}}}
+    s.write(p, {"key": "types", "content": f"{_word(175)} typed", "metadata": copy.deepcopy(meta)})
+    item = next(it for it in s.read(p, _word(175))["items"] if it["key"] == "types")
+    for k, v in meta.items():
+        got = item["metadata"].get(k, "<missing>")
+        assert _same(got, v), f"the metadata {k}={v!r} came back as {got!r}"
+
+
+@invariant("ME-24", "A retried write adds nothing: the same write twice leaves one item under the key.")
+def _retry_adds_nothing(s: MemorySubject) -> None:
+    p = s.plugin()
+    payload = {"key": "retry", "content": f"{_word(176)} same again", "metadata": {"who": "me"}}
+    s.write(p, copy.deepcopy(payload))
+    s.write(p, copy.deepcopy(payload))
+    got = _keys(s.read(p, _word(176)))
+    assert got == ["retry"], f"the same write twice left {got!r}"
+
+
+@invariant(
+    "ME-25",
+    "The exact match comes first: a read for the whole content of an item returns that item ahead of the items that "
+    "only contain it.",
+)
+def _best_match_first(s: MemorySubject) -> None:
+    p = s.plugin()
+    word = _word(180)
+    texts = [word, f"{word} beta", f"{word} beta gamma delta"]
+    for i, text in enumerate(texts):
+        s.write(p, {"key": f"b{i}", "content": text})
+    for i, text in enumerate(texts):
+        got = _keys(s.read(p, text, 3))
+        assert got[:1] == [f"b{i}"], f"a read for the exact content of b{i} ({text!r}) returned {got!r}"
+
+
+@invariant(
+    "ME-26",
+    "has_more is true when the limit cut the answer: with six matches and a limit of three, the read says so.",
+)
+def _has_more(s: MemorySubject) -> None:
+    p = s.plugin()
+    for i in range(6):
+        s.write(p, {"key": f"m{i}", "content": f"morematches text {_word(185 + i)}"})
+    got = s.read(p, "morematches", 3)
+    assert len(got["items"]) == 3, f"a limit of 3 on six matches returned {len(got['items'])} items"
+    assert got["has_more"] is True, "the limit cut three matches off and has_more is not true"
+    exact = s.read(p, "morematches", 6)
+    assert len(exact["items"]) == 6 and exact["has_more"] is False, (
+        "a limit equal to the six matches returned everything, and has_more is not false"
+    )
+    whole = s.read(p, "morematches", 50)
+    assert whole["has_more"] is False, "everything was returned and has_more is not false"
+
+
+@invariant("ME-27", "close() can be called twice.")
+def _close_is_safe(s: MemorySubject) -> None:
+    p = s.plugin()
+    s.write(p, {"key": "c", "content": f"{_word(195)} before close"})
+    p.close()
+    p.close()
+
+
 KIT = Kit(INVARIANTS, "memory", declared)
 run_invariants = KIT.run
 
@@ -521,3 +799,26 @@ class MemoryConformance(PluginConformance):
     kit = KIT
 
     subject_type = MemorySubject
+    #: ``failing(secret)`` and ``sibling(plugin)``, the hooks of :class:`MemorySubject`; without them ME-18, ME-19 and
+    #: (for a plugin with no store path) ME-21 are reported as not checked.
+    failing: ClassVar[Callable[[str], Any] | None] = None
+    sibling: ClassVar[Callable[[Any], Any] | None] = None
+
+    @classmethod
+    def _hook(cls, name: str) -> Any:
+        """A hook as it was written, a plain function or a ``staticmethod``: never bound to the test class."""
+        for klass in cls.__mro__:
+            if name in klass.__dict__:
+                hook = klass.__dict__[name]
+                if isinstance(hook, (staticmethod, classmethod)):
+                    return hook.__get__(None, cls)
+                return hook
+        return None
+
+    def _subject(self) -> Any:
+        return MemorySubject(
+            self.make_plugin,
+            self.plugin_name or type(self.make_plugin()).__name__,
+            failing=self._hook("failing"),
+            sibling=self._hook("sibling"),
+        )
